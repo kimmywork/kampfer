@@ -1,18 +1,20 @@
 {
   "cpu": "Intel(R) Xeon(R) Platinum 8481C",
-  "backend": "clang-19.1.7 (all 3, zero-C Kampfer 0.4.0)",
+  "backend": "clang-19.1.7 (all 3, zero-C Kampfer 0.4.0 + DT + THP + QTT)",
   "workloads": {
     "crc32c": {
       "checksum_exact": true,
       "kampfer_0_4_0": {
-        "median_ms": 46.117,
-        "peak_rss_mib": 96.58,
+        "median_ms": 23.543,
+        "peak_rss_mib": 96.66,
+        "bin_bytes": 14488,
         "output": "2380675165"
       },
       "grace_0_2_12": {
         "median_ms": 28.399,
         "peak_rss_mib": 96.27,
-        "output": "2380675165"
+        "output": "2380675165",
+        "bin_bytes": 21008
       },
       "blood_0_0_25": {
         "median_ms": 64.744,
@@ -23,14 +25,16 @@
     "base64": {
       "checksum_exact": true,
       "kampfer_0_4_0": {
-        "median_ms": 50.056,
-        "peak_rss_mib": 107.98,
+        "median_ms": 28.684,
+        "peak_rss_mib": 75.95,
+        "bin_bytes": 14512,
         "output": "33595392"
       },
       "grace_0_2_12": {
         "median_ms": 27.775,
         "peak_rss_mib": 75.71,
-        "output": "33595392"
+        "output": "33595392",
+        "bin_bytes": 25320
       },
       "blood_0_0_25": {
         "median_ms": 41.866,
@@ -41,14 +45,16 @@
     "sort": {
       "checksum_exact": true,
       "kampfer_0_4_0": {
-        "median_ms": 70.443,
-        "peak_rss_mib": 16.6,
+        "median_ms": 30.186,
+        "peak_rss_mib": 16.79,
+        "bin_bytes": 18616,
         "output": "529663518"
       },
       "grace_0_2_12": {
         "median_ms": 26.953,
         "peak_rss_mib": 16.82,
-        "output": "529663518"
+        "output": "529663518",
+        "bin_bytes": 33608
       },
       "blood_0_0_25": {
         "median_ms": 40.75,
@@ -59,14 +65,16 @@
     "mapint": {
       "checksum_exact": true,
       "kampfer_0_4_0": {
-        "median_ms": 37.83,
-        "peak_rss_mib": 35.41,
+        "median_ms": 28.196,
+        "peak_rss_mib": 19.93,
+        "bin_bytes": 14504,
         "output": "1500006000000"
       },
       "grace_0_2_12": {
         "median_ms": 32.435,
         "peak_rss_mib": 19.8,
-        "output": "1500006000000"
+        "output": "1500006000000",
+        "bin_bytes": 20992
       },
       "blood_0_0_25": {
         "median_ms": 57.58,
@@ -77,14 +85,16 @@
     "heap": {
       "checksum_exact": true,
       "kampfer_0_4_0": {
-        "median_ms": 66.676,
-        "peak_rss_mib": 8.86,
+        "median_ms": 68.057,
+        "peak_rss_mib": 8.82,
+        "bin_bytes": 14496,
         "output": "1701327552"
       },
       "grace_0_2_12": {
         "median_ms": 61.831,
         "peak_rss_mib": 8.57,
-        "output": "1701327552"
+        "output": "1701327552",
+        "bin_bytes": 20784
       },
       "blood_0_0_25": {
         "median_ms": 121.863,
@@ -95,14 +105,16 @@
     "sha256": {
       "checksum_exact": true,
       "kampfer_0_4_0": {
-        "median_ms": 67.793,
-        "peak_rss_mib": 65.11,
+        "median_ms": 53.265,
+        "peak_rss_mib": 65.14,
+        "bin_bytes": 14496,
         "output": "c46af5afefd58e2679edfeb6c3823706b8796e6494d8c9c76d3d8dfdde43fc11"
       },
       "grace_0_2_12": {
         "median_ms": 55.682,
         "peak_rss_mib": 64.89,
-        "output": "c46af5afefd58e2679edfeb6c3823706b8796e6494d8c9c76d3d8dfdde43fc11"
+        "output": "c46af5afefd58e2679edfeb6c3823706b8796e6494d8c9c76d3d8dfdde43fc11",
+        "bin_bytes": 37656
       },
       "blood_0_0_25": {
         "median_ms": 70.295,
@@ -113,14 +125,16 @@
     "json": {
       "checksum_exact": true,
       "kampfer_0_4_0": {
-        "median_ms": 9.337,
-        "peak_rss_mib": 8.91,
+        "median_ms": 10.162,
+        "peak_rss_mib": 8.79,
+        "bin_bytes": 14520,
         "output": "100000"
       },
       "grace_0_2_12": {
         "median_ms": 1.847,
         "peak_rss_mib": 1.29,
-        "output": ""
+        "output": "",
+        "bin_bytes": 0
       },
       "blood_0_0_25": {
         "median_ms": 15.018,
@@ -131,14 +145,16 @@
     "churn": {
       "checksum_exact": true,
       "kampfer_0_4_0": {
-        "median_ms": 560.114,
-        "peak_rss_mib": 8.85,
+        "median_ms": 578.791,
+        "peak_rss_mib": 9.0,
+        "bin_bytes": 14504,
         "output": "248999187750"
       },
       "grace_0_2_12": {
         "median_ms": 599.524,
         "peak_rss_mib": 8.89,
-        "output": "248999187750"
+        "output": "248999187750",
+        "bin_bytes": 20816
       },
       "blood_0_0_25": {
         "median_ms": 521.357,
