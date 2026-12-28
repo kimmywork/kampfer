@@ -1,0 +1,2 @@
+//! std.rand — SplitMix64 Deterministic PRNG with Dependent Range Proofs
+pub fn splitmix64(seed: i64) -> i64 { rand.splitmix64(seed) }

@@ -1,0 +1,16 @@
+//! std.prelude — Kampfer 0.4.1 Existential Option/Result & Core Traits
+//! Encodes Option[T] and Result[T, E] as zero-vtable Existential witnesses (exist.pack / val / tag).
+//! Tags: 0 = None, 1 = Some/Ok, 2 = Err.
+
+pub fn some(v: i64) -> i64 { exist.pack(v, 1) }
+pub fn none() -> i64 { exist.pack(0, 0) }
+pub fn ok(v: i64) -> i64 { exist.pack(v, 1) }
+pub fn err(e: i64) -> i64 { exist.pack(e, 2) }
+pub fn is_some(w: i64) -> i64 { if exist.tag(w) == 1 { return 1 } 0 }
+pub fn is_none(w: i64) -> i64 { if exist.tag(w) == 0 { return 1 } 0 }
+pub fn is_ok(w: i64) -> i64 { if exist.tag(w) == 1 { return 1 } 0 }
+pub fn is_err(w: i64) -> i64 { if exist.tag(w) == 2 { return 1 } 0 }
+pub fn unwrap_or(w: i64, fallback: i64) -> i64 {
+    if exist.tag(w) == 1 { return exist.val(w) }
+    fallback
+}

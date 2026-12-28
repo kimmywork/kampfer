@@ -1,0 +1,5 @@
+//! std.web — HTML Escaping & Zero-Node SSR Document Builder
+pub fn escape_html_needed(ch: i64) -> i64 {
+    if ch == 60 || ch == 62 || ch == 38 || ch == 34 { return 1 }
+    0
+}

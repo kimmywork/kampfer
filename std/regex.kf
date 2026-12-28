@@ -1,0 +1,2 @@
+//! std.regex — POSIX ERE Regular Expression Engine (RAII regfree)
+pub fn is_match(pat: str, text: str) -> i64 { regex.is_match(pat, text) }

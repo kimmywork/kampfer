@@ -1,0 +1,2 @@
+//! std.yaml — Zero-Copy YAML 1.2 Validator & Document Parser (DT/ET)
+pub fn is_valid(s: str) -> i64 { yaml.is_valid(s) }

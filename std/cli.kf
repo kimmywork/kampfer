@@ -1,0 +1,2 @@
+//! std.cli — TTY Detection & ANSI Terminal Helpers
+pub fn is_tty() -> i64 { cli.is_tty() }

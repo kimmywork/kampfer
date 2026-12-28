@@ -1,3 +1,6 @@
-// Kampfer 0.3.1 Standard Library — std.hash (SSE4.2 hardware CRC-32C)
-// Lowered directly by compiler/kampfer.kf to @llvm.x86.sse42.crc32.64.64
-// pub fn crc32c_bytes(b: Bytes) -> i64
+//! std.hash — SSE4.2 Hardware CRC-32C, WyHash, FNV-1a & Existential Hasher Witness
+//! Existential Hasher tags: 1 = CRC32C, 2 = FNV1A, 3 = WyHash.
+pub fn crc32c_bytes(b: Bytes) -> i64 { hash.crc32c_bytes(b) }
+pub fn wyhash_u64(x: i64) -> i64 { hash.wyhash_u64(x) }
+pub fn fnv1a_bytes(b: Bytes) -> i64 { hash.fnv1a_bytes(b) }
+pub fn hasher_witness(algo_tag: i64) -> i64 { exist.pack(0, algo_tag) }

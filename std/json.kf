@@ -1,3 +1,2 @@
-// Kampfer 0.3.1 Standard Library — std.json (Flat-Tape RFC 8259 JSON)
-// Lowered directly by compiler/kampfer.kf to zero-allocation structural scanner
-// pub fn parse(s: str) -> JsonDoc
+//! std.json — Flat-Tape RFC 8259 JSON Parser with Existential Value Tags
+pub fn parse(s: str) -> i64 { json.parse(s) }

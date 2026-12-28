@@ -1,0 +1,8 @@
+//! std.effects — Kampfer 0.4.1 Algebraic Capability & Effect Signatures
+//! Capabilities: io.Stdout, fs.Read, fs.Write, time.Clock, rand.Entropy, sys.Env, sync.Atomic.
+pub fn effect_tag_io() -> i64 { 1 }
+pub fn effect_tag_fs() -> i64 { 2 }
+pub fn effect_tag_time() -> i64 { 3 }
+pub fn effect_tag_rand() -> i64 { 4 }
+pub fn effect_tag_sys() -> i64 { 5 }
+pub fn effect_tag_sync() -> i64 { 6 }

@@ -1,16 +1,7 @@
-// std/fs.kf — Kampfer 0.3.0 File System Capability Module
-// Effect-tracked: calling fs.read_file / fs.write_file marks a function impure
-// in the whole-program purity audit (disabling CTFE residualization).
-
-pub effect Fs {
-    sync read_file(path: str) -> str
-    sync write_file(path: str, content: str) -> i64
-}
-
-pub fn read_text(path: str) -> str with Fs {
-    fs.read_file(path)
-}
-
-pub fn write_text(path: str, content: str) -> i64 with Fs {
-    fs.write_file(path, content)
-}
+//! std.fs — Direct POSIX Filesystem Primitives
+pub fn read_text(path: str) -> str { fs.read_text(path) }
+pub fn write_text(path: str, content: str) -> i64 { fs.write_text(path, content) }
+pub fn append_text(path: str, content: str) -> i64 { fs.append_text(path, content) }
+pub fn exists(path: str) -> i64 { fs.exists(path) }
+pub fn remove(path: str) -> i64 { fs.remove(path) }
+pub fn mkdir(path: str) -> i64 { fs.mkdir(path) }

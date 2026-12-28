@@ -1,36 +1,15 @@
-//! std.collections — Effect-parameterized orthogonal collections.
-//! Zero implicit global allocator coupling: containers declare `with Alloc`.
-
-use std.alloc
-
-/// Non-owning slice descriptor.
-pub struct Slice {
-    ptr: i64,
-    len: i64,
+//! std.collections — Dependent-Length Vec[N], Fastrange SwissTable HashMap, 4-ary BinaryHeap
+//! Includes Existential Iterator witness helpers (exist.pack(container, tag)).
+pub fn sum_i64(v: Vec) -> i64 {
+    let n = v.len()
+    var i: i64 = 0
+    var s: i64 = 0
+    while i < n {
+        s += v[dep.bounds(i, n)]
+        i += 1
+    }
+    s
 }
 
-/// Returns true when the slice is empty.
-pub fn slice_is_empty(s: &Slice) -> bool {
-    s.len == 0
-}
-
-/// Fixed-capacity FIFO circular buffer backed by an explicit Alloc effect.
-pub linear struct RingBuf {
-    ptr: i64,
-    head: i64,
-    tail: i64,
-    len: i64,
-    cap: i64,
-}
-
-/// Allocates a linear RingBuf via the active Alloc effect.
-pub fn ringbuf_new(cap: i64) -> RingBuf with Alloc {
-    let p = perform Alloc.alloc(cap * 8, 8)
-    RingBuf { ptr: p, head: 0, tail: 0, len: 0, cap: cap }
-}
-
-/// Releases a linear RingBuf explicitly.
-pub fn ringbuf_free(rb: RingBuf) with Alloc {
-    perform Alloc.free(rb.ptr, rb.cap * 8)
-    let _ = rb
-}
+pub fn iter_vec(v: Vec) -> i64 { exist.pack(v, 1) }
+pub fn iter_bytes(b: Bytes) -> i64 { exist.pack(b, 2) }

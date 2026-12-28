@@ -1,0 +1,6 @@
+//! std.sync — Lock-Free Sequentially Consistent LLVM AtomicI64
+pub fn atomic_new(init: i64) -> i64 { sync.new(init) }
+pub fn atomic_load(h: i64) -> i64 { sync.load(h) }
+pub fn atomic_store(h: i64, v: i64) -> i64 { sync.store(h, v) }
+pub fn atomic_fetch_add(h: i64, d: i64) -> i64 { sync.fetch_add(h, d) }
+pub fn atomic_cas(h: i64, expected: i64, desired: i64) -> i64 { sync.cas(h, expected, desired) }

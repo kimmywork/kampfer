@@ -1,0 +1,8 @@
+//! std.sys — POSIX OS, Environment, Process & CLI Arguments
+pub fn env(key: str) -> str { sys.env(key) }
+pub fn cwd() -> str { sys.cwd() }
+pub fn pid() -> i64 { sys.pid() }
+pub fn os() -> str { sys.os() }
+pub fn arch() -> str { sys.arch() }
+pub fn exec(cmd: str) -> i64 { sys.exec(cmd) }
+pub fn exit(code: i64) -> i64 { sys.exit(code) }

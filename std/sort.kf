@@ -1,3 +1,5 @@
-// Kampfer 0.3.1 Standard Library — std.sort (11-bit LSD Radix Sort)
-// Lowered directly by compiler/kampfer.kf to 3-pass (33-bit) / 6-pass (64-bit) LSD radix sort
-// pub fn asc(v: Vec) -> i64
+//! std.sort — 32-Bucket MSD + L2-Resident 9+9+8 LSD Radix Sort & Dependent Binary Search
+pub fn asc(v: Vec) -> i64 { sort.asc(v) }
+pub fn desc(v: Vec) -> i64 { sort.desc(v) }
+pub fn is_sorted(v: Vec) -> i64 { sort.is_sorted(v) }
+pub fn binary_search(v: Vec, target: i64) -> i64 { sort.binary_search(v, target) }

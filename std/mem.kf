@@ -1,0 +1,20 @@
+//! std.mem — Dependent-Typed Memory Alignment & Linear-Memory Primitives
+//! `align_up` enforces DT002 power-of-two alignment at compile time + @llvm.assume.
+
+pub fn is_power_of_two(x: i64) -> i64 {
+    mem.is_power_of_two(x)
+}
+
+pub fn align_up(x: i64, align: i64) -> i64 requires align > 0 {
+    mem.align_up(x, align)
+}
+
+pub fn is_aligned(x: i64, align: i64) -> i64 requires align > 0 {
+    if (x & (align - 1)) == 0 { return 1 }
+    0
+}
+
+pub fn next_power_of_two(x: i64) -> i64 requires x > 0 {
+    if x <= 1 { return 1 }
+    1 << (64 - bits.clz(x - 1))
+}

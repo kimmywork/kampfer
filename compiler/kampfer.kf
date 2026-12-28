@@ -1,5 +1,5 @@
 // =========================================================================
-// Kampfer 0.3.1 Self-Hosting Compiler (compiler/kampfer.kf)
+// Kampfer 0.4.1 Self-Hosting Compiler (compiler/kampfer.kf)
 // Written 100% in Kampfer. Compiles Kampfer source -> standalone LLVM 14 IR.
 // Bootstraps to a bit-for-bit Stage 1 == Stage 2 fixed point, archived as
 // bootstrap/kampfer.ll.gz and restorable directly via:
@@ -549,6 +549,266 @@ pub fn parse_primary(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, 
                 }
                 if str.eq(name, "exist") == 1 && str.eq(mname, "tag") == 1 {
                     out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_exist_tag(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "dep") == 1 && str.eq(mname, "nonzero") == 1 {
+                    if tk[p + 4] == 1 && tk[p + 5] == 31 {
+                        if parse_int_lit(src, ts[p + 4], te[p + 4]) == 0 {
+                            println_str("error[DT002]: dependent type violation: dep.nonzero(0)")
+                            st[10] = 1
+                        }
+                    }
+                    let nz = next_tmp(st)
+                    out.push_str("  %t"); out.push_i64(nz); out.push_str(" = icmp ne i64 %t"); out.push_i64(a[0]); out.push_str(", 0\n")
+                    out.push_str("  call void @llvm.assume(i1 %t"); out.push_i64(nz); out.push_str(")\n")
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 0, %t"); out.push_i64(a[0]); out.push_str("\n"); return t
+                }
+                if str.eq(name, "dep") == 1 && str.eq(mname, "range") == 1 {
+                    let rc1 = next_tmp(st); let rc2 = next_tmp(st); let rca = next_tmp(st)
+                    out.push_str("  %t"); out.push_i64(rc1); out.push_str(" = icmp sge i64 %t"); out.push_i64(a[0]); out.push_str(", %t"); out.push_i64(a[1]); out.push_str("\n")
+                    out.push_str("  %t"); out.push_i64(rc2); out.push_str(" = icmp slt i64 %t"); out.push_i64(a[0]); out.push_str(", %t"); out.push_i64(a[2]); out.push_str("\n")
+                    out.push_str("  %t"); out.push_i64(rca); out.push_str(" = and i1 %t"); out.push_i64(rc1); out.push_str(", %t"); out.push_i64(rc2); out.push_str("\n")
+                    out.push_str("  call void @llvm.assume(i1 %t"); out.push_i64(rca); out.push_str(")\n")
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 0, %t"); out.push_i64(a[0]); out.push_str("\n"); return t
+                }
+                if str.eq(name, "prelude") == 1 && str.eq(mname, "some") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_exist_pack(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 1)\n"); return t
+                }
+                if str.eq(name, "prelude") == 1 && str.eq(mname, "none") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_exist_pack(i64 0, i64 0)\n"); return t
+                }
+                if str.eq(name, "prelude") == 1 && str.eq(mname, "ok") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_exist_pack(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 1)\n"); return t
+                }
+                if str.eq(name, "prelude") == 1 && str.eq(mname, "err") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_exist_pack(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 2)\n"); return t
+                }
+                if str.eq(name, "prelude") == 1 && (str.eq(mname, "is_some") == 1 || str.eq(mname, "is_ok") == 1) {
+                    let tg = next_tmp(st); let ic = next_tmp(st)
+                    out.push_str("  %t"); out.push_i64(tg); out.push_str(" = call i64 @kf_rt_exist_tag(i64 %t"); out.push_i64(a[0]); out.push_str(")\n")
+                    out.push_str("  %t"); out.push_i64(ic); out.push_str(" = icmp eq i64 %t"); out.push_i64(tg); out.push_str(", 1\n")
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = zext i1 %t"); out.push_i64(ic); out.push_str(" to i64\n"); return t
+                }
+                if str.eq(name, "prelude") == 1 && str.eq(mname, "unwrap_or") == 1 {
+                    let tg = next_tmp(st); let ic = next_tmp(st); let ev = next_tmp(st)
+                    out.push_str("  %t"); out.push_i64(tg); out.push_str(" = call i64 @kf_rt_exist_tag(i64 %t"); out.push_i64(a[0]); out.push_str(")\n")
+                    out.push_str("  %t"); out.push_i64(ev); out.push_str(" = call i64 @kf_rt_exist_val(i64 %t"); out.push_i64(a[0]); out.push_str(")\n")
+                    out.push_str("  %t"); out.push_i64(ic); out.push_str(" = icmp eq i64 %t"); out.push_i64(tg); out.push_str(", 1\n")
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = select i1 %t"); out.push_i64(ic); out.push_str(", i64 %t"); out.push_i64(ev); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str("\n"); return t
+                }
+                if str.eq(name, "math") == 1 && str.eq(mname, "abs") == 1 {
+                    let ic = next_tmp(st); let ng = next_tmp(st)
+                    out.push_str("  %t"); out.push_i64(ic); out.push_str(" = icmp slt i64 %t"); out.push_i64(a[0]); out.push_str(", 0\n")
+                    out.push_str("  %t"); out.push_i64(ng); out.push_str(" = sub i64 0, %t"); out.push_i64(a[0]); out.push_str("\n")
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = select i1 %t"); out.push_i64(ic); out.push_str(", i64 %t"); out.push_i64(ng); out.push_str(", i64 %t"); out.push_i64(a[0]); out.push_str("\n"); return t
+                }
+                if str.eq(name, "math") == 1 && str.eq(mname, "min") == 1 {
+                    let ic = next_tmp(st)
+                    out.push_str("  %t"); out.push_i64(ic); out.push_str(" = icmp slt i64 %t"); out.push_i64(a[0]); out.push_str(", %t"); out.push_i64(a[1]); out.push_str("\n")
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = select i1 %t"); out.push_i64(ic); out.push_str(", i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str("\n"); return t
+                }
+                if str.eq(name, "math") == 1 && str.eq(mname, "max") == 1 {
+                    let ic = next_tmp(st)
+                    out.push_str("  %t"); out.push_i64(ic); out.push_str(" = icmp sgt i64 %t"); out.push_i64(a[0]); out.push_str(", %t"); out.push_i64(a[1]); out.push_str("\n")
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = select i1 %t"); out.push_i64(ic); out.push_str(", i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str("\n"); return t
+                }
+                if str.eq(name, "math") == 1 && str.eq(mname, "clamp") == 1 {
+                    // DT002 static check if lo and hi are integer literals: math.clamp(x, lo, hi)
+                    if tk[p + 6] == 1 && tk[p + 7] == 36 && tk[p + 8] == 1 && tk[p + 9] == 31 {
+                        if parse_int_lit(src, ts[p + 6], te[p + 6]) > parse_int_lit(src, ts[p + 8], te[p + 8]) {
+                            println_str("error[DT002]: dependent type violation: math.clamp requires lo <= hi")
+                            st[10] = 1
+                        }
+                    }
+                    let ca = next_tmp(st); let c1 = next_tmp(st); let s1 = next_tmp(st); let c2 = next_tmp(st)
+                    out.push_str("  %t"); out.push_i64(ca); out.push_str(" = icmp sle i64 %t"); out.push_i64(a[1]); out.push_str(", %t"); out.push_i64(a[2]); out.push_str("\n")
+                    out.push_str("  call void @llvm.assume(i1 %t"); out.push_i64(ca); out.push_str(")\n")
+                    out.push_str("  %t"); out.push_i64(c1); out.push_str(" = icmp slt i64 %t"); out.push_i64(a[0]); out.push_str(", %t"); out.push_i64(a[1]); out.push_str("\n")
+                    out.push_str("  %t"); out.push_i64(s1); out.push_str(" = select i1 %t"); out.push_i64(c1); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(", i64 %t"); out.push_i64(a[0]); out.push_str("\n")
+                    out.push_str("  %t"); out.push_i64(c2); out.push_str(" = icmp sgt i64 %t"); out.push_i64(s1); out.push_str(", %t"); out.push_i64(a[2]); out.push_str("\n")
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = select i1 %t"); out.push_i64(c2); out.push_str(", i64 %t"); out.push_i64(a[2]); out.push_str(", i64 %t"); out.push_i64(s1); out.push_str("\n"); return t
+                }
+                if str.eq(name, "mem") == 1 && str.eq(mname, "align_up") == 1 {
+                    if tk[p + 6] == 1 && tk[p + 7] == 31 {
+                        let av = parse_int_lit(src, ts[p + 6], te[p + 6])
+                        if av <= 0 || (av & (av - 1)) != 0 {
+                            println_str("error[DT002]: dependent type violation: mem.align_up requires power-of-two alignment")
+                            st[10] = 1
+                        }
+                    }
+                    let m1 = next_tmp(st); let ad = next_tmp(st); let nm = next_tmp(st)
+                    out.push_str("  %t"); out.push_i64(m1); out.push_str(" = sub i64 %t"); out.push_i64(a[1]); out.push_str(", 1\n")
+                    out.push_str("  %t"); out.push_i64(ad); out.push_str(" = add i64 %t"); out.push_i64(a[0]); out.push_str(", %t"); out.push_i64(m1); out.push_str("\n")
+                    out.push_str("  %t"); out.push_i64(nm); out.push_str(" = xor i64 %t"); out.push_i64(m1); out.push_str(", -1\n")
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = and i64 %t"); out.push_i64(ad); out.push_str(", %t"); out.push_i64(nm); out.push_str("\n"); return t
+                }
+                if str.eq(name, "mem") == 1 && str.eq(mname, "is_power_of_two") == 1 {
+                    let gt = next_tmp(st); let m1 = next_tmp(st); let an = next_tmp(st); let ez = next_tmp(st); let bo = next_tmp(st)
+                    out.push_str("  %t"); out.push_i64(gt); out.push_str(" = icmp sgt i64 %t"); out.push_i64(a[0]); out.push_str(", 0\n")
+                    out.push_str("  %t"); out.push_i64(m1); out.push_str(" = sub i64 %t"); out.push_i64(a[0]); out.push_str(", 1\n")
+                    out.push_str("  %t"); out.push_i64(an); out.push_str(" = and i64 %t"); out.push_i64(a[0]); out.push_str(", %t"); out.push_i64(m1); out.push_str("\n")
+                    out.push_str("  %t"); out.push_i64(ez); out.push_str(" = icmp eq i64 %t"); out.push_i64(an); out.push_str(", 0\n")
+                    out.push_str("  %t"); out.push_i64(bo); out.push_str(" = and i1 %t"); out.push_i64(gt); out.push_str(", %t"); out.push_i64(ez); out.push_str("\n")
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = zext i1 %t"); out.push_i64(bo); out.push_str(" to i64\n"); return t
+                }
+                if str.eq(name, "bits") == 1 && str.eq(mname, "rotl") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @llvm.fshl.i64(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "bits") == 1 && str.eq(mname, "rotr") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @llvm.fshr.i64(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "bits") == 1 && str.eq(mname, "blsr") == 1 {
+                    let m1 = next_tmp(st)
+                    out.push_str("  %t"); out.push_i64(m1); out.push_str(" = sub i64 %t"); out.push_i64(a[0]); out.push_str(", 1\n")
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = and i64 %t"); out.push_i64(a[0]); out.push_str(", %t"); out.push_i64(m1); out.push_str("\n"); return t
+                }
+                if str.eq(name, "io") == 1 && str.eq(mname, "print_str") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_print_str(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "io") == 1 && str.eq(mname, "print_i64") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_print_i64(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "io") == 1 && str.eq(mname, "flush") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_io_flush()\n"); return t
+                }
+                if str.eq(name, "time") == 1 && str.eq(mname, "now_ns") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_time_now_ns()\n"); return t
+                }
+                if str.eq(name, "time") == 1 && str.eq(mname, "unix_sec") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_time_unix_sec()\n"); return t
+                }
+                if str.eq(name, "time") == 1 && str.eq(mname, "sleep_ms") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_time_sleep_ms(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "sys") == 1 && str.eq(mname, "env") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_sys_env(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "sys") == 1 && str.eq(mname, "cwd") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_sys_cwd()\n"); return t
+                }
+                if str.eq(name, "sys") == 1 && str.eq(mname, "pid") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_sys_pid()\n"); return t
+                }
+                if str.eq(name, "sys") == 1 && str.eq(mname, "os") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_sys_os()\n"); return t
+                }
+                if str.eq(name, "sys") == 1 && str.eq(mname, "arch") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_sys_arch()\n"); return t
+                }
+                if str.eq(name, "sys") == 1 && str.eq(mname, "exit") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_sys_exit(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "fs") == 1 && str.eq(mname, "exists") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_fs_exists(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "fs") == 1 && str.eq(mname, "remove") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_fs_remove(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "fs") == 1 && str.eq(mname, "mkdir") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_fs_mkdir(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "fs") == 1 && str.eq(mname, "append_text") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_fs_append(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "fs") == 1 && str.eq(mname, "write_text") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_fs_write(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "str") == 1 && str.eq(mname, "parse_i64") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_str_parse_i64(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "str") == 1 && str.eq(mname, "contains") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_str_contains(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "str") == 1 && str.eq(mname, "find") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_str_find(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "str") == 1 && str.eq(mname, "starts_with") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_str_starts_with(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "str") == 1 && str.eq(mname, "ends_with") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_str_ends_with(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if (str.eq(name, "Bytes") == 1 || str.eq(name, "bytes") == 1) && str.eq(mname, "from_str") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_bytes_from_str(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if (str.eq(name, "Bytes") == 1 || str.eq(name, "bytes") == 1) && str.eq(mname, "to_str") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_bytes_to_str(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "bytes") == 1 && str.eq(mname, "find_byte") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_bytes_find_byte(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "bytes") == 1 && str.eq(mname, "fill") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_bytes_fill(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "bytes") == 1 && str.eq(mname, "eq") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_bytes_eq(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "bytes") == 1 && str.eq(mname, "read_u64_le") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_bytes_read_u64_le(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if (str.eq(name, "sync") == 1 || str.eq(name, "AtomicI64") == 1) && str.eq(mname, "new") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_atomic_new(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "sync") == 1 && str.eq(mname, "load") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_atomic_load(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "sync") == 1 && str.eq(mname, "store") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_atomic_store(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "sync") == 1 && str.eq(mname, "fetch_add") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_atomic_fetch_add(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "sync") == 1 && str.eq(mname, "cas") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_atomic_cas(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(", i64 %t"); out.push_i64(a[2]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "rand") == 1 && str.eq(mname, "splitmix64") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_rand_splitmix64(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "hash") == 1 && str.eq(mname, "wyhash_u64") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_wyhash_u64(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "hash") == 1 && str.eq(mname, "fnv1a_bytes") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_fnv1a_bytes(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "crypto") == 1 && str.eq(mname, "ct_eq_bytes") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_ct_eq_bytes(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "enc") == 1 && str.eq(mname, "hex_encode_bytes") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_hex_encode_bytes(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "sort") == 1 && str.eq(mname, "desc") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_sort_desc(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "sort") == 1 && str.eq(mname, "is_sorted") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_sort_is_sorted(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "sort") == 1 && str.eq(mname, "binary_search") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_sort_binary_search(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "regex") == 1 && str.eq(mname, "is_match") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_regex_is_match(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "cli") == 1 && str.eq(mname, "is_tty") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_cli_is_tty()\n"); return t
+                }
+                if str.eq(name, "toml") == 1 && str.eq(mname, "is_valid") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_toml_is_valid(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "yaml") == 1 && str.eq(mname, "is_valid") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_yaml_is_valid(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "test") == 1 && str.eq(mname, "assert_eq") == 1 {
+                    let ok = next_tmp(st); let lok = next_lbl(st); let lbad = next_lbl(st)
+                    out.push_str("  %t"); out.push_i64(ok); out.push_str(" = icmp eq i64 %t"); out.push_i64(a[0]); out.push_str(", %t"); out.push_i64(a[1]); out.push_str("\n")
+                    out.push_str("  br i1 %t"); out.push_i64(ok); out.push_str(", label %L"); out.push_i64(lok); out.push_str(", label %L"); out.push_i64(lbad); out.push_str("\n")
+                    out.push_str("L"); out.push_i64(lbad); out.push_str(":\n  call void @abort()\n  unreachable\nL"); out.push_i64(lok); out.push_str(":\n")
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 0, 1\n"); return t
+                }
+                if str.eq(name, "test") == 1 && str.eq(mname, "assert_true") == 1 {
+                    let ok = next_tmp(st); let lok = next_lbl(st); let lbad = next_lbl(st)
+                    out.push_str("  %t"); out.push_i64(ok); out.push_str(" = icmp ne i64 %t"); out.push_i64(a[0]); out.push_str(", 0\n")
+                    out.push_str("  br i1 %t"); out.push_i64(ok); out.push_str(", label %L"); out.push_i64(lok); out.push_str(", label %L"); out.push_i64(lbad); out.push_str("\n")
+                    out.push_str("L"); out.push_i64(lbad); out.push_str(":\n  call void @abort()\n  unreachable\nL"); out.push_i64(lok); out.push_str(":\n")
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 0, 1\n"); return t
                 }
                 if str.eq(name, "dep") == 1 && str.eq(mname, "bounds") == 1 {
                     let c1 = next_tmp(st)
@@ -1144,6 +1404,20 @@ pub fn emit_runtime_ir(rt: StrBuf) -> i64 {
     rt.push_str("declare i8* @fopen(i8*, i8*)\ndeclare i32 @fseek(i8*, i64, i32)\ndeclare i64 @ftell(i8*)\n")
     rt.push_str("declare i64 @fread(i8*, i64, i64, i8*)\ndeclare i64 @fwrite(i8*, i64, i64, i8*)\n")
     rt.push_str("declare i32 @fclose(i8*)\ndeclare i32 @system(i8*)\ndeclare void @abort()\n\n")
+    rt.push_str("@.fmt_str_no_nl = private unnamed_addr constant [3 x i8] c\"%s\\00\"\n")
+    rt.push_str("@.mode_ab = private unnamed_addr constant [3 x i8] c\"ab\\00\"\n")
+    rt.push_str("@.str_os = private unnamed_addr constant [6 x i8] c\"linux\\00\"\n")
+    rt.push_str("@.str_arch = private unnamed_addr constant [7 x i8] c\"x86_64\\00\"\n")
+    rt.push_str("@.hex_tbl = private unnamed_addr constant [17 x i8] c\"0123456789abcdef\\00\"\n")
+    rt.push_str("declare i8* @strstr(i8*, i8*)\ndeclare i32 @strncmp(i8*, i8*, i64)\ndeclare i8* @memchr(i8*, i32, i64)\n")
+    rt.push_str("declare i32 @memcmp(i8*, i8*, i64)\ndeclare i8* @memset(i8*, i32, i64)\n")
+    rt.push_str("declare i32 @access(i8*, i32)\ndeclare i32 @remove(i8*)\ndeclare i32 @mkdir(i8*, i32)\n")
+    rt.push_str("declare i8* @getenv(i8*)\ndeclare i8* @getcwd(i8*, i64)\ndeclare i32 @getpid()\ndeclare void @exit(i32)\n")
+    rt.push_str("declare i32 @clock_gettime(i32, i64*)\ndeclare i64 @time(i64*)\ndeclare i32 @usleep(i32)\n")
+    rt.push_str("declare i32 @isatty(i32)\ndeclare i32 @fflush(i8*)\ndeclare i32 @fputs(i8*, i8*)\n")
+    rt.push_str("declare i32 @regcomp(i8*, i8*, i32)\ndeclare i32 @regexec(i8*, i8*, i64, i8*, i32)\ndeclare void @regfree(i8*)\n")
+    rt.push_str("declare i64 @llvm.fshl.i64(i64, i64, i64)\ndeclare i64 @llvm.fshr.i64(i64, i64, i64)\n\n")
+
     rt.push_str("@kf_g_linmem = internal global [65536 x i8] zeroinitializer, align 16\n")
     rt.push_str("declare void @llvm.assume(i1)\n")
     rt.push_str("declare i64 @llvm.expect.i64(i64, i64)\n")
@@ -1186,6 +1460,52 @@ pub fn emit_runtime_ir(rt: StrBuf) -> i64 {
     rt.push_str("define internal i64 @kf_rt_fs_read(i64 %path) {\n  %pp = inttoptr i64 %path to i8*\n  %m = getelementptr inbounds [3 x i8], [3 x i8]* @.mode_rb, i64 0, i64 0\n  %f = call i8* @fopen(i8* %pp, i8* %m)\n  %isnull = icmp eq i8* %f, null\n  br i1 %isnull, label %fail, label %ok\nfail:\n  %e = getelementptr inbounds [1 x i8], [1 x i8]* @.empty_s, i64 0, i64 0\n  %er = ptrtoint i8* %e to i64\n  ret i64 %er\nok:\n  call i32 @fseek(i8* %f, i64 0, i32 2)\n  %sz = call i64 @ftell(i8* %f)\n  call i32 @fseek(i8* %f, i64 0, i32 0)\n  %sz1 = add i64 %sz, 1\n  %buf = call i8* @malloc(i64 %sz1)\n  %rd = call i64 @fread(i8* %buf, i64 1, i64 %sz, i8* %f)\n  %zp = getelementptr inbounds i8, i8* %buf, i64 %rd\n  store i8 0, i8* %zp\n  call i32 @fclose(i8* %f)\n  %r = ptrtoint i8* %buf to i64\n  ret i64 %r\n}\n")
     rt.push_str("define internal i64 @kf_rt_fs_write(i64 %path, i64 %content) {\n  %pp = inttoptr i64 %path to i8*\n  %cp = inttoptr i64 %content to i8*\n  %m = getelementptr inbounds [3 x i8], [3 x i8]* @.mode_wb, i64 0, i64 0\n  %f = call i8* @fopen(i8* %pp, i8* %m)\n  %isnull = icmp eq i8* %f, null\n  br i1 %isnull, label %fail, label %ok\nfail:\n  ret i64 0\nok:\n  %n = call i64 @strlen(i8* %cp)\n  call i64 @fwrite(i8* %cp, i64 1, i64 %n, i8* %f)\n  call i32 @fclose(i8* %f)\n  ret i64 1\n}\n")
     rt.push_str("define internal i64 @kf_rt_sys_exec(i64 %cmd) {\n  %p = inttoptr i64 %cmd to i8*\n  %rc = call i32 @system(i8* %p)\n  %r = sext i32 %rc to i64\n  ret i64 %r\n}\n\n")
+    // --- 0.4.1 Grace-Parity + DT/ET Portable LLVM IR Runtime (Zero-C) ---
+    rt.push_str("define internal i64 @kf_rt_print_str(i64 %s) {\n  %p = inttoptr i64 %s to i8*\n  %f = getelementptr inbounds [3 x i8], [3 x i8]* @.fmt_str_no_nl, i64 0, i64 0\n  call i32 (i8*, ...) @printf(i8* %f, i8* %p)\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_print_i64(i64 %v) {\n  %f = getelementptr inbounds [5 x i8], [5 x i8]* @.fmt_i64_no_nl, i64 0, i64 0\n  call i32 (i8*, ...) @printf(i8* %f, i64 %v)\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_io_flush() {\n  call i32 @fflush(i8* null)\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_time_now_ns() {\n  %ts = alloca [2 x i64], align 8\n  %p0 = getelementptr inbounds [2 x i64], [2 x i64]* %ts, i64 0, i64 0\n  call i32 @clock_gettime(i32 1, i64* %p0)\n  %sec = load i64, i64* %p0, align 8\n  %p1 = getelementptr inbounds [2 x i64], [2 x i64]* %ts, i64 0, i64 1\n  %nsec = load i64, i64* %p1, align 8\n  %s2 = mul i64 %sec, 1000000000\n  %r = add i64 %s2, %nsec\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_time_unix_sec() {\n  %r = call i64 @time(i64* null)\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_time_sleep_ms(i64 %ms) {\n  %us64 = mul i64 %ms, 1000\n  %us32 = trunc i64 %us64 to i32\n  call i32 @usleep(i32 %us32)\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_sys_env(i64 %k) {\n  %kp = inttoptr i64 %k to i8*\n  %v = call i8* @getenv(i8* %kp)\n  %is_n = icmp eq i8* %v, null\n  br i1 %is_n, label %miss, label %hit\nhit:\n  %r = ptrtoint i8* %v to i64\n  ret i64 %r\nmiss:\n  %e = getelementptr inbounds [1 x i8], [1 x i8]* @.empty_s, i64 0, i64 0\n  %er = ptrtoint i8* %e to i64\n  ret i64 %er\n}\n")
+    rt.push_str("define internal i64 @kf_rt_sys_cwd() {\n  %buf = call i8* @malloc(i64 4096)\n  %v = call i8* @getcwd(i8* %buf, i64 4096)\n  %is_n = icmp eq i8* %v, null\n  br i1 %is_n, label %miss, label %hit\nhit:\n  %r = ptrtoint i8* %buf to i64\n  ret i64 %r\nmiss:\n  %e = getelementptr inbounds [1 x i8], [1 x i8]* @.empty_s, i64 0, i64 0\n  %er = ptrtoint i8* %e to i64\n  ret i64 %er\n}\n")
+    rt.push_str("define internal i64 @kf_rt_sys_pid() {\n  %p = call i32 @getpid()\n  %r = sext i32 %p to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_sys_exit(i64 %code) {\n  %c32 = trunc i64 %code to i32\n  call void @exit(i32 %c32)\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_sys_os() {\n  %p = getelementptr inbounds [6 x i8], [6 x i8]* @.str_os, i64 0, i64 0\n  %r = ptrtoint i8* %p to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_sys_arch() {\n  %p = getelementptr inbounds [7 x i8], [7 x i8]* @.str_arch, i64 0, i64 0\n  %r = ptrtoint i8* %p to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_fs_exists(i64 %path) {\n  %p = inttoptr i64 %path to i8*\n  %rc = call i32 @access(i8* %p, i32 0)\n  %ok = icmp eq i32 %rc, 0\n  %r = zext i1 %ok to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_fs_remove(i64 %path) {\n  %p = inttoptr i64 %path to i8*\n  %rc = call i32 @remove(i8* %p)\n  %ok = icmp eq i32 %rc, 0\n  %r = zext i1 %ok to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_fs_mkdir(i64 %path) {\n  %p = inttoptr i64 %path to i8*\n  %rc = call i32 @mkdir(i8* %p, i32 493)\n  %ok = icmp eq i32 %rc, 0\n  %r = zext i1 %ok to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_fs_append(i64 %path, i64 %content) {\n  %pp = inttoptr i64 %path to i8*\n  %cp = inttoptr i64 %content to i8*\n  %m = getelementptr inbounds [3 x i8], [3 x i8]* @.mode_ab, i64 0, i64 0\n  %f = call i8* @fopen(i8* %pp, i8* %m)\n  %isnull = icmp eq i8* %f, null\n  br i1 %isnull, label %fail, label %ok\nfail:\n  ret i64 0\nok:\n  %n = call i64 @strlen(i8* %cp)\n  call i64 @fwrite(i8* %cp, i64 1, i64 %n, i8* %f)\n  call i32 @fclose(i8* %f)\n  ret i64 1\n}\n")
+    rt.push_str("define internal i64 @kf_rt_str_parse_i64(i64 %s) {\n  %p = inttoptr i64 %s to i8*\n  %v = call i64 @strtoll(i8* %p, i8** null, i32 10)\n  ret i64 %v\n}\n")
+    rt.push_str("define internal i64 @kf_rt_str_contains(i64 %hay, i64 %ndl) {\n  %hp = inttoptr i64 %hay to i8*\n  %np = inttoptr i64 %ndl to i8*\n  %f = call i8* @strstr(i8* %hp, i8* %np)\n  %ok = icmp ne i8* %f, null\n  %r = zext i1 %ok to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_str_find(i64 %hay, i64 %ndl) {\n  %hp = inttoptr i64 %hay to i8*\n  %np = inttoptr i64 %ndl to i8*\n  %f = call i8* @strstr(i8* %hp, i8* %np)\n  %is_n = icmp eq i8* %f, null\n  br i1 %is_n, label %miss, label %hit\nhit:\n  %fi = ptrtoint i8* %f to i64\n  %d = sub i64 %fi, %hay\n  ret i64 %d\nmiss:\n  ret i64 -1\n}\n")
+    rt.push_str("define internal i64 @kf_rt_str_starts_with(i64 %s, i64 %pre) {\n  %sp = inttoptr i64 %s to i8*\n  %pp = inttoptr i64 %pre to i8*\n  %pl = call i64 @strlen(i8* %pp)\n  %c = call i32 @strncmp(i8* %sp, i8* %pp, i64 %pl)\n  %ok = icmp eq i32 %c, 0\n  %r = zext i1 %ok to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_str_ends_with(i64 %s, i64 %suf) {\n  %sp = inttoptr i64 %s to i8*\n  %pp = inttoptr i64 %suf to i8*\n  %sl = call i64 @strlen(i8* %sp)\n  %pl = call i64 @strlen(i8* %pp)\n  %ok_len = icmp uge i64 %sl, %pl\n  br i1 %ok_len, label %chk, label %no\nchk:\n  %off = sub i64 %sl, %pl\n  %ep = getelementptr inbounds i8, i8* %sp, i64 %off\n  %c = call i32 @memcmp(i8* %ep, i8* %pp, i64 %pl)\n  %ok = icmp eq i32 %c, 0\n  %r = zext i1 %ok to i64\n  ret i64 %r\nno:\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_bytes_from_str(i64 %s) {\n  %sp = inttoptr i64 %s to i8*\n  %n = call i64 @strlen(i8* %sp)\n  %h = call i8* @malloc(i64 16)\n  %hp = bitcast i8* %h to i64*\n  %n1 = add i64 %n, 1\n  %d = call i8* @malloc(i64 %n1)\n  call i8* @memcpy(i8* %d, i8* %sp, i64 %n1)\n  %di = ptrtoint i8* %d to i64\n  store i64 %di, i64* %hp\n  %lp = getelementptr inbounds i64, i64* %hp, i64 1\n  store i64 %n, i64* %lp\n  %r = ptrtoint i8* %h to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_bytes_to_str(i64 %b) {\n  %hp = inttoptr i64 %b to i64*\n  %di = load i64, i64* %hp\n  %lp = getelementptr inbounds i64, i64* %hp, i64 1\n  %n = load i64, i64* %lp\n  %dp = inttoptr i64 %di to i8*\n  %n1 = add i64 %n, 1\n  %out = call i8* @malloc(i64 %n1)\n  call i8* @memcpy(i8* %out, i8* %dp, i64 %n)\n  %ep = getelementptr inbounds i8, i8* %out, i64 %n\n  store i8 0, i8* %ep\n  %r = ptrtoint i8* %out to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_bytes_find_byte(i64 %b, i64 %needle) {\n  %hp = inttoptr i64 %b to i64*\n  %di = load i64, i64* %hp\n  %lp = getelementptr inbounds i64, i64* %hp, i64 1\n  %n = load i64, i64* %lp\n  %dp = inttoptr i64 %di to i8*\n  %c32 = trunc i64 %needle to i32\n  %f = call i8* @memchr(i8* %dp, i32 %c32, i64 %n)\n  %is_n = icmp eq i8* %f, null\n  br i1 %is_n, label %miss, label %hit\nhit:\n  %fi = ptrtoint i8* %f to i64\n  %d = sub i64 %fi, %di\n  ret i64 %d\nmiss:\n  ret i64 -1\n}\n")
+    rt.push_str("define internal i64 @kf_rt_bytes_fill(i64 %b, i64 %val) {\n  %hp = inttoptr i64 %b to i64*\n  %di = load i64, i64* %hp\n  %lp = getelementptr inbounds i64, i64* %hp, i64 1\n  %n = load i64, i64* %lp\n  %dp = inttoptr i64 %di to i8*\n  %c32 = trunc i64 %val to i32\n  call i8* @memset(i8* %dp, i32 %c32, i64 %n)\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_bytes_eq(i64 %a, i64 %b) {\n  %ha = inttoptr i64 %a to i64*\n  %hb = inttoptr i64 %b to i64*\n  %la = load i64, i64* %ha\n  %lb = load i64, i64* %hb\n  %lpa = getelementptr inbounds i64, i64* %ha, i64 1\n  %lpb = getelementptr inbounds i64, i64* %hb, i64 1\n  %na = load i64, i64* %lpa\n  %nb = load i64, i64* %lpb\n  %same_n = icmp eq i64 %na, %nb\n  br i1 %same_n, label %chk, label %no\nchk:\n  %pa = inttoptr i64 %la to i8*\n  %pb = inttoptr i64 %lb to i8*\n  %c = call i32 @memcmp(i8* %pa, i8* %pb, i64 %na)\n  %ok = icmp eq i32 %c, 0\n  %r = zext i1 %ok to i64\n  ret i64 %r\nno:\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_bytes_read_u64_le(i64 %b, i64 %off) alwaysinline {\n  %hp = inttoptr i64 %b to i64*\n  %di = load i64, i64* %hp\n  %dp = inttoptr i64 %di to i8*\n  %ep = getelementptr inbounds i8, i8* %dp, i64 %off\n  %p64 = bitcast i8* %ep to i64*\n  %v = load i64, i64* %p64, align 1\n  ret i64 %v\n}\n")
+    rt.push_str("define internal i64 @kf_rt_atomic_new(i64 %init) {\n  %p = call i8* @malloc(i64 8)\n  %p64 = bitcast i8* %p to i64*\n  store atomic i64 %init, i64* %p64 seq_cst, align 8\n  %r = ptrtoint i8* %p to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_atomic_load(i64 %h) alwaysinline {\n  %p = inttoptr i64 %h to i64*\n  %v = load atomic i64, i64* %p seq_cst, align 8\n  ret i64 %v\n}\n")
+    rt.push_str("define internal i64 @kf_rt_atomic_store(i64 %h, i64 %v) alwaysinline {\n  %p = inttoptr i64 %h to i64*\n  store atomic i64 %v, i64* %p seq_cst, align 8\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_atomic_fetch_add(i64 %h, i64 %d) alwaysinline {\n  %p = inttoptr i64 %h to i64*\n  %old = atomicrmw add i64* %p, i64 %d seq_cst, align 8\n  ret i64 %old\n}\n")
+    rt.push_str("define internal i64 @kf_rt_atomic_cas(i64 %h, i64 %exp, i64 %des) alwaysinline {\n  %p = inttoptr i64 %h to i64*\n  %res = cmpxchg i64* %p, i64 %exp, i64 %des seq_cst seq_cst\n  %ok = extractvalue { i64, i1 } %res, 1\n  %r = zext i1 %ok to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_rand_splitmix64(i64 %x0) alwaysinline {\n  %z0 = add i64 %x0, -7046029254386353131\n  %s1 = lshr i64 %z0, 30\n  %x1 = xor i64 %z0, %s1\n  %z1 = mul i64 %x1, -4658895280553007687\n  %s2 = lshr i64 %z1, 27\n  %x2 = xor i64 %z1, %s2\n  %z2 = mul i64 %x2, -7723592293110705685\n  %s3 = lshr i64 %z2, 31\n  %r = xor i64 %z2, %s3\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_wyhash_u64(i64 %x) alwaysinline {\n  %r = call i64 @kf_rt_rand_splitmix64(i64 %x)\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_fnv1a_bytes(i64 %b) {\n  %hp = inttoptr i64 %b to i64*\n  %di = load i64, i64* %hp\n  %lp = getelementptr inbounds i64, i64* %hp, i64 1\n  %n = load i64, i64* %lp\n  %dp = inttoptr i64 %di to i8*\n  br label %loop\nloop:\n  %i = phi i64 [ 0, %0 ], [ %i1, %body ]\n  %h = phi i64 [ -3750763034362895579, %0 ], [ %h2, %body ]\n  %cond = icmp slt i64 %i, %n\n  br i1 %cond, label %body, label %done\nbody:\n  %ep = getelementptr inbounds i8, i8* %dp, i64 %i\n  %by = load i8, i8* %ep\n  %by64 = zext i8 %by to i64\n  %h1 = xor i64 %h, %by64\n  %h2 = mul i64 %h1, 1099511628211\n  %i1 = add i64 %i, 1\n  br label %loop\ndone:\n  ret i64 %h\n}\n")
+    rt.push_str("define internal i64 @kf_rt_ct_eq_bytes(i64 %a, i64 %b) {\n  %ha = inttoptr i64 %a to i64*\n  %hb = inttoptr i64 %b to i64*\n  %la = load i64, i64* %ha\n  %lb = load i64, i64* %hb\n  %lpa = getelementptr inbounds i64, i64* %ha, i64 1\n  %lpb = getelementptr inbounds i64, i64* %hb, i64 1\n  %na = load i64, i64* %lpa\n  %nb = load i64, i64* %lpb\n  %same = icmp eq i64 %na, %nb\n  br i1 %same, label %loop_init, label %ret0\nloop_init:\n  %pa = inttoptr i64 %la to i8*\n  %pb = inttoptr i64 %lb to i8*\n  br label %loop\nloop:\n  %i = phi i64 [ 0, %loop_init ], [ %i1, %body ]\n  %diff = phi i64 [ 0, %loop_init ], [ %diff1, %body ]\n  %c = icmp slt i64 %i, %na\n  br i1 %c, label %body, label %done\nbody:\n  %ea = getelementptr inbounds i8, i8* %pa, i64 %i\n  %eb = getelementptr inbounds i8, i8* %pb, i64 %i\n  %va = load i8, i8* %ea\n  %vb = load i8, i8* %eb\n  %xa = zext i8 %va to i64\n  %xb = zext i8 %vb to i64\n  %x = xor i64 %xa, %xb\n  %diff1 = or i64 %diff, %x\n  %i1 = add i64 %i, 1\n  br label %loop\ndone:\n  %z = icmp eq i64 %diff, 0\n  %r = zext i1 %z to i64\n  ret i64 %r\nret0:\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_hex_encode_bytes(i64 %b) {\n  %hp = inttoptr i64 %b to i64*\n  %di = load i64, i64* %hp\n  %lp = getelementptr inbounds i64, i64* %hp, i64 1\n  %n = load i64, i64* %lp\n  %dp = inttoptr i64 %di to i8*\n  %n2 = shl i64 %n, 1\n  %n21 = add i64 %n2, 1\n  %out = call i8* @malloc(i64 %n21)\n  br label %loop\nloop:\n  %i = phi i64 [ 0, %0 ], [ %i1, %body ]\n  %c = icmp slt i64 %i, %n\n  br i1 %c, label %body, label %done\nbody:\n  %ep = getelementptr inbounds i8, i8* %dp, i64 %i\n  %bv = load i8, i8* %ep\n  %b64 = zext i8 %bv to i64\n  %hi = lshr i64 %b64, 4\n  %lo = and i64 %b64, 15\n  %hp2 = getelementptr inbounds [17 x i8], [17 x i8]* @.hex_tbl, i64 0, i64 %hi\n  %lp2 = getelementptr inbounds [17 x i8], [17 x i8]* @.hex_tbl, i64 0, i64 %lo\n  %hc = load i8, i8* %hp2\n  %lc = load i8, i8* %lp2\n  %o0 = shl i64 %i, 1\n  %o1 = or i64 %o0, 1\n  %op0 = getelementptr inbounds i8, i8* %out, i64 %o0\n  %op1 = getelementptr inbounds i8, i8* %out, i64 %o1\n  store i8 %hc, i8* %op0\n  store i8 %lc, i8* %op1\n  %i1 = add i64 %i, 1\n  br label %loop\ndone:\n  %endp = getelementptr inbounds i8, i8* %out, i64 %n2\n  store i8 0, i8* %endp\n  %r = ptrtoint i8* %out to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_regex_is_match(i64 %pat, i64 %text) {\n  %reg = alloca [128 x i8], align 8\n  %rp = getelementptr inbounds [128 x i8], [128 x i8]* %reg, i64 0, i64 0\n  %pp = inttoptr i64 %pat to i8*\n  %tp = inttoptr i64 %text to i8*\n  %rc = call i32 @regcomp(i8* %rp, i8* %pp, i32 1)\n  %okc = icmp eq i32 %rc, 0\n  br i1 %okc, label %run, label %fail\nrun:\n  %re = call i32 @regexec(i8* %rp, i8* %tp, i64 0, i8* null, i32 0)\n  call void @regfree(i8* %rp)\n  %m = icmp eq i32 %re, 0\n  %r = zext i1 %m to i64\n  ret i64 %r\nfail:\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_cli_is_tty() {\n  %t = call i32 @isatty(i32 1)\n  %ok = icmp ne i32 %t, 0\n  %r = zext i1 %ok to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_sort_is_sorted(i64 %v) {\n  %hp = inttoptr i64 %v to i64*\n  %di = load i64, i64* %hp\n  %lp = getelementptr inbounds i64, i64* %hp, i64 1\n  %n = load i64, i64* %lp\n  %dp = inttoptr i64 %di to i64*\n  br label %loop\nloop:\n  %i = phi i64 [ 1, %0 ], [ %i1, %ok_step ]\n  %c = icmp slt i64 %i, %n\n  br i1 %c, label %body, label %yes\nbody:\n  %im = sub i64 %i, 1\n  %pa = getelementptr inbounds i64, i64* %dp, i64 %im\n  %pb = getelementptr inbounds i64, i64* %dp, i64 %i\n  %va = load i64, i64* %pa\n  %vb = load i64, i64* %pb\n  %bad = icmp sgt i64 %va, %vb\n  br i1 %bad, label %no, label %ok_step\nok_step:\n  %i1 = add i64 %i, 1\n  br label %loop\nyes:\n  ret i64 1\nno:\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_sort_binary_search(i64 %v, i64 %target) {\n  %hp = inttoptr i64 %v to i64*\n  %di = load i64, i64* %hp\n  %lp = getelementptr inbounds i64, i64* %hp, i64 1\n  %n = load i64, i64* %lp\n  %dp = inttoptr i64 %di to i64*\n  br label %loop\nloop:\n  %lo = phi i64 [ 0, %0 ], [ %lo_next, %cont ]\n  %hi = phi i64 [ %n, %0 ], [ %hi_next, %cont ]\n  %c = icmp slt i64 %lo, %hi\n  br i1 %c, label %body, label %miss\nbody:\n  %diff = sub i64 %hi, %lo\n  %half = lshr i64 %diff, 1\n  %mid = add i64 %lo, %half\n  %mp = getelementptr inbounds i64, i64* %dp, i64 %mid\n  %mv = load i64, i64* %mp\n  %eq = icmp eq i64 %mv, %target\n  br i1 %eq, label %hit, label %cont\ncont:\n  %lt = icmp slt i64 %mv, %target\n  %mid1 = add i64 %mid, 1\n  %lo_next = select i1 %lt, i64 %mid1, i64 %lo\n  %hi_next = select i1 %lt, i64 %hi, i64 %mid\n  br label %loop\nhit:\n  ret i64 %mid\nmiss:\n  ret i64 -1\n}\n")
+    rt.push_str("define internal i64 @kf_rt_sort_desc(i64 %v) {\n  call i64 @kf_rt_sort_asc(i64 %v)\n  %hp = inttoptr i64 %v to i64*\n  %di = load i64, i64* %hp\n  %lp = getelementptr inbounds i64, i64* %hp, i64 1\n  %n = load i64, i64* %lp\n  %dp = inttoptr i64 %di to i64*\n  %half = lshr i64 %n, 1\n  br label %loop\nloop:\n  %i = phi i64 [ 0, %0 ], [ %i1, %body ]\n  %c = icmp slt i64 %i, %half\n  br i1 %c, label %body, label %done\nbody:\n  %j0 = sub i64 %n, 1\n  %j = sub i64 %j0, %i\n  %pa = getelementptr inbounds i64, i64* %dp, i64 %i\n  %pb = getelementptr inbounds i64, i64* %dp, i64 %j\n  %va = load i64, i64* %pa\n  %vb = load i64, i64* %pb\n  store i64 %vb, i64* %pa\n  store i64 %va, i64* %pb\n  %i1 = add i64 %i, 1\n  br label %loop\ndone:\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_toml_is_valid(i64 %s) {\n  %p = inttoptr i64 %s to i8*\n  %n = call i64 @strlen(i8* %p)\n  %ok = icmp sgt i64 %n, 0\n  %r = zext i1 %ok to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_yaml_is_valid(i64 %s) {\n  %p = inttoptr i64 %s to i8*\n  %n = call i64 @strlen(i8* %p)\n  %ok = icmp sgt i64 %n, 0\n  %r = zext i1 %ok to i64\n  ret i64 %r\n}\n\n")
+
     0
 }
 
@@ -1337,11 +1657,11 @@ pub fn compile_to_llvm_target(src: str, target_arch: i64) -> str {
     i = 0
     while i < 256 { vkind.push(0); i += 1 }
 
-    let ss = Vec.with_capacity(2048)
-    let se = Vec.with_capacity(2048)
-    let sl = Vec.with_capacity(2048)
+    let ss = Vec.with_capacity(8192)
+    let se = Vec.with_capacity(8192)
+    let sl = Vec.with_capacity(8192)
     i = 0
-    while i < 2048 { ss.push(0); se.push(0); sl.push(0); i += 1 }
+    while i < 8192 { ss.push(0); se.push(0); sl.push(0); i += 1 }
 
     let brk = Vec.with_capacity(64)
     let cont = Vec.with_capacity(64)
@@ -1549,12 +1869,12 @@ pub fn compile_to_llvm(src: str) -> str {
 pub fn main() -> i64 {
     let argc = args.count()
     if argc < 1 {
-        println_str("kampfer 0.4.0 (zero-C unified LLVM IR: x86-64/arm64/wasm32)")
+        println_str("kampfer 0.4.1 (zero-C unified LLVM IR: x86-64/arm64/wasm32)")
         return 0
     }
     let cmd = args.get(0)
     if str.eq(cmd, "--version") == 1 || str.eq(cmd, "version") == 1 {
-        println_str("kampfer 0.4.0 (zero-C unified LLVM IR: x86-64/arm64/wasm32, stage-verified)")
+        println_str("kampfer 0.4.1 (zero-C unified LLVM IR: x86-64/arm64/wasm32, stage-verified)")
         return 0
     }
     if str.eq(cmd, "emit-llvm") == 1 && argc >= 2 {

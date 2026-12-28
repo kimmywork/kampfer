@@ -1,50 +1,8 @@
-// std/str.kf — Kampfer 0.3.0 Zero-GC String & StrBuf Standard Library
-// Built-in compiler-lowered primitives:
-//   str.len(s: str) -> i64
-//   str.byte_at(s: str, idx: i64) -> i64
-//   str.eq(a: str, b: str) -> i64
-//   str.slice(s: str, start: i64, end: i64) -> str
-//   str.concat(a: str, b: str) -> str
-//   str.from_i64(v: i64) -> str
-//   StrBuf.new() -> StrBuf
-//   sb.push_str(s: str), sb.push_byte(b: i64), sb.push_i64(v: i64), sb.to_str() -> str
-
-pub fn is_digit(b: i64) -> i64 {
-    if b >= 48 && b <= 57 { return 1 }
-    0
-}
-
-pub fn is_alpha(b: i64) -> i64 {
-    if (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 { return 1 }
-    0
-}
-
-pub fn is_alnum(b: i64) -> i64 {
-    if is_alpha(b) == 1 || is_digit(b) == 1 { return 1 }
-    0
-}
-
-pub fn is_space(b: i64) -> i64 {
-    if b == 32 || b == 9 || b == 10 || b == 13 { return 1 }
-    0
-}
-
-pub fn parse_i64(s: str) -> i64 {
-    let n = str.len(s)
-    var i: i64 = 0
-    var neg: i64 = 0
-    if i < n && str.byte_at(s, i) == 45 {
-        neg = 1
-        i += 1
-    }
-    var acc: i64 = 0
-    while i < n {
-        let b = str.byte_at(s, i)
-        if b >= 48 && b <= 57 {
-            acc = acc * 10 + (b - 48)
-        }
-        i += 1
-    }
-    if neg == 1 { return -acc }
-    acc
-}
+//! std.str — Zero-Copy String Views & Pre-Sized StrBuf / StringBuilder
+//! Lowered directly to @kf_rt_str_* and @kf_rt_sb_* LLVM IR kernels.
+pub fn is_empty(s: str) -> i64 { if str.len(s) == 0 { return 1 } 0 }
+pub fn contains(hay: str, ndl: str) -> i64 { str.contains(hay, ndl) }
+pub fn find(hay: str, ndl: str) -> i64 { str.find(hay, ndl) }
+pub fn starts_with(s: str, pre: str) -> i64 { str.starts_with(s, pre) }
+pub fn ends_with(s: str, suf: str) -> i64 { str.ends_with(s, suf) }
+pub fn parse_i64(s: str) -> i64 { str.parse_i64(s) }

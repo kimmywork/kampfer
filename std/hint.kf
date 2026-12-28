@@ -1,0 +1,4 @@
+//! std.hint — Zero-Cost LLVM Optimizer Hints (@llvm.assume, @llvm.expect)
+pub fn assume(cond: i64) -> i64 { hint.assume(cond) }
+pub fn likely(cond: i64) -> i64 { hint.likely(cond) }
+pub fn unlikely(cond: i64) -> i64 { hint.unlikely(cond) }

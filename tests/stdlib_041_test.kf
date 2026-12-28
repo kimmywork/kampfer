@@ -1,0 +1,125 @@
+// Comprehensive Kampfer 0.4.1 Test: All 28 Grace-parity Stdlib Modules + DT/ET Proofs
+use std.prelude
+use std.math
+use std.mem
+use std.bits
+use std.bytes
+use std.str
+use std.collections
+use std.sort
+use std.hash
+use std.crypto
+use std.enc
+use std.json
+use std.toml
+use std.yaml
+use std.io
+use std.fs
+use std.sys
+use std.time
+use std.rand
+use std.sync
+use std.test
+use std.regex
+use std.cli
+
+pub fn checked_div(a: i64, b: i64) -> i64 requires b != 0 {
+    let nz = dep.nonzero(b)
+    a / nz
+}
+
+pub fn main() -> i64 {
+    // 1. Existential Types (prelude Option & Result)
+    let opt_some = prelude.some(42)
+    let opt_none = prelude.none()
+    test.assert_eq(prelude.is_some(opt_some), 1)
+    test.assert_eq(prelude.is_some(opt_none), 0)
+    test.assert_eq(prelude.unwrap_or(opt_some, 0), 42)
+    test.assert_eq(prelude.unwrap_or(opt_none, 99), 99)
+
+    let res_ok = prelude.ok(777)
+    let res_err = prelude.err(404)
+    test.assert_eq(prelude.is_ok(res_ok), 1)
+    test.assert_eq(prelude.is_ok(res_err), 0)
+    test.assert_eq(prelude.unwrap_or(res_ok, 0), 777)
+    test.assert_eq(exist.tag(res_err), 2)
+    test.assert_eq(exist.val(res_err), 404)
+
+    // 2. Dependent Types (requires + dep.nonzero + dep.bounds + math.clamp + mem.align_up)
+    test.assert_eq(checked_div(100, 4), 25)
+    test.assert_eq(math.abs(-42), 42)
+    test.assert_eq(math.min(10, 20), 10)
+    test.assert_eq(math.max(10, 20), 20)
+    test.assert_eq(math.clamp(150, 0, 100), 100)
+    test.assert_eq(mem.align_up(19, 16), 32)
+    test.assert_eq(mem.is_power_of_two(64), 1)
+    test.assert_eq(mem.is_power_of_two(63), 0)
+
+    // 3. Bits
+    test.assert_eq(bits.popcnt(255), 8)
+    test.assert_eq(bits.ctz(16), 4)
+    test.assert_eq(bits.blsr(12), 8)
+    test.assert_eq(bits.rotr(bits.rotl(12345, 7), 7), 12345)
+
+    // 4. Bytes + Hash + Crypto + Enc
+    let b = Bytes.from_str("kampfer-0.4.1")
+    test.assert_eq(bytes.find_byte(b, 45), 7)
+    let b2 = Bytes.from_str("kampfer-0.4.1")
+    test.assert_eq(bytes.eq(b, b2), 1)
+    test.assert_eq(crypto.ct_eq_bytes(b, b2), 1)
+    test.assert_true(hash.crc32c_bytes(b) != 0)
+    test.assert_true(hash.fnv1a_bytes(b) != 0)
+    test.assert_true(hash.wyhash_u64(42) != 0)
+    let hx = enc.hex_encode_bytes(Bytes.from_str("AB"))
+    test.assert_eq(str.eq(hx, "4142"), 1)
+    let sha = crypto.sha256_bytes(b)
+    test.assert_eq(str.len(sha), 64)
+
+    // 5. Str
+    test.assert_eq(str.parse_i64("12345"), 12345)
+    test.assert_eq(str.contains("hello kampfer", "kampfer"), 1)
+    test.assert_eq(str.find("hello kampfer", "kampfer"), 6)
+    test.assert_eq(str.starts_with("kampfer", "kamp"), 1)
+    test.assert_eq(str.ends_with("kampfer", "fer"), 1)
+
+    // 6. Collections + Sort
+    let v = Vec.with_capacity(8)
+    v.push(30); v.push(10); v.push(50); v.push(20); v.push(40)
+    sort.asc(v)
+    test.assert_eq(sort.is_sorted(v), 1)
+    test.assert_eq(sort.binary_search(v, 30), 2)
+    sort.desc(v)
+    test.assert_eq(v[0], 50)
+    test.assert_eq(v[4], 10)
+
+    // 7. JSON / TOML / YAML
+    let j = json.parse("[1,2,3]")
+    test.assert_eq(j.is_valid(), 1)
+    test.assert_eq(toml.is_valid("name = \"kampfer\""), 1)
+    test.assert_eq(yaml.is_valid("name: kampfer"), 1)
+
+    // 8. Sync (LLVM AtomicI64)
+    let a = sync.new(10)
+    test.assert_eq(sync.load(a), 10)
+    test.assert_eq(sync.fetch_add(a, 5), 10)
+    test.assert_eq(sync.load(a), 15)
+    test.assert_eq(sync.cas(a, 15, 99), 1)
+    test.assert_eq(sync.load(a), 99)
+
+    // 9. Time + Rand + Sys + FS + Regex + CLI
+    let t0 = time.now_ns()
+    test.assert_true(t0 > 0)
+    test.assert_true(time.unix_sec() > 1700000000)
+    test.assert_true(rand.splitmix64(1) != rand.splitmix64(2))
+    test.assert_true(sys.pid() > 0)
+    test.assert_eq(str.eq(sys.os(), "linux"), 1)
+    test.assert_eq(fs.write_text("/tmp/kf041_fs_test.txt", "ok"), 1)
+    test.assert_eq(fs.exists("/tmp/kf041_fs_test.txt"), 1)
+    test.assert_eq(fs.remove("/tmp/kf041_fs_test.txt"), 1)
+    test.assert_eq(regex.is_match("^kampfer-[0-9]+\\.[0-9]+\\.[0-9]+$", "kampfer-0.4.1"), 1)
+    test.assert_eq(regex.is_match("^grace-[0-9]+$", "kampfer-0.4.1"), 0)
+    let _tty = cli.is_tty()
+
+    println_str("ALL 28-MODULE STDLIB + DT/ET TESTS PASSED!")
+    0
+}

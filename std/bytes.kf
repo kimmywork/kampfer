@@ -1,0 +1,12 @@
+//! std.bytes — Dependent-Length Bytes[N] with Static DT001 Bounds & QTT Linear Drop
+//! Supports Bytes.zeroed(N), Bytes.from_str(s), bytes.find_byte, bytes.eq, bytes.fill, bytes.read_u64_le.
+pub fn count_byte(b: Bytes, needle: i64) -> i64 {
+    let n = b.len()
+    var i: i64 = 0
+    var c: i64 = 0
+    while i < n {
+        if b[dep.bounds(i, n)] == needle { c += 1 }
+        i += 1
+    }
+    c
+}

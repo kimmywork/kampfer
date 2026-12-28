@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kampfer 0.4.0 Playground — Compile &amp; Run in WebAssembly</title>
+<title>Kampfer 0.4.1 Playground — Compile &amp; Run in WebAssembly</title>
 <style>
 :root, [data-theme='mecha'] {
   --bg: #070b14; --bg2: #0e1629; --card: #111c33; --border: #233554;
@@ -69,7 +69,7 @@ footer { padding: 18px 0 36px; border-top: 1px solid var(--border); color: var(-
 <header><div class="wrap nav">
   <div class="brand">
     <a href="index.html">KAMPFER</a>
-    <span class="badge">v0.4.0 PLAYGROUND</span>
+    <span class="badge">v0.4.1 PLAYGROUND</span>
   </div>
   <div class="nav-right">
     <a class="tbtn" href="index.html">&larr; Docs &amp; Benchmarks</a>
@@ -82,7 +82,7 @@ footer { padding: 18px 0 36px; border-top: 1px solid var(--border); color: var(-
 
 <main class="wrap">
   <div class="hero">
-    <h1>Kampfer 0.4.0 In-Browser WebAssembly Playground</h1>
+    <h1>Kampfer 0.4.1 In-Browser WebAssembly Playground</h1>
     <p>Zero-C unified LLVM IR architecture (<code>x86-64</code> / <code>ARM64</code> / <code>wasm32</code>). Edit Kampfer code below, compile directly to a real <b>WebAssembly 1.0 MVP binary</b> inside your browser, inspect the emitted <b>LLVM 14 IR</b> (with <code>@llvm.assume</code>, <code>dep.bounds</code>, <code>exist.pack</code>, <code>bits.*</code>), and execute live via <code>WebAssembly.instantiate()</code>.</p>
   </div>
 
@@ -90,7 +90,7 @@ footer { padding: 18px 0 36px; border-top: 1px solid var(--border); color: var(-
     <div class="toolbar-left">
       <label for="preset" style="font-family:var(--mono);font-size:0.78rem;color:var(--muted);">Preset:</label>
       <select id="preset">
-        <option value="dep_exist">Dependent &amp; Existential Types (0.4.0)</option>
+        <option value="dep_exist">Dependent &amp; Existential Types (0.4.1)</option>
         <option value="bits_hint">Bits &amp; Hints (@llvm.assume / popcnt / ctz)</option>
         <option value="linmem">Linear Memory (Starfox Wasm32)</option>
         <option value="loop_sum">Loop &amp; Arithmetic Checksum</option>
@@ -105,12 +105,12 @@ footer { padding: 18px 0 36px; border-top: 1px solid var(--border); color: var(-
   <div class="grid">
     <section class="pane">
       <div class="pane-head">
-        <span>source.kf &mdash; Kampfer 0.4.0</span>
+        <span>source.kf &mdash; Kampfer 0.4.1</span>
         <span id="type-status" class="ok">ZERO-C UNIFIED BACKEND</span>
       </div>
       <textarea id="editor" spellcheck="false"></textarea>
       <div class="metrics">
-        <span>Compiler: <b>kampfer 0.4.0 (self-hosted)</b></span>
+        <span>Compiler: <b>kampfer 0.4.1 (self-hosted)</b></span>
         <span>Target: <b>wasm32-unknown-unknown</b></span>
         <span>Self-hosted Wasm Obj: <b>391 KB</b></span>
       </div>
@@ -141,14 +141,14 @@ footer { padding: 18px 0 36px; border-top: 1px solid var(--border); color: var(-
 </main>
 
 <footer class="wrap">
-  <span>Kampfer 0.4.0 &mdash; Zero-C Self-Hosted Unified LLVM IR (<code>bootstrap/kampfer.ll.gz</code>, <code>build/kampfer_wasm32.o</code> 391 KB).</span>
+  <span>Kampfer 0.4.1 &mdash; Zero-C Self-Hosted Unified LLVM IR (<code>bootstrap/kampfer.ll.gz</code>, <code>build/kampfer_wasm32.o</code> 391 KB).</span>
   <span>Runs 100% locally in your browser via native WebAssembly 1.0 MVP.</span>
 </footer>
 
 <script>
 (function() {
   const PRESETS = {
-    dep_exist: `// Kampfer 0.4.0 — Dependent Bounds & Existential Witness
+    dep_exist: `// Kampfer 0.4.1 — Dependent Bounds & Existential Witness
 type Pos = i64 where self > 0;
 type SizedVec = Vec;
 
@@ -163,7 +163,7 @@ pub fn main() -> i64 {
     println(res)
     return 0
 }`,
-    bits_hint: `// Kampfer 0.4.0 — Inline Bit Intrinsics & @llvm.assume
+    bits_hint: `// Kampfer 0.4.1 — Inline Bit Intrinsics & @llvm.assume
 pub fn fast_pop_lead(x: i64) -> i64 requires x > 0 {
     hint.assume(x > 0)
     let c = bits.popcnt(x)
@@ -176,7 +176,7 @@ pub fn main() -> i64 {
     println(bits.popcnt(255))
     return 0
 }`,
-    linmem: `// Kampfer 0.4.0 — Unified Linear Memory (same backend as Starfox Wasm32)
+    linmem: `// Kampfer 0.4.1 — Unified Linear Memory (same backend as Starfox Wasm32)
 pub fn main() -> i64 {
     mem.store(0, 123456789)
     mem.store(8, 2026)
@@ -184,7 +184,7 @@ pub fn main() -> i64 {
     println(mem.load(8))
     return 0
 }`,
-    loop_sum: `// Kampfer 0.4.0 — Loop Checksum Executed in Native Wasm32
+    loop_sum: `// Kampfer 0.4.1 — Loop Checksum Executed in Native Wasm32
 pub fn main() -> i64 {
     var i: i64 = 1
     var sum: i64 = 0

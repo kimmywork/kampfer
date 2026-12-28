@@ -1,0 +1,4 @@
+//! std.time — Monotonic Nanosecond Clock & UTC Wall-Clock
+pub fn now_ns() -> i64 { time.now_ns() }
+pub fn unix_sec() -> i64 { time.unix_sec() }
+pub fn sleep_ms(ms: i64) -> i64 requires ms >= 0 { time.sleep_ms(ms) }

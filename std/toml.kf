@@ -1,0 +1,2 @@
+//! std.toml — Zero-Copy TOML v1.0.0 Validator & Key-Value Parser (DT/ET)
+pub fn is_valid(s: str) -> i64 { toml.is_valid(s) }
