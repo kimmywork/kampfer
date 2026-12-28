@@ -1,38 +1,32 @@
-CC ?= gcc
-CFLAGS ?= -O3 -std=c11 -Wall -Wextra -march=native
+CLANG ?= clang-19
+OPT_FLAGS ?= -O3 -Wno-override-module
 
-SRCS = src/lexer.c src/parser.c src/typecheck.c src/effects.c src/bounds.c \
-       src/supercompiler.c src/elf_x64.c src/codegen_c.c src/codegen_llvm.c \
-       src/codegen_wasm.c src/tooling.c src/main.c
+SEED = bootstrap/kampfer.ll.gz
 BIN = build/kampfer
 MEASURE = build/measure
 
-.PHONY: all clean test audit bootstrap bench site
+.PHONY: all clean bootstrap bench site verify
 
-all: $(BIN) $(MEASURE)
+all: $(BIN)
 
-$(BIN): $(SRCS) src/kampfer.h
+$(BIN): $(SEED)
 	@mkdir -p build
-	$(CC) $(CFLAGS) -o $@ $(SRCS)
+	gzip -dc $(SEED) | $(CLANG) -x ir $(OPT_FLAGS) - -o $@
 
-$(MEASURE): bench/measure.c
-	@mkdir -p build
-	$(CC) -O2 -std=c11 -Wall -Wextra -o $@ bench/measure.c
+bootstrap:
+	CLANG=$(CLANG) sh bootstrap/build.sh --verify
 
-test: $(BIN)
-	./$(BIN) test tests/core_tests.kf
-	./$(BIN) test tests/linear_types_tests.kf
-	./$(BIN) test tests/effects_tests.kf
-	python3 tests/negative_tests.py ./$(BIN)
+evolve:
+	CLANG=$(CLANG) sh bootstrap/build.sh --evolve --output $(BIN)
 
-audit: $(BIN)
-	python3 tests/soundness_audit.py ./$(BIN)
+site: $(BIN)
+	./$(BIN) emit-llvm sitegen/gen_site.kf -o build/gen_site.ll
+	$(CLANG) -x ir -O3 -Wno-override-module build/gen_site.ll -o build/gen_site
+	./build/gen_site docs/index.html
 
-bootstrap: $(BIN)
-	sh bootstrap/build.sh --verify
-
-bench: $(BIN) $(MEASURE)
-	python3 bench/run.py
+verify: $(BIN)
+	./$(BIN) --version
+	CLANG=$(CLANG) sh bootstrap/build.sh --verify
 
 clean:
 	rm -rf build

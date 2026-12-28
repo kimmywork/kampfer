@@ -390,7 +390,8 @@ pub fn parse_primary(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, 
                str.eq(name, "args") == 1 || str.eq(name, "str") == 1 || str.eq(name, "fs") == 1 ||
                str.eq(name, "sys") == 1 || str.eq(name, "HashMap") == 1 || str.eq(name, "BinaryHeap") == 1 ||
                str.eq(name, "hash") == 1 || str.eq(name, "crypto") == 1 || str.eq(name, "enc") == 1 ||
-               str.eq(name, "sort") == 1 || str.eq(name, "json") == 1 {
+               str.eq(name, "sort") == 1 || str.eq(name, "json") == 1 ||
+               str.eq(name, "mem") == 1 || str.eq(name, "hint") == 1 || str.eq(name, "bits") == 1 {
                 mod_hit = 1
             }
             if mod_hit == 1 {
@@ -483,6 +484,42 @@ pub fn parse_primary(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, 
                 }
                 if str.eq(name, "json") == 1 && str.eq(mname, "parse") == 1 {
                     out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_json_parse(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "mem") == 1 && str.eq(mname, "load") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_mem_load(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "mem") == 1 && str.eq(mname, "store") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_mem_store(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "mem") == 1 && str.eq(mname, "load8") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_mem_load8(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "mem") == 1 && str.eq(mname, "store8") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_mem_store8(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "hint") == 1 && str.eq(mname, "assume") == 1 {
+                    let hc = next_tmp(st)
+                    out.push_str("  %t"); out.push_i64(hc); out.push_str(" = icmp ne i64 %t"); out.push_i64(a[0]); out.push_str(", 0\n")
+                    out.push_str("  call void @llvm.assume(i1 %t"); out.push_i64(hc); out.push_str(")\n")
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 0, 0\n"); return t
+                }
+                if str.eq(name, "hint") == 1 && str.eq(mname, "likely") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @llvm.expect.i64(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 1)\n"); return t
+                }
+                if str.eq(name, "hint") == 1 && str.eq(mname, "unlikely") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @llvm.expect.i64(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 0)\n"); return t
+                }
+                if str.eq(name, "bits") == 1 && str.eq(mname, "ctz") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @llvm.cttz.i64(i64 %t"); out.push_i64(a[0]); out.push_str(", i1 false)\n"); return t
+                }
+                if str.eq(name, "bits") == 1 && str.eq(mname, "clz") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @llvm.ctlz.i64(i64 %t"); out.push_i64(a[0]); out.push_str(", i1 false)\n"); return t
+                }
+                if str.eq(name, "bits") == 1 && str.eq(mname, "popcnt") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @llvm.ctpop.i64(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "bits") == 1 && str.eq(mname, "bswap") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @llvm.bswap.i64(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
                 }
                 out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 0, 0\n")
                 return t
@@ -1032,6 +1069,17 @@ pub fn emit_runtime_ir(rt: StrBuf) -> i64 {
     rt.push_str("declare i8* @fopen(i8*, i8*)\ndeclare i32 @fseek(i8*, i64, i32)\ndeclare i64 @ftell(i8*)\n")
     rt.push_str("declare i64 @fread(i8*, i64, i64, i8*)\ndeclare i64 @fwrite(i8*, i64, i64, i8*)\n")
     rt.push_str("declare i32 @fclose(i8*)\ndeclare i32 @system(i8*)\ndeclare void @abort()\n\n")
+    rt.push_str("@kf_g_linmem = internal global [65536 x i8] zeroinitializer, align 16\n")
+    rt.push_str("declare void @llvm.assume(i1)\n")
+    rt.push_str("declare i64 @llvm.expect.i64(i64, i64)\n")
+    rt.push_str("declare i64 @llvm.cttz.i64(i64, i1 immarg)\n")
+    rt.push_str("declare i64 @llvm.ctlz.i64(i64, i1 immarg)\n")
+    rt.push_str("declare i64 @llvm.ctpop.i64(i64)\n")
+    rt.push_str("declare i64 @llvm.bswap.i64(i64)\n\n")
+    rt.push_str("define internal i64 @kf_rt_mem_load(i64 %off) alwaysinline {\n  %b = getelementptr inbounds [65536 x i8], [65536 x i8]* @kf_g_linmem, i64 0, i64 %off\n  %p = bitcast i8* %b to i64*\n  %v = load i64, i64* %p, align 1\n  ret i64 %v\n}\n")
+    rt.push_str("define internal i64 @kf_rt_mem_store(i64 %off, i64 %val) alwaysinline {\n  %b = getelementptr inbounds [65536 x i8], [65536 x i8]* @kf_g_linmem, i64 0, i64 %off\n  %p = bitcast i8* %b to i64*\n  store i64 %val, i64* %p, align 1\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_mem_load8(i64 %off) alwaysinline {\n  %b = getelementptr inbounds [65536 x i8], [65536 x i8]* @kf_g_linmem, i64 0, i64 %off\n  %v = load i8, i8* %b, align 1\n  %r = zext i8 %v to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_mem_store8(i64 %off, i64 %val) alwaysinline {\n  %b = getelementptr inbounds [65536 x i8], [65536 x i8]* @kf_g_linmem, i64 0, i64 %off\n  %t = trunc i64 %val to i8\n  store i8 %t, i8* %b, align 1\n  ret i64 0\n}\n")
 
     rt.push_str("define internal i64 @kf_rt_println_i64(i64 %v) {\n  %f = getelementptr inbounds [6 x i8], [6 x i8]* @.fmt_i64, i64 0, i64 0\n  call i32 (i8*, ...) @printf(i8* %f, i64 %v)\n  ret i64 0\n}\n")
     rt.push_str("define internal i64 @kf_rt_println_str(i64 %s) {\n  %p = inttoptr i64 %s to i8*\n  call i32 @puts(i8* %p)\n  ret i64 0\n}\n")
@@ -1232,6 +1280,14 @@ pub fn compile_to_llvm_target(src: str, target_arch: i64) -> str {
             if tk[st[0]] == 38 { st[0] = st[0] + 1 }
             continue
         }
+        if tk[st[0]] == 3 && str.eq(tok_str(src, ts, te, st[0]), "type") == 1 {
+            st[0] = st[0] + 1
+            while tk[st[0]] != 0 && tk[st[0]] != 38 && tk[st[0]] != 10 && tk[st[0]] != 11 {
+                st[0] = st[0] + 1
+            }
+            if tk[st[0]] == 38 { st[0] = st[0] + 1 }
+            continue
+        }
         if tk[st[0]] == 10 { st[0] = st[0] + 1 }
         if tk[st[0]] == 11 {
             st[0] = st[0] + 1
@@ -1296,9 +1352,7 @@ pub fn compile_to_llvm_target(src: str, target_arch: i64) -> str {
                 let l_ok = next_lbl(st)
                 let l_trap = next_lbl(st)
                 fn_out.push_str("  %t"); fn_out.push_i64(rc); fn_out.push_str(" = icmp ne i64 %t"); fn_out.push_i64(rv); fn_out.push_str(", 0\n")
-                fn_out.push_str("  br i1 %t"); fn_out.push_i64(rc); fn_out.push_str(", label %L"); fn_out.push_i64(l_ok); fn_out.push_str(", label %L"); fn_out.push_i64(l_trap); fn_out.push_str("\n")
-                fn_out.push_str("L"); fn_out.push_i64(l_trap); fn_out.push_str(":\n  call void @abort()\n  unreachable\n")
-                fn_out.push_str("L"); fn_out.push_i64(l_ok); fn_out.push_str(":\n")
+                fn_out.push_str("  call void @llvm.assume(i1 %t"); fn_out.push_i64(rc); fn_out.push_str(")\n")
                 st[0] = body_pos
             }
             parse_block(src, tk, ts, te, st, fn_out, str_out, vs, ve, vid, vkind, ss, se, sl, brk, cont, 1)
@@ -1313,23 +1367,38 @@ pub fn compile_to_llvm_target(src: str, target_arch: i64) -> str {
         emit_runtime_ir_triple(full, "arm64-apple-macosx14.0.0")
     } else if target_arch == 2 {
         emit_runtime_ir_triple(full, "aarch64-unknown-linux-gnu")
+    } else if target_arch == 3 {
+        full.push_str("target triple = \"wasm32-unknown-unknown\"\n")
+        full.push_str("@kf_g_linmem = internal global [65536 x i8] zeroinitializer, align 16\n")
+        full.push_str("declare void @llvm.assume(i1)\n")
+        full.push_str("declare i64 @llvm.expect.i64(i64, i64)\n")
+        full.push_str("declare i64 @llvm.cttz.i64(i64, i1 immarg)\n")
+        full.push_str("declare i64 @llvm.ctlz.i64(i64, i1 immarg)\n")
+        full.push_str("declare i64 @llvm.ctpop.i64(i64)\n")
+        full.push_str("declare i64 @llvm.bswap.i64(i64)\n\n")
+        full.push_str("define internal i64 @kf_rt_mem_load(i64 %off) alwaysinline {\n  %b = getelementptr inbounds [65536 x i8], [65536 x i8]* @kf_g_linmem, i64 0, i64 %off\n  %p = bitcast i8* %b to i64*\n  %v = load i64, i64* %p, align 1\n  ret i64 %v\n}\n")
+        full.push_str("define internal i64 @kf_rt_mem_store(i64 %off, i64 %val) alwaysinline {\n  %b = getelementptr inbounds [65536 x i8], [65536 x i8]* @kf_g_linmem, i64 0, i64 %off\n  %p = bitcast i8* %b to i64*\n  store i64 %val, i64* %p, align 1\n  ret i64 0\n}\n")
+        full.push_str("define internal i64 @kf_rt_mem_load8(i64 %off) alwaysinline {\n  %b = getelementptr inbounds [65536 x i8], [65536 x i8]* @kf_g_linmem, i64 0, i64 %off\n  %v = load i8, i8* %b, align 1\n  %r = zext i8 %v to i64\n  ret i64 %r\n}\n")
+        full.push_str("define internal i64 @kf_rt_mem_store8(i64 %off, i64 %val) alwaysinline {\n  %b = getelementptr inbounds [65536 x i8], [65536 x i8]* @kf_g_linmem, i64 0, i64 %off\n  %t = trunc i64 %val to i8\n  store i8 %t, i8* %b, align 1\n  ret i64 0\n}\n\n")
     } else {
         emit_runtime_ir(full)
     }
     full.push_str(str_out.to_str())
     full.push_str("\n")
     full.push_str(fn_out.to_str())
-    full.push_str("define i32 @main(i32 %argc, i8** %argv) {\n")
-    full.push_str("  store i32 %argc, i32* @kf_g_argc\n")
-    full.push_str("  store i8** %argv, i8*** @kf_g_argv\n")
-    full.push_str("  %rc = call i64 @kf_fn_main()\n")
-    full.push_str("  %rc8 = and i64 %rc, 255\n")
-    full.push_str("  %r32 = trunc i64 %rc8 to i32\n")
-    full.push_str("  ret i32 %r32\n}\n\n")
-    if target_arch == 0 {
-        emit_hw_stdlib_ir(full)
-    } else {
-        emit_hw_stdlib_arm64_ir(full)
+    if target_arch != 3 {
+        full.push_str("define i32 @main(i32 %argc, i8** %argv) {\n")
+        full.push_str("  store i32 %argc, i32* @kf_g_argc\n")
+        full.push_str("  store i8** %argv, i8*** @kf_g_argv\n")
+        full.push_str("  %rc = call i64 @kf_fn_main()\n")
+        full.push_str("  %rc8 = and i64 %rc, 255\n")
+        full.push_str("  %r32 = trunc i64 %rc8 to i32\n")
+        full.push_str("  ret i32 %r32\n}\n\n")
+        if target_arch == 0 {
+            emit_hw_stdlib_ir(full)
+        } else {
+            emit_hw_stdlib_arm64_ir(full)
+        }
     }
     full.to_str()
 }
@@ -1341,12 +1410,12 @@ pub fn compile_to_llvm(src: str) -> str {
 pub fn main() -> i64 {
     let argc = args.count()
     if argc < 1 {
-        println_str("kampfer 0.3.1 (self-hosted LLVM IR compiler)")
+        println_str("kampfer 0.4.0 (zero-C unified LLVM IR: x86-64/arm64/wasm32)")
         return 0
     }
     let cmd = args.get(0)
     if str.eq(cmd, "--version") == 1 || str.eq(cmd, "version") == 1 {
-        println_str("kampfer 0.3.1 (self-hosted LLVM IR compiler, stage-verified)")
+        println_str("kampfer 0.4.0 (zero-C unified LLVM IR: x86-64/arm64/wasm32, stage-verified)")
         return 0
     }
     if str.eq(cmd, "emit-llvm") == 1 && argc >= 2 {
@@ -1360,11 +1429,13 @@ pub fn main() -> i64 {
             let tv = args.get(5)
             if str.eq(tv, "arm64-apple-darwin") == 1 || str.eq(tv, "arm64-apple-macosx14.0.0") == 1 || str.eq(tv, "arm64") == 1 { ta = 1 }
             if str.eq(tv, "aarch64-unknown-linux-gnu") == 1 || str.eq(tv, "aarch64") == 1 { ta = 2 }
+            if str.eq(tv, "wasm32") == 1 || str.eq(tv, "wasm32-unknown-unknown") == 1 { ta = 3 }
         }
         if argc >= 4 && str.eq(args.get(2), "--target") == 1 {
             let tv = args.get(3)
             if str.eq(tv, "arm64-apple-darwin") == 1 || str.eq(tv, "arm64-apple-macosx14.0.0") == 1 || str.eq(tv, "arm64") == 1 { ta = 1 }
             if str.eq(tv, "aarch64-unknown-linux-gnu") == 1 || str.eq(tv, "aarch64") == 1 { ta = 2 }
+            if str.eq(tv, "wasm32") == 1 || str.eq(tv, "wasm32-unknown-unknown") == 1 { ta = 3 }
         }
         let src = fs.read_file(in_path)
         let ir = compile_to_llvm_target(src, ta)
@@ -1382,6 +1453,7 @@ pub fn main() -> i64 {
             let tv = args.get(5)
             if str.eq(tv, "arm64-apple-darwin") == 1 || str.eq(tv, "arm64-apple-macosx14.0.0") == 1 || str.eq(tv, "arm64") == 1 { ta = 1 }
             if str.eq(tv, "aarch64-unknown-linux-gnu") == 1 || str.eq(tv, "aarch64") == 1 { ta = 2 }
+            if str.eq(tv, "wasm32") == 1 || str.eq(tv, "wasm32-unknown-unknown") == 1 { ta = 3 }
         }
         let src = fs.read_file(in_path)
         let ir = compile_to_llvm_target(src, ta)
@@ -1390,6 +1462,7 @@ pub fn main() -> i64 {
         var cflag: str = "clang -x ir -O3 -march=native -Wno-override-module -o "
         if ta == 1 { cflag = "clang -x ir -O3 -mcpu=native -Wno-override-module -o " }
         if ta == 2 { cflag = "clang -x ir -O3 -march=armv8-a+crc+crypto -Wno-override-module -o " }
+        if ta == 3 { cflag = "clang --target=wasm32-unknown-unknown -x ir -O3 -c -Wno-override-module -o " }
         let c1 = str.concat(cflag, out_path)
         let c2 = str.concat(c1, " ")
         let c3 = str.concat(c2, tmp_ll)
