@@ -1,0 +1,14 @@
+// examples/hello.kf — Quick-start Kampfer program
+
+pub fn sum_tail(n: i64, acc: i64) -> i64 {
+    if n <= 0 {
+        return acc
+    }
+    become sum_tail(n - 1, acc + n)
+}
+
+pub fn main() -> i64 {
+    let ans = sum_tail(1_000_000, 0)
+    println(ans)
+    0
+}
