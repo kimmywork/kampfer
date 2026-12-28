@@ -1,0 +1,141 @@
+// =========================================================================
+// Kampfer 0.4.1 Multi-Module Loader (compiler/loader.kf)
+// Recursively resolves `use <mod>`, `use <dir>.<mod>`, and `use std.<mod>`
+// in topological dependency order, and loads standalone `runtime/runtime.kf`.
+// =========================================================================
+
+pub fn dir_of_path(path: str) -> str {
+    let n = str.len(path)
+    var i: i64 = n - 1
+    while i >= 0 {
+        if str.byte_at(path, i) == 47 {
+            return str.slice(path, 0, i + 1)
+        }
+        i -= 1
+    }
+    ""
+}
+
+pub fn str_contains(hay: str, needle: str) -> i64 {
+    let hn = str.len(hay)
+    let nn = str.len(needle)
+    if nn == 0 { return 1 }
+    if nn > hn { return 0 }
+    var i: i64 = 0
+    while i <= hn - nn {
+        var j: i64 = 0
+        var ok: i64 = 1
+        while j < nn {
+            if str.byte_at(hay, i + j) != str.byte_at(needle, j) {
+                ok = 0
+                break
+            }
+            j += 1
+        }
+        if ok == 1 { return 1 }
+        i += 1
+    }
+    0
+}
+
+pub fn mod_to_rel_path(m: str) -> str {
+    let sb = StrBuf.new()
+    let n = str.len(m)
+    var i: i64 = 0
+    while i < n {
+        let b = str.byte_at(m, i)
+        if b == 46 {
+            sb.push_byte(47)
+        } else {
+            sb.push_byte(b)
+        }
+        i += 1
+    }
+    sb.push_str(".kf")
+    sb.to_str()
+}
+
+pub fn load_module_rec(path: str, base_dir: str, visited: StrBuf, out: StrBuf) -> i64 {
+    let k1 = str.concat("|", path)
+    let key = str.concat(k1, "|")
+    if str_contains(visited.to_str(), key) == 1 {
+        return 0
+    }
+    visited.push_str(key)
+    let src = fs.read_file(path)
+    let n = str.len(src)
+    if n == 0 {
+        return 0
+    }
+    var i: i64 = 0
+    while i < n {
+        var le: i64 = i
+        while le < n && str.byte_at(src, le) != 10 {
+            le += 1
+        }
+        var p: i64 = i
+        while p < le && (str.byte_at(src, p) == 32 || str.byte_at(src, p) == 9) {
+            p += 1
+        }
+        if p + 4 < le && str.byte_at(src, p) == 117 && str.byte_at(src, p + 1) == 115 && str.byte_at(src, p + 2) == 101 && str.byte_at(src, p + 3) == 32 {
+            p += 4
+            while p < le && (str.byte_at(src, p) == 32 || str.byte_at(src, p) == 9) {
+                p += 1
+            }
+            let ms = p
+            while p < le {
+                let c = str.byte_at(src, p)
+                if c == 32 || c == 9 || c == 59 || c == 123 || c == 13 {
+                    break
+                }
+                p += 1
+            }
+            var me: i64 = p
+            if me > ms && str.byte_at(src, me - 1) == 46 {
+                me -= 1
+            }
+            if me > ms {
+                let mname = str.slice(src, ms, me)
+                let rel = mod_to_rel_path(mname)
+                let cand1 = str.concat(base_dir, rel)
+                if str.len(fs.read_file(cand1)) > 0 {
+                    load_module_rec(cand1, dir_of_path(cand1), visited, out)
+                } else if str.len(fs.read_file(rel)) > 0 {
+                    load_module_rec(rel, dir_of_path(rel), visited, out)
+                } else {
+                    let cand3 = str.concat("../", rel)
+                    if str.len(fs.read_file(cand3)) > 0 {
+                        load_module_rec(cand3, dir_of_path(cand3), visited, out)
+                    } else {
+                        let cand4 = str.concat("../../", rel)
+                        if str.len(fs.read_file(cand4)) > 0 {
+                            load_module_rec(cand4, dir_of_path(cand4), visited, out)
+                        }
+                    }
+                }
+            }
+        }
+        i = le + 1
+    }
+    out.push_str("\n")
+    out.push_str(src)
+    out.push_str("\n")
+    1
+}
+
+pub fn load_runtime_source() -> str {
+    let s1 = fs.read_file("runtime/runtime.kf")
+    if str.len(s1) > 0 { return s1 }
+    let s2 = fs.read_file("../runtime/runtime.kf")
+    if str.len(s2) > 0 { return s2 }
+    let s3 = fs.read_file("../../runtime/runtime.kf")
+    if str.len(s3) > 0 { return s3 }
+    ""
+}
+
+pub fn load_program_source(entry_path: str) -> str {
+    let visited = StrBuf.new()
+    let out = StrBuf.new()
+    load_module_rec(entry_path, dir_of_path(entry_path), visited, out)
+    out.to_str()
+}

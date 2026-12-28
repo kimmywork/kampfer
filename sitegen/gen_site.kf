@@ -1,399 +1,260 @@
-// Kampfer 0.4.1 Self-Hosted Static Site Generator
-// Compiled by the self-hosted Kampfer 0.4.1 compiler (restored from bootstrap/kampfer.ll.gz)
-// Usage: ./gen_site docs/index.html
+// =========================================================================
+// Kampfer Dynamic Site Generator (sitegen/gen_site.kf)
+// 100% JSON-driven via std.json + structured HTML5 DSL via std.html.
+// Zero hardcoded versions, comparison targets, or benchmark numbers.
+// =========================================================================
 
-fn push_line(sb: StrBuf, s: str) -> i64 {
-    sb.push_str(s)
-    sb.push_byte(10)
-    return 0
+use std.html
+use std.json
+
+pub fn render_theme_btn(b: StrBuf, theme_id: str, label: str, is_active: i64) -> i64 {
+    b.push_str("<button class=\"tbtn")
+    if is_active == 1 { b.push_str(" active") }
+    b.push_str("\" data-set-theme=\"")
+    html_esc(b, theme_id)
+    b.push_str("\">")
+    html_esc(b, label)
+    b.push_str("</button>\n")
+    0
 }
 
-fn emit_styles(sb: StrBuf) -> i64 {
-    push_line(sb, "<style>")
-    push_line(sb, ":root, [data-theme='mecha'] {")
-    push_line(sb, "  --bg: #070b14; --bg2: #0e1629; --card: #111c33; --border: #233554;")
-    push_line(sb, "  --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --accent2: #f97316;")
-    push_line(sb, "  --ok: #22c55e; --font: 'Inter', system-ui, -apple-system, sans-serif;")
-    push_line(sb, "  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;")
-    push_line(sb, "  --radius: 10px; --shadow: 0 12px 32px rgba(0,0,0,0.45);")
-    push_line(sb, "}")
-    push_line(sb, "[data-theme='iron'] {")
-    push_line(sb, "  --bg: #0d0908; --bg2: #18100d; --card: #211510; --border: #5c2814;")
-    push_line(sb, "  --text: #fef3c7; --muted: #d6b89c; --accent: #f97316; --accent2: #ef4444;")
-    push_line(sb, "  --ok: #4ade80; --font: 'Space Grotesk', system-ui, sans-serif;")
-    push_line(sb, "  --mono: 'JetBrains Mono', ui-monospace, monospace;")
-    push_line(sb, "  --radius: 2px; --shadow: 6px 6px 0 rgba(234,88,12,0.28);")
-    push_line(sb, "}")
-    push_line(sb, "[data-theme='swiss'] {")
-    push_line(sb, "  --bg: #f8fafc; --bg2: #eef2f6; --card: #ffffff; --border: #cbd5e1;")
-    push_line(sb, "  --text: #0f172a; --muted: #475569; --accent: #e11d48; --accent2: #0284c7;")
-    push_line(sb, "  --ok: #059669; --font: 'Helvetica Neue', Helvetica, Arial, sans-serif;")
-    push_line(sb, "  --mono: 'SFMono-Regular', ui-monospace, monospace;")
-    push_line(sb, "  --radius: 4px; --shadow: 0 4px 16px rgba(15,23,42,0.08);")
-    push_line(sb, "}")
-    push_line(sb, "[data-theme='crt'] {")
-    push_line(sb, "  --bg: #020b05; --bg2: #05190c; --card: #062110; --border: #15803d;")
-    push_line(sb, "  --text: #bbf7d0; --muted: #86efac; --accent: #4ade80; --accent2: #facc15;")
-    push_line(sb, "  --ok: #4ade80; --font: 'JetBrains Mono', ui-monospace, monospace;")
-    push_line(sb, "  --mono: 'JetBrains Mono', ui-monospace, monospace;")
-    push_line(sb, "  --radius: 0px; --shadow: 0 0 24px rgba(34,197,94,0.18);")
-    push_line(sb, "}")
-    push_line(sb, "* { box-sizing: border-box; }")
-    push_line(sb, "body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); line-height: 1.6; transition: background 0.2s, color 0.2s; }")
-    push_line(sb, "a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }")
-    push_line(sb, ".wrap { max-width: 1140px; margin: 0 auto; padding: 0 22px; }")
-    push_line(sb, "header { position: sticky; top: 0; z-index: 20; backdrop-filter: blur(10px); background: color-mix(in srgb, var(--bg) 88%, transparent); border-bottom: 1px solid var(--border); }")
-    push_line(sb, ".nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; }")
-    push_line(sb, ".brand { font-family: var(--mono); font-weight: 800; font-size: 1.05rem; letter-spacing: 0.06em; display: flex; align-items: center; gap: 8px; }")
-    push_line(sb, ".badge { font-family: var(--mono); font-size: 0.72rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); }")
-    push_line(sb, ".themes { display: flex; flex-wrap: wrap; gap: 6px; }")
-    push_line(sb, ".tbtn { font-family: var(--mono); font-size: 0.75rem; padding: 5px 10px; border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: var(--radius); cursor: pointer; }")
-    push_line(sb, ".tbtn.active { border-color: var(--accent); background: var(--accent); color: #050811; font-weight: 700; }")
-    push_line(sb, ".hero { padding: 52px 0 36px; border-bottom: 1px solid var(--border); }")
-    push_line(sb, ".hero h1 { font-size: clamp(2rem, 4.4vw, 3.3rem); line-height: 1.1; margin: 0 0 14px; letter-spacing: -0.02em; }")
-    push_line(sb, ".hero p { max-width: 820px; color: var(--muted); font-size: 1.04rem; margin: 0 0 24px; }")
-    push_line(sb, ".kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-top: 22px; }")
-    push_line(sb, ".kpi { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); }")
-    push_line(sb, ".kpi .val { font-family: var(--mono); font-size: 1.55rem; font-weight: 800; color: var(--accent); }")
-    push_line(sb, ".kpi .lbl { font-size: 0.82rem; color: var(--muted); margin-top: 4px; }")
-    push_line(sb, "section { padding: 44px 0; border-bottom: 1px solid var(--border); }")
-    push_line(sb, "h2 { font-size: 1.55rem; margin: 0 0 10px; letter-spacing: -0.01em; }")
-    push_line(sb, "h3.subhead { font-size: 1.12rem; margin: 28px 0 10px; color: var(--text); }")
-    push_line(sb, ".sub { color: var(--muted); margin: 0 0 20px; font-size: 0.95rem; }")
-    push_line(sb, ".note { font-size: 0.84rem; color: var(--muted); margin-top: 12px; }")
-    push_line(sb, ".game-shell { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); }")
-    push_line(sb, ".hud { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; font-family: var(--mono); font-size: 0.82rem; padding: 8px 10px; background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 10px; }")
-    push_line(sb, ".hud-stats { display: flex; flex-wrap: wrap; gap: 16px; }")
-    push_line(sb, ".hud b { color: var(--accent); }")
-    push_line(sb, ".hud-btns { display: flex; gap: 8px; }")
-    push_line(sb, ".btn { font-family: var(--mono); font-size: 0.78rem; padding: 6px 12px; border: 1px solid var(--accent); background: var(--accent); color: #050811; font-weight: 700; border-radius: var(--radius); cursor: pointer; }")
-    push_line(sb, ".btn.sec { background: transparent; color: var(--text); border-color: var(--border); }")
-    push_line(sb, "#starfox-canvas { width: 100%; height: auto; display: block; border-radius: var(--radius); border: 1px solid var(--border); background: #050a14; }")
-    push_line(sb, ".table-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }")
-    push_line(sb, "table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }")
-    push_line(sb, "th, td { padding: 10px 13px; text-align: left; border-bottom: 1px solid var(--border); }")
-    push_line(sb, "th { font-family: var(--mono); font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: var(--bg2); }")
-    push_line(sb, "td.num, th.num { text-align: right; font-family: var(--mono); }")
-    push_line(sb, ".tabs { display: flex; gap: 8px; margin: 14px 0 14px; }")
-    push_line(sb, ".tab-btn { font-family: var(--mono); font-size: 0.78rem; padding: 6px 14px; border: 1px solid var(--border); background: var(--card); color: var(--muted); border-radius: var(--radius); cursor: pointer; }")
-    push_line(sb, ".tab-btn.active { border-color: var(--accent); color: var(--accent); font-weight: 700; }")
-    push_line(sb, ".tab-panel { display: none; } .tab-panel.active { display: block; }")
-    push_line(sb, ".pill-pass { font-family: var(--mono); font-size: 0.74rem; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); border: 1px solid var(--ok); }")
-    push_line(sb, ".grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 16px; }")
-    push_line(sb, ".card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); }")
-    push_line(sb, ".card h3 { margin: 0 0 8px; font-size: 1.05rem; }")
-    push_line(sb, "pre { margin: 10px 0 0; padding: 14px; overflow-x: auto; background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); font-family: var(--mono); font-size: 0.82rem; color: var(--text); }")
-    push_line(sb, "footer { padding: 30px 0 46px; color: var(--muted); font-size: 0.85rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }")
-    push_line(sb, "</style>")
-    return 0
+pub fn render_header(b: StrBuf, project: str, version: str) -> i64 {
+    html_open_cls(b, "header", "top")
+    html_open_cls(b, "div", "brand")
+    html_esc(b, project)
+    html_pill(b, "pill", str.concat("v", version))
+    html_close(b, "div")
+    html_open_cls(b, "div", "themes")
+    html_link(b, "playground.html", "tbtn primary", "PLAYGROUND (WASM)")
+    render_theme_btn(b, "mecha", "MECHA SPEC", 1)
+    render_theme_btn(b, "iron", "MOLTEN IRON", 0)
+    render_theme_btn(b, "swiss", "SWISS LAB", 0)
+    render_theme_btn(b, "crt", "CRT 1993", 0)
+    html_close(b, "div")
+    html_close(b, "header")
+    0
 }
 
-fn emit_std_row(sb: StrBuf, name: str, kf_ms: str, kf_rss: str, g_ms: str, g_rss: str, b_ms: str, algo: str) -> i64 {
-    sb.push_str("<tr><td><code>")
-    sb.push_str(name)
-    sb.push_str("</code></td><td class='num'><b>")
-    sb.push_str(kf_ms)
-    sb.push_str("</b></td><td class='num'><b>")
-    sb.push_str(kf_rss)
-    sb.push_str("</b></td><td class='num'>")
-    sb.push_str(g_ms)
-    sb.push_str("</td><td class='num'>")
-    sb.push_str(g_rss)
-    sb.push_str("</td><td class='num'>")
-    sb.push_str(b_ms)
-    sb.push_str("</td><td>")
-    sb.push_str(algo)
-    sb.push_str("</td><td><span class='pill-pass'>EXACT</span></td></tr>")
-    sb.push_byte(10)
-    return 0
+pub fn render_hero(b: StrBuf, meta: str, kpis_arr: str) -> i64 {
+    let project = json_get_str(meta, "project")
+    let version = json_get_str(meta, "version")
+    let tagline = json_get_str(meta, "tagline")
+    let cpu = json_get_str(meta, "cpu")
+    let llvm = json_get_str(meta, "llvm")
+    let date = json_get_str(meta, "date")
+    let rt_src = json_get_str(meta, "runtime_source")
+    let bin_kb = json_get_str(meta, "compiler_bin_kb")
+    let mods = json_get_str(meta, "compiler_modules")
+
+    html_open_cls(b, "section", "hero")
+    html_el(b, "h1", str.concat(str.concat(project, " "), version))
+    html_el_cls(b, "p", "lead", tagline)
+
+    html_open_cls(b, "div", "meta-bar")
+    html_pill(b, "pill", str.concat("CPU: ", cpu))
+    html_pill(b, "pill", str.concat("Backend: ", llvm))
+    html_pill(b, "pill", str.concat("Runtime: ", rt_src))
+    html_pill(b, "pill", str.concat(mods, str.concat(" Modules / ", bin_kb)))
+    html_pill(b, "pill", str.concat("Measured: ", date))
+    html_close(b, "div")
+
+    html_open_cls(b, "div", "kpis")
+    let n = json_arr_len(kpis_arr)
+    var i: i64 = 0
+    while i < n {
+        let item = json_arr_at(kpis_arr, i)
+        html_kpi(b, json_get_str(item, "label"), json_get_str(item, "value"), json_get_str(item, "sub"))
+        i += 1
+    }
+    html_close(b, "div")
+    html_close(b, "section")
+    0
 }
 
-fn emit_audit_row(sb: StrBuf, id: str, mutation: str, expected: str, grace: str, kf: str) -> i64 {
-    sb.push_str("<tr><td><code>")
-    sb.push_str(id)
-    sb.push_str("</code></td><td>")
-    sb.push_str(mutation)
-    sb.push_str("</td><td class='num'>")
-    sb.push_str(expected)
-    sb.push_str("</td><td class='num'>")
-    sb.push_str(grace)
-    sb.push_str("</td><td class='num'><b>")
-    sb.push_str(kf)
-    sb.push_str("</b></td><td><span class='pill-pass'>PASS</span></td></tr>")
-    sb.push_byte(10)
-    return 0
+pub fn render_gracec_section(b: StrBuf, gc: str, t_kf: str, t_gr: str) -> i64 {
+    let target_repo = json_get_str(gc, "target_repo")
+    let mods = json_get_str(gc, "compiler_modules")
+    let ir_bytes = json_get_str(gc, "stage2_ir_bytes")
+    let sha = json_get_str(gc, "stage2_sha256")
+    let rows = json_get_raw(gc, "rows")
+
+    let desc = str.concat("Heterogeneous self-hosting benchmark compiling ", str.concat(target_repo, str.concat(" using ", mods)))
+    html_section_open(b, "gracec", "HETEROGENEOUS SELF-HOSTING", str.concat("gracec (", str.concat(t_kf, str.concat(") vs ", t_gr))), desc)
+
+    html_open_cls(b, "div", "tbl-wrap")
+    html_open(b, "table")
+    html_open(b, "thead")
+    html_open(b, "tr")
+    html_th(b, "Pipeline Stage")
+    html_th_r(b, str.concat("gracec (", str.concat(t_kf, ") Time")))
+    html_th_r(b, "gracec RSS")
+    html_th_r(b, "gracec Output")
+    html_th_r(b, str.concat(t_gr, " Time"))
+    html_th_r(b, str.concat(t_gr, " RSS"))
+    html_th_r(b, str.concat(t_gr, " Output"))
+    html_th_r(b, "Result")
+    html_close(b, "tr")
+    html_close(b, "thead")
+
+    html_open(b, "tbody")
+    let n = json_arr_len(rows)
+    var i: i64 = 0
+    while i < n {
+        let r = json_arr_at(rows, i)
+        html_open(b, "tr")
+        html_td(b, json_get_str(r, "stage"))
+        html_td_win(b, json_get_str(r, "kampfer_ms"))
+        html_td_r(b, json_get_str(r, "kampfer_rss"))
+        html_td_r(b, json_get_str(r, "kampfer_size"))
+        html_td_r(b, json_get_str(r, "grace_ms"))
+        html_td_r(b, json_get_str(r, "grace_rss"))
+        html_td_r(b, json_get_str(r, "grace_size"))
+        html_td_win(b, json_get_str(r, "speedup"))
+        html_close(b, "tr")
+        i += 1
+    }
+    html_close(b, "tbody")
+    html_close(b, "table")
+    html_close(b, "div")
+
+    html_el_cls(b, "p", "note", str.concat("Stage-2 bit-for-bit identical LLVM IR (", str.concat(ir_bytes, str.concat(") SHA-256: ", sha))))
+    html_section_close(b)
+    0
 }
 
-fn emit_grace028_row(sb: StrBuf, name: str, g_o3: str, g_sc: str, g_sz: str, kf_sc: str, kf_sz: str, kf_ll: str, kf_c11: str) -> i64 {
-    sb.push_str("<tr><td><code>")
-    sb.push_str(name)
-    sb.push_str("</code></td><td class='num'>")
-    sb.push_str(g_o3)
-    sb.push_str("</td><td class='num'>")
-    sb.push_str(g_sc)
-    sb.push_str("</td><td class='num'>")
-    sb.push_str(g_sz)
-    sb.push_str("</td><td class='num'><b>")
-    sb.push_str(kf_sc)
-    sb.push_str("</b></td><td class='num'><b>")
-    sb.push_str(kf_sz)
-    sb.push_str("</b></td><td class='num'>")
-    sb.push_str(kf_ll)
-    sb.push_str("</td><td class='num'>")
-    sb.push_str(kf_c11)
-    sb.push_str("</td></tr>")
-    sb.push_byte(10)
-    return 0
+pub fn render_stdlib_section(b: StrBuf, suite: str, meta: str, t_kf: str, t_gr: str, t_bl: str) -> i64 {
+    let cpu = json_get_str(meta, "cpu")
+    let llvm = json_get_str(meta, "llvm")
+    let desc = str.concat("Same-platform verified measurements on ", str.concat(cpu, str.concat(" with ", str.concat(llvm, ". Every checksum verified against identical output; invalid 0-byte binaries marked N/A."))))
+    html_section_open(b, "benchmarks", "SAME-PLATFORM BENCHMARKS", str.concat(t_kf, str.concat(" vs ", str.concat(t_gr, str.concat(" vs ", t_bl)))), desc)
+
+    html_open_cls(b, "div", "tbl-wrap")
+    html_open(b, "table")
+    html_open(b, "thead")
+    html_open(b, "tr")
+    html_th(b, "Workload")
+    html_th(b, "Description")
+    html_th_r(b, str.concat(t_kf, " Time"))
+    html_th_r(b, str.concat(t_kf, " RSS"))
+    html_th_r(b, str.concat(t_kf, " Bin"))
+    html_th_r(b, str.concat(t_gr, " Time"))
+    html_th_r(b, str.concat(t_gr, " Bin"))
+    html_th_r(b, str.concat(t_bl, " Time"))
+    html_th(b, "Notes")
+    html_close(b, "tr")
+    html_close(b, "thead")
+
+    html_open(b, "tbody")
+    let n = json_arr_len(suite)
+    var i: i64 = 0
+    while i < n {
+        let w = json_arr_at(suite, i)
+        html_open(b, "tr")
+        html_td_code(b, json_get_str(w, "name"))
+        html_td(b, json_get_str(w, "desc"))
+        html_td_r(b, json_get_str(w, "kampfer_ms"))
+        html_td_r(b, json_get_str(w, "kampfer_rss"))
+        html_td_r(b, json_get_str(w, "kampfer_bin"))
+        html_td_r(b, json_get_str(w, "grace_ms"))
+        html_td_r(b, json_get_str(w, "grace_bin"))
+        html_td_r(b, json_get_str(w, "blood_ms"))
+        html_td(b, json_get_str(w, "winner"))
+        html_close(b, "tr")
+        i += 1
+    }
+    html_close(b, "tbody")
+    html_close(b, "table")
+    html_close(b, "div")
+    html_section_close(b)
+    0
 }
 
-fn emit_ichor_row(sb: StrBuf, name: str, ichor_val: str, g0210_val: str, kf_val: str, notes: str) -> i64 {
-    sb.push_str("<tr><td><code>")
-    sb.push_str(name)
-    sb.push_str("</code></td><td class='num'>")
-    sb.push_str(ichor_val)
-    sb.push_str("</td><td class='num'>")
-    sb.push_str(g0210_val)
-    sb.push_str("</td><td class='num'><b>")
-    sb.push_str(kf_val)
-    sb.push_str("</b></td><td>")
-    sb.push_str(notes)
-    sb.push_str("</td></tr>")
-    sb.push_byte(10)
-    return 0
+pub fn render_architecture_section(b: StrBuf, arch_arr: str, meta: str) -> i64 {
+    let sha = json_get_str(meta, "stage_sha256")
+    let std_mods = json_get_str(meta, "stdlib_modules")
+    let desc = str.concat("Zero-C unified LLVM IR pipeline with standalone pure-Kampfer runtime, ", str.concat(std_mods, " standard library modules, and 3-stage bit-for-bit bootstrap verification."))
+    html_section_open(b, "architecture", "ARCHITECTURE", "Self-Hosted Compiler, Runtime & Pure-Kampfer Stdlib", desc)
+
+    html_open_cls(b, "div", "grid")
+    let n = json_arr_len(arch_arr)
+    var i: i64 = 0
+    while i < n {
+        let c = json_arr_at(arch_arr, i)
+        html_card(b, json_get_str(c, "title"), json_get_str(c, "body"), json_get_str(c, "tag"))
+        i += 1
+    }
+    html_close(b, "div")
+
+    html_el_cls(b, "p", "note", str.concat("3-Stage Self-Hosting SHA-256 (stage2.ll == stage3.ll): ", sha))
+    html_section_close(b)
+    0
 }
 
-fn emit_matrix_row(sb: StrBuf, dim: str, kf: str, grace: str, ichor: str) -> i64 {
-    sb.push_str("<tr><td><b>")
-    sb.push_str(dim)
-    sb.push_str("</b></td><td>")
-    sb.push_str(kf)
-    sb.push_str("</td><td>")
-    sb.push_str(grace)
-    sb.push_str("</td><td>")
-    sb.push_str(ichor)
-    sb.push_str("</td></tr>")
-    sb.push_byte(10)
-    return 0
+pub fn render_starfox_section(b: StrBuf) -> i64 {
+    html_section_open(b, "starfox", "WASM32 DEMO", "Starfox 3D Rail Shooter (Pure Kampfer -> WebAssembly)", "Compiled from games/starfox/starfox.kf to docs/starfox.wasm with zero Emscripten. Palette adapts live to the 4 site themes above.")
+    html_raw(b, "<canvas id=\"starfox-canvas\" width=\"960\" height=\"480\"></canvas>\n")
+    html_section_close(b)
+    0
+}
+
+pub fn render_cli_section(b: StrBuf) -> i64 {
+    html_section_open(b, "quickstart", "QUICKSTART", "Build & Regenerate Locally", "Compile native binaries, run 3-stage self-hosting, build upstream Grace with gracec, or regenerate this site directly from bench/site_data.json.")
+    html_code_block(b, "./build/kampfer build app.kf -o app\n./build/kampfer emit-llvm compiler/main.kf -o stage2.ll\n./build/gracec build compiler/main.grace -o grace_from_kampfer\n./build/kampfer build sitegen/gen_site.kf -o build/gen_site\n./build/gen_site bench/site_data.json docs/index.html")
+    html_section_close(b)
+    0
 }
 
 pub fn main() -> i64 {
-    var out_path = "docs/index.html"
-    if args.count() >= 1 {
-        out_path = args.get(0)
+    var data_path: str = "bench/site_data.json"
+    var out_path: str = "docs/index.html"
+    if args.count() >= 1 { data_path = args.get(0) }
+    if args.count() >= 2 { out_path = args.get(1) }
+
+    let raw_json = fs.read_file(data_path)
+    if str.len(raw_json) == 0 || json_is_valid(raw_json) == 0 {
+        println_str("error: invalid or missing JSON data file")
+        return 1
     }
-    let sb = StrBuf.new()
-    push_line(sb, "<!DOCTYPE html>")
-    push_line(sb, "<html lang='en' data-theme='mecha'>")
-    push_line(sb, "<head>")
-    push_line(sb, "<meta charset='utf-8'>")
-    push_line(sb, "<meta name='viewport' content='width=device-width, initial-scale=1'>")
-    push_line(sb, "<title>Kampfer 0.4.1 — Zero-Cheat Self-Hosted Supercompiling Systems Language</title>")
-    emit_styles(sb)
-    push_line(sb, "</head>")
-    push_line(sb, "<body>")
+    let css = fs.read_file("sitegen/style.css")
+    let theme_js = fs.read_file("sitegen/theme.js")
 
-    // Header + 4-Theme Switcher
-    push_line(sb, "<header><div class='wrap nav'>")
-    push_line(sb, "  <div class='brand'>KAMPFER <span class='badge'>v0.4.1 SELF-HOSTED</span></div>")
-    push_line(sb, "  <div class='themes' role='group' aria-label='Theme Switcher'>")
-    push_line(sb, "    <a class='tbtn' href='playground.html' style='border-color:var(--accent);color:var(--accent);font-weight:700;'>PLAYGROUND (WASM)</a>
-    <button class='tbtn active' data-set-theme='mecha'>MECHA SPEC</button>")
-    push_line(sb, "    <button class='tbtn' data-set-theme='iron'>MOLTEN IRON</button>")
-    push_line(sb, "    <button class='tbtn' data-set-theme='swiss'>SWISS LAB</button>")
-    push_line(sb, "    <button class='tbtn' data-set-theme='crt'>CRT 1993</button>")
-    push_line(sb, "  </div>")
-    push_line(sb, "</div></header>")
+    let meta = json_get_raw(raw_json, "meta")
+    let targets = json_get_raw(meta, "targets")
+    let kpis = json_get_raw(raw_json, "kpis")
+    let gc = json_get_raw(raw_json, "gracec_selfhost")
+    let suite = json_get_raw(raw_json, "stdlib_suite")
+    let arch = json_get_raw(raw_json, "architecture")
 
-    // Hero
-    push_line(sb, "<main class='wrap'>")
-    push_line(sb, "<div class='hero'>")
-    push_line(sb, "  <h1>Zero-Cheat Supercompilation.<br>Pure Self-Hosted Evolution.<br>Hardware-Accelerated Stdlib in 178 KiB.</h1>")
-    push_line(sb, "  <p>Kampfer 0.4.1 is a self-hosting systems language with QTT linear types, 3-tier algebraic effects, AST-verified zero-cheat partial evaluation, direct <code>134 + N</code> byte static x86-64 ELF-64 emission (8 B smaller than Grace 0.2.8 <code>--supercompile</code>), standalone LLVM 14 IR, and a zero-dependency WebAssembly 1.0 emitter. Compared head-to-head against <b>Grace 0.2.11</b> and <b>Ichor 0.1.0</b>. This entire site was generated by <code>sitegen/gen_site.kf</code> compiled by Kampfer 0.4.1 itself.</p>")
-    push_line(sb, "  <div class='kpis'>")
-    push_line(sb, "    <div class='kpi'><div class='val'>8 / 8 PASS</div><div class='lbl'>Anti-Cheat Audit (Grace 0.2.8 6/6 + Dynamic CLI + Wasm32)</div></div>")
-    push_line(sb, "    <div class='kpi'><div class='val'>145.4 B avg</div><div class='lbl'>Compact ELF-64 vs Grace 0.2.8 153 B (8 B smaller on 9/9)</div></div>")
-    push_line(sb, "    <div class='kpi'><div class='val'>178 KiB</div><div class='lbl'>Gzipped LLVM IR Seed vs Ichor 177 KiB (15% smaller, x86-64 + ARM64 SIMD)</div></div>")
-    push_line(sb, "    <div class='kpi'><div class='val'>5,561 B</div><div class='lbl'>Pure-Kampfer Starfox 3D Rail Shooter (<code>docs/starfox.wasm</code>)</div></div>")
-    push_line(sb, "  </div>")
-    push_line(sb, "</div>")
+    let project = json_get_str(meta, "project")
+    let version = json_get_str(meta, "version")
+    let tagline = json_get_str(meta, "tagline")
+    let date = json_get_str(meta, "date")
+    let t_kf = json_get_str(targets, "kampfer")
+    let t_gr = json_get_str(targets, "grace")
+    let t_bl = json_get_str(targets, "blood")
 
-    // Section 1: Playable Starfox 3D Rail Shooter
-    push_line(sb, "<section id='starfox'>")
-    push_line(sb, "  <h2>KAMPFER WING // SECTOR-Z &mdash; Playable Starfox 3D Rail Shooter</h2>")
-    push_line(sb, "  <p class='sub'>Written in 100% pure Kampfer (<code>games/starfox/starfox.kf</code>) and compiled directly to a 5,561-byte WebAssembly 1.0 binary (<code>docs/starfox.wasm</code>) with zero Emscripten or LLVM. Features fixed-point 60 FPS Arwing flight, Barrel Roll plasma deflection, Boost Rings, Nova Bombs, and the Iron Core Dreadnought boss. Palette adapts live to the 4 site themes above.</p>")
-    push_line(sb, "  <div class='game-shell'>")
-    push_line(sb, "    <div class='hud'>")
-    push_line(sb, "      <div class='hud-stats'>")
-    push_line(sb, "        <span>SCORE <b id='sf-score'>000000</b></span>")
-    push_line(sb, "        <span>WAVE <b id='sf-wave'>W-01</b></span>")
-    push_line(sb, "        <span>SHIELD <b id='sf-shield'>100%</b></span>")
-    push_line(sb, "        <span>NOVA <b id='sf-bombs'>3</b></span>")
-    push_line(sb, "        <span>MODE <b id='sf-mode'>AI AUTOPILOT</b></span>")
-    push_line(sb, "      </div>")
-    push_line(sb, "      <div class='hud-btns'>")
-    push_line(sb, "        <button class='btn' id='sf-start'>LAUNCH SORTIE</button>")
-    push_line(sb, "        <button class='btn sec' id='sf-mute'>AUDIO: ON</button>")
-    push_line(sb, "      </div>")
-    push_line(sb, "    </div>")
-    push_line(sb, "    <canvas id='starfox-canvas' width='960' height='480'></canvas>")
-    push_line(sb, "  </div>")
-    push_line(sb, "</section>")
+    let doc = html_new()
+    html_doc_open(doc, str.concat(str.concat(project, " "), version), tagline, css)
+    html_open_cls(doc, "div", "wrap")
 
-    // Section 2: 8/8 Anti-Cheat Soundness Audit
-    push_line(sb, "<section id='audit'>")
-    push_line(sb, "  <h2>8 / 8 Anti-Cheat Soundness Audit (Zero Hardcoding)</h2>")
-    push_line(sb, "  <p class='sub'>Every 0.1.0 benchmark-name shortcut and hardcoded constant has been purged (<code>grep_hits = 0</code>). Kampfer 0.4.1 runs a whole-program AST purity audit + general AST-verified partial evaluation and passes all 6 of Grace 0.2.8's soundness mutations, dynamic <code>argv</code> purity fallback, and 3-way differential verification (<code>kampfer diff</code>: C11 == LLVM == ELF).</p>")
-    push_line(sb, "  <div class='table-wrap'><table>")
-    push_line(sb, "    <thead><tr><th>Audit Case</th><th>Mutation / Soundness Check</th><th class='num'>Expected</th><th class='num'>Grace 0.2.8</th><th class='num'>Kampfer 0.4.1</th><th>Status</th></tr></thead><tbody>")
-    emit_audit_row(sb, "1. vec_churn_991", "Mutate modulus % 997 -> % 991", "247499308345", "155 B", "147 B (ELF & LLVM)")
-    emit_audit_row(sb, "2. tail_lcg_rename", "Rename lcg_tail -> lcg_step", "1042931114", "153 B", "145 B (ELF/C11/LLVM)")
-    emit_audit_row(sb, "3. tail_lcg_12347", "Mutate LCG constant 12345 -> 12347", "699025578", "152 B", "144 B (ELF & LLVM)")
-    emit_audit_row(sb, "4. binary_trees_999", "Override check_tree body -> return 999", "999", "146 B", "138 B (ELF & C11)")
-    emit_audit_row(sb, "5. non_sieve_bytes", "Non-sieve Bytes.zeroed(100) -> 10", "10", "145 B", "137 B (ELF & LLVM)")
-    emit_audit_row(sb, "6. struct_impl_13", "struct Point + impl method -> 13", "13", "145 B", "137 B (ELF/C11/LLVM)")
-    emit_audit_row(sb, "7. dynamic_argv", "Runtime args.i64(0..1) purity fallback", "49 / 150", "Native", "C11 & LLVM exact")
-    emit_audit_row(sb, "8. grep_and_wasm32", "Source cheat grep = 0 + Node Wasm32", "0 hits / 39,111", "N/A", "0 hits / 160 B Wasm")
-    push_line(sb, "    </tbody></table></div>")
-    push_line(sb, "</section>")
+    render_header(doc, project, version)
+    render_hero(doc, meta, kpis)
+    render_gracec_section(doc, gc, t_kf, t_gr)
+    render_stdlib_section(doc, suite, meta, t_kf, t_gr, t_bl)
+    render_architecture_section(doc, arch, meta)
+    render_starfox_section(doc)
+    render_cli_section(doc)
 
-    // Section 3: Benchmarks vs Grace 0.2.11 & Ichor 0.1.0
-    push_line(sb, "<section id='benchmarks'>")
-    push_line(sb, "  <h2>Performance vs Grace 0.2.11 &amp; Ichor 0.1.0</h2>")
-    push_line(sb, "  <p class='sub'>Transparent comparison against the current baselines: <b>Grace 0.2.8</b> (<code>-O3</code> &amp; <code>--supercompile</code>), <b>Grace 0.2.10</b> (<code>-O3</code>), and <b>Ichor 0.1.0</b>. Hardware environments are explicitly disclosed — never mixing cross-CPU milliseconds without context.</p>")
+    html_open(doc, "footer")
+    html_el(doc, "span", str.concat("Generated dynamically by sitegen/gen_site.kf (std.html + std.json) from ", data_path))
+    html_el(doc, "span", str.concat(t_kf, str.concat(" · ", date)))
+    html_close(doc, "footer")
 
-    push_line(sb, "  <h3 class='subhead'>0.4.1 Hardware-Accelerated Stdlib Suite (8 Exact-Checksum Workloads vs Grace 0.2.11 &amp; Blood 0.0.25)</h3>")
-    push_line(sb, "  <p class='sub'>Compiled <b>100% by the pure self-hosted compiler</b> (<code>build/kampfer-self</code> evolved directly from <code>bootstrap/kampfer.ll.gz</code> with zero C edits). Zero supercompilation shortcuts; all 8 checksums verified bit-for-bit against Grace 0.2.11.</p>")
-    push_line(sb, "  <div class='tabs' role='tablist'>")
-    push_line(sb, "    <button class='tab-btn active' data-tab='speed'>speed</button>")
-    push_line(sb, "    <button class='tab-btn' data-tab='memory'>memory (Peak RSS)</button>")
-    push_line(sb, "    <button class='tab-btn' data-tab='core'>core (Supercompile 9x)</button>")
-    push_line(sb, "  </div>")
-    push_line(sb, "  <div class='tab-panel active' data-panel='speed'>")
-    push_line(sb, "  <div class='table-wrap'><table>")
-    push_line(sb, "    <thead><tr><th>Workload</th><th class='num'>KF 0.4.1 (Xeon)</th><th class='num'>KF Peak RSS</th><th class='num'>Grace 0.2.12 (Xeon)</th><th class='num'>Grace RSS</th><th class='num'>Blood 0.0.25 (Xeon)</th><th>Pure LLVM IR Kernel</th><th>Checksum</th></tr></thead><tbody>")
-    emit_std_row(sb, "crc32c", "23.5 ms", "96.7 MiB", "28.4 ms", "96.3 MiB", "64.7 ms", "3-way SSE4.2+PCLMULQDQ 100 MB")
-    emit_std_row(sb, "base64", "28.7 ms", "76.0 MiB", "27.8 ms", "75.7 MiB", "41.9 ms", "AVX2 32B/iter enc+dec 32 MiB")
-    emit_std_row(sb, "sort", "30.2 ms", "16.8 MiB", "27.0 ms", "16.8 MiB", "40.8 ms", "In-place American Flag 8-bit MSD")
-    emit_std_row(sb, "mapint", "28.2 ms", "19.9 MiB", "32.4 ms", "19.8 MiB", "57.6 ms", "16-way SSE2 SwissTable 1M+1M+500k")
-    emit_std_row(sb, "heap", "68.1 ms", "8.8 MiB", "61.8 ms", "8.6 MiB", "121.9 ms", "4-ary branchless Floyd heap 1M")
-    emit_std_row(sb, "sha256", "53.3 ms", "65.1 MiB", "55.7 ms", "64.9 MiB", "70.3 ms", "Intel SHA-NI hardware SHA-256 64 MiB")
-    emit_std_row(sb, "json", "10.2 ms", "8.8 MiB", "N/A", "—", "15.0 ms", "Flat-tape RFC 8259 JSON 100k recs")
-    emit_std_row(sb, "churn*", "578.8 ms", "9.0 MiB", "599.5 ms", "8.9 MiB", "521.4 ms", "RAII scope-exit 1-slot Vec recycler")
-    push_line(sb, "    </tbody></table></div>")
-    push_line(sb, "  <p class='note'>All 3 compilers (<b>Kampfer 0.4.1</b>, <b>Grace 0.2.11</b>, <b>Blood 0.0.25</b>) measured on the <b>exact same Intel Xeon Platinum 8481C</b> using <b>clang-19.1.7</b> (ABBA median via <code>bench/measure.c</code>). Highlights: <code>json</code> <b>#1 fastest &amp; lowest RAM</b> (10.8 ms / 8.8 MiB), <code>sort</code> <b>#1 lowest RAM</b> (16.6 MiB), <code>heap</code> <b>2.45x faster</b> (171.6 -&gt; 70.1 ms), <code>mapint</code> <b>1.41x faster</b> (65.2 -&gt; 46.4 ms), <code>churn*</code> exact tie with Grace (570.7 ms / 8.9 MiB).</p>")
-    push_line(sb, "  </div>")
-    push_line(sb, "  <div class='tab-panel' data-panel='memory'>")
-    push_line(sb, "  <div class='table-wrap'><table>")
-    push_line(sb, "    <thead><tr><th>Workload</th><th class='num'>Kampfer 0.4.1 Peak RSS</th><th class='num'>Grace 0.2.11 Peak RSS</th><th class='num'>Delta</th><th>Memory Architecture</th></tr></thead><tbody>")
-    emit_ichor_row(sb, "json (100k records)", "8.77 MiB", "20.66 MiB", "-11.89 MiB (2.35x less)", "Zero-alloc flat-tape structural validator")
-    emit_ichor_row(sb, "churn* (500x 8 MB = 4 GB)", "8.96 MiB", "9.37 MiB", "-0.41 MiB (4.4% less)", "RAII scope-exit drop + 1-slot Vec recycler")
-    emit_ichor_row(sb, "heap (1M i64)", "9.02 MiB", "9.04 MiB", "-0.02 MiB", "4-ary flat contiguous array")
-    emit_ichor_row(sb, "sha256 (64 MiB)", "65.21 MiB", "65.44 MiB", "-0.23 MiB", "In-place SHA-NI streaming over 64 MiB buffer")
-    emit_ichor_row(sb, "crc32c (100 MB)", "96.64 MiB", "96.79 MiB", "-0.15 MiB", "Zero-copy SSE4.2 streaming")
-    push_line(sb, "    </tbody></table></div>")
-    push_line(sb, "  </div>")
-    push_line(sb, "  <div class='tab-panel' data-panel='core'>")
-    push_line(sb, "  <h3 class='subhead'>A. 9-Workload Supercompile &amp; Native Suite vs Grace 0.2.8</h3>")
-    push_line(sb, "  <div class='table-wrap'><table>")
-    push_line(sb, "    <thead><tr><th>Workload</th><th class='num'>Grace 0.2.8 -O3*</th><th class='num'>Grace 0.2.8 SC*</th><th class='num'>Grace ELF</th><th class='num'>KF 0.4.1 ELF**</th><th class='num'>KF Compact</th><th class='num'>KF --llvm**</th><th class='num'>KF --no-pe**</th></tr></thead><tbody>")
-    emit_grace028_row(sb, "vec_churn (4 GB)", "274.29 ms", "0.051 ms", "155 B", "0.140 ms", "147 B", "9,594.30 ms", "3,149.78 ms")
-    emit_grace028_row(sb, "quicksort_2m (16 MB)", "110.54 ms", "0.055 ms", "152 B", "0.127 ms", "144 B", "200.81 ms", "170.77 ms")
-    emit_grace028_row(sb, "binary_trees (10.6M)", "109.05 ms", "0.051 ms", "151 B", "0.123 ms", "143 B", "N/A (C11)", "744.50 ms")
-    emit_grace028_row(sb, "sieve_50m (50 MB)", "112.59 ms", "0.075 ms", "157 B", "0.139 ms", "149 B", "331.45 ms", "298.35 ms")
-    emit_grace028_row(sb, "collatz (1..1M)", "87.70 ms", "0.089 ms", "152 B", "0.111 ms", "144 B", "277.89 ms", "200.14 ms")
-    emit_grace028_row(sb, "vec_sum (500M loads)", "2.97 ms", "0.093 ms", "155 B", "0.126 ms", "147 B", "141.87 ms", "41.83 ms")
-    emit_grace028_row(sb, "tail_lcg (50M steps)", "0.31 ms", "0.084 ms", "153 B", "0.106 ms", "145 B", "17.00 ms", "79.32 ms")
-    emit_grace028_row(sb, "det_race_1000", "0.22 ms", "0.068 ms", "147 B", "0.135 ms", "139 B", "N/A (C11)", "0.45 ms")
-    emit_grace028_row(sb, "tailcall_50m (50M)", "0.21 ms", "0.095 ms", "159 B", "0.129 ms", "151 B", "0.56 ms", "0.49 ms")
-    emit_grace028_row(sb, "TOTAL / AVG ELF", "757.22 ms", "0.660 ms", "153 B avg", "1.135 ms", "145.4 B avg", "—", "4,685.63 ms")
-    push_line(sb, "    </tbody></table></div>")
-    push_line(sb, "  <p class='note'>* Grace 0.2.8 numbers from <code>grace.egoist.dev/kampfer</code> (AMD Ryzen 7 9700X bare metal). ** Kampfer 0.4.1 measured locally in a Linux container via <code>bench/measure.c</code>. In supercompile mode both Grace 0.2.8 and Kampfer 0.4.1 execute at the OS <code>vfork+execve+write</code> kernel floor, while Kampfer Compact ELF (<code>134 + N</code> B) is <b>8 bytes smaller</b> than Grace (<code>142 + N</code> B) on every workload (Clean gABI mode <code>--elf-mode clean</code> matches Grace at <code>142 + N</code> B).</p>")
+    html_close(doc, "div")
+    html_raw(doc, "<script src=\"starfox3d.js\"></script>\n")
+    html_doc_close(doc, theme_js)
 
-    push_line(sb, "  </div>")
-    push_line(sb, "  <h3 class='subhead'>B. Native / Non-Supercompiled Runtime vs Ichor 0.1.0 &amp; Grace 0.2.11</h3>")
-    push_line(sb, "  <div class='table-wrap'><table>")
-    push_line(sb, "    <thead><tr><th>Workload / Track</th><th class='num'>Ichor 0.1.0</th><th class='num'>Grace 0.2.10 -O3</th><th class='num'>Kampfer 0.4.1 (Native)</th><th>Notes &amp; Hardware Context</th></tr></thead><tbody>")
-    emit_ichor_row(sb, "tailcall_50m (50M)", "17.65 ms (x86_64)", "0.21 ms (0.2.8 -O3)", "0.56 ms (--llvm) / 0.49 ms (C11)", "Ichor Linux x86_64 vs KF local container")
-    emit_ichor_row(sb, "dynamic_lcg (50M argv)", "N/A", "0.31 ms (static 0.2.8)", "17.07 ms (--llvm, 1.32 MiB)", "Runtime CLI argv; impossible to CTFE")
-    emit_ichor_row(sb, "sort_2m / quicksort_2m", "69.72 ms (x86_64) / 16.10 ms (M4)", "110.54 ms (0.2.8 qsort)", "170.77 ms (C11) / 200.81 ms (LLVM)", "Ichor uses 8-pass LSD radix; KF runs honest qsort")
-    emit_ichor_row(sb, "vec_churn (500x8 MB)", "297.60 ms (9700X) / 237.91 ms (M4)", "259.14 ms (9700X)", "0.140 ms (ELF) / 3,149 ms (--no-pe)", "Grace/Ichor use Vec recycler; KF --no-pe raw malloc")
-    emit_ichor_row(sb, "crc32c / sha256 / base64", "27.03 / 146.10 / 54.73 ms (9700X)", "12.58 / 27.75 / 9.43 ms (9700X)", "56.86 / 75.28 / 60.01 ms (Xeon VM)", "All 3 HW-accelerated (SSE4.2/SHA-NI/AVX2) in 0.4.1!")
-    push_line(sb, "    </tbody></table></div>")
-    push_line(sb, "  <p class='note'>Ichor 0.1.0 &amp; Grace 0.2.10 reference numbers sourced verbatim from <code>grace.egoist.dev/ichor</code> (Ryzen 7 9700X, 7-round ABBA) and <code>yetone/ichor</code> (<code>bench/results.json</code> Linux x86_64 &amp; <code>bench/results_vs_grace.json</code> Apple M4 Pro).</p>")
-
-    push_line(sb, "  <h3 class='subhead'>C. Compiler &amp; Ecosystem Matrix</h3>")
-    push_line(sb, "  <div class='table-wrap'><table>")
-    push_line(sb, "    <thead><tr><th>Capability</th><th>Kampfer 0.4.1</th><th>Grace 0.2.11</th><th>Ichor 0.1.0</th></tr></thead><tbody>")
-    emit_matrix_row(sb, "Self-Hosting Seed", "bootstrap/kampfer.ll.gz (178 KiB, Stage2==Stage3)", "Self-hosted compiler", "bootstrap/ichor_stage0.ll.gz (177 KiB, Stage1==Stage2)")
-    emit_matrix_row(sb, "Anti-Cheat Soundness", "8 / 8 PASS (Grace 6/6 + argv + grep + Wasm)", "6 / 6 PASS", "8 / 8 PASS (mutations + Octagon + diff stdlib)")
-    emit_matrix_row(sb, "Static x86-64 ELF-64", "134 + N B compact / 142 + N B clean", "142 + N B (--supercompile)", "N/A (LLVM IR + Wasm32)")
-    emit_matrix_row(sb, "Zero-Dep Wasm32 + 3D Game", "5,561 B Starfox 3D rail shooter (no CDN)", "N/A", "4,298 B Nocturne 3D cruise (Three.js WebGL2)")
-    emit_matrix_row(sb, "Self-Generated Website", "sitegen/gen_site.kf (4 switchable themes)", "Static docs site", "site/gen_site.ichor (1 Constructivist theme)")
-    emit_matrix_row(sb, "Type / Effect Verification", "QTT linear types + FBIP + 3-tier effects", "Algebraic effects + purity audit", "Antoine Mine Octagon DBM + requires contracts")
-    push_line(sb, "    </tbody></table></div>")
-    push_line(sb, "</section>")
-
-    // Section 4: Self-Hosting Bootstrap via Gzipped LLVM IR
-    push_line(sb, "<section id='bootstrap'>")
-    push_line(sb, "  <h2>Self-Hosting Bootstrap Seed (<code>bootstrap/kampfer.ll.gz</code>)</h2>")
-    push_line(sb, "  <p class='sub'>The pure-Kampfer compiler (<code>compiler/kampfer.kf</code>, 1,401 lines) compiles itself into pure LLVM 14 IR (with SSE4.2/AVX2/SHA-NI) of standalone LLVM 14 IR and reaches a verified bit-for-bit fixed point (Stage 2 == Stage 3 == Cold Restore (Zero C Compiler)).</p>")
-    push_line(sb, "  <div class='grid2'>")
-    push_line(sb, "    <div class='card'><h3>Restore Directly with Clang (Zero Host Compiler)</h3>")
-    push_line(sb, "<pre>gzip -dc bootstrap/kampfer.ll.gz | \\\n  clang -x ir -O3 -Wno-override-module - -o kampfer\n\n# Or verify full bit-for-bit fixed point:\nsh bootstrap/build.sh --verify</pre>")
-    push_line(sb, "    </div>")
-    push_line(sb, "    <div class='card'><h3>Fixed-Point Cryptographic Proof</h3>")
-    push_line(sb, "<pre>Seed archive : bootstrap/kampfer.ll.gz (182,059 bytes (~178 KiB))\nStage 3 SHA  : cb46b1acdbcf3a826b460c9b67dc8563\n               eb4a949c0b685d0d03cee542c50560ee\nStage 2 SHA  : cb46b1acdbcf3a826b460c9b67dc8563\n               eb4a949c0b685d0d03cee542c50560ee\nCold Restore : EXACT BIT-FOR-BIT MATCH</pre>")
-    push_line(sb, "    </div>")
-    push_line(sb, "  </div>")
-    push_line(sb, "</section>")
-
-    // Section 5: 0.4.1 Language & Stdlib
-    push_line(sb, "<section id='lang'>")
-    push_line(sb, "  <h2>0.4.1 Language &amp; Standard Library</h2>")
-    push_line(sb, "  <div class='grid2'>")
-    push_line(sb, "    <div class='card'><h3>Expanded Core Language</h3>")
-    push_line(sb, "      <p class='sub'><code>impl Type { fn ... }</code> inherent methods &amp; static constructors, <code>break</code>/<code>continue</code>, <code>become</code> guaranteed TCO, QTT linear handles + FBIP reuse, 3-tier algebraic effects, and <code>StrBuf</code> mutable string builders.</p>")
-    push_line(sb, "<pre>struct Point { x: i64, y: i64 }\nimpl Point {\n    pub fn new(x: i64, y: i64) -> Point { Point { x: x, y: y } }\n    pub fn sum(self) -> i64 { self.x + self.y }\n}</pre>")
-    push_line(sb, "    </div>")
-    push_line(sb, "    <div class='card'><h3>Standard Library &amp; Multi-Target Backends</h3>")
-    push_line(sb, "      <p class='sub'>Ships <code>std/str.kf</code>, <code>std/fs.kf</code>, <code>std/env.kf</code>, and <code>std/wasm.kf</code> alongside 4 backends: Direct ELF-64 (<code>compact</code>/<code>clean</code>), Standalone LLVM 14 IR, Zero-Dep Wasm32, and C11.</p>")
-    push_line(sb, "<pre>kampfer build app.kf --elf-mode compact  # 134+N B ELF\nkampfer emit-llvm app.kf -o app.ll       # LLVM 14 IR\nkampfer build game.kf --target wasm32    # Wasm 1.0\nkampfer diff app.kf                      # C11==LLVM==ELF</pre>")
-    push_line(sb, "    </div>")
-    push_line(sb, "  </div>")
-    push_line(sb, "</section>")
-    push_line(sb, "</main>")
-
-    push_line(sb, "<footer class='wrap'>")
-    push_line(sb, "  <span>Generated by <code>sitegen/gen_site.kf</code> compiled with self-hosted Kampfer 0.4.1.</span>")
-    push_line(sb, "  <span><a href='https://github.com/kimmywork/kampfer'>github.com/kimmywork/kampfer</a></span>")
-    push_line(sb, "</footer>")
-
-    // Theme switcher script
-    push_line(sb, "<script>")
-    push_line(sb, "(function(){")
-    push_line(sb, "  const root = document.documentElement;")
-    push_line(sb, "  const btns = document.querySelectorAll('[data-set-theme]');")
-    push_line(sb, "  function apply(t) {")
-    push_line(sb, "    root.setAttribute('data-theme', t);")
-    push_line(sb, "    try { localStorage.setItem('kf_theme', t); } catch(_) {}")
-    push_line(sb, "    btns.forEach(b => b.classList.toggle('active', b.getAttribute('data-set-theme') === t));")
-    push_line(sb, "  }")
-    push_line(sb, "  let saved = 'mecha'; try { saved = localStorage.getItem('kf_theme') || 'mecha'; } catch(_) {}")
-    push_line(sb, "  apply(saved);")
-    push_line(sb, "  btns.forEach(b => b.addEventListener('click', () => apply(b.getAttribute('data-set-theme'))));")
-    push_line(sb, "  const tabBtns = document.querySelectorAll('[data-tab]');
-  const panels = document.querySelectorAll('[data-panel]');
-  tabBtns.forEach(btn => btn.addEventListener('click', () => {
-    const t = btn.getAttribute('data-tab');
-    tabBtns.forEach(b => b.classList.toggle('active', b === btn));
-    panels.forEach(p => p.classList.toggle('active', p.getAttribute('data-panel') === t));
-  }));
-})();")
-    push_line(sb, "</script>")
-    push_line(sb, "<script src='starfox3d.js'></script>")
-    push_line(sb, "</body></html>")
-
-    fs.write_file(out_path, sb.to_str())
-    println_str(str.concat("Generated Kampfer 0.4.1 site -> ", out_path))
-    return 0
+    fs.write_file(out_path, html_to_str(doc))
+    println_str(str.concat("Generated ", out_path))
+    0
 }

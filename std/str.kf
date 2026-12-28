@@ -1,8 +1,96 @@
-//! std.str — Zero-Copy String Views & Pre-Sized StrBuf / StringBuilder
-//! Lowered directly to @kf_rt_str_* and @kf_rt_sb_* LLVM IR kernels.
-pub fn is_empty(s: str) -> i64 { if str.len(s) == 0 { return 1 } 0 }
-pub fn contains(hay: str, ndl: str) -> i64 { str.contains(hay, ndl) }
-pub fn find(hay: str, ndl: str) -> i64 { str.find(hay, ndl) }
-pub fn starts_with(s: str, pre: str) -> i64 { str.starts_with(s, pre) }
-pub fn ends_with(s: str, suf: str) -> i64 { str.ends_with(s, suf) }
-pub fn parse_i64(s: str) -> i64 { str.parse_i64(s) }
+//! std.str — Pure-Kampfer String Utilities (trim, case, replace, count, repeat)
+
+pub fn str_is_space(c: i64) -> i64 {
+    if c == 32 || c == 9 || c == 10 || c == 13 { return 1 }
+    0
+}
+
+pub fn str_is_empty(s: str) -> i64 {
+    if str.len(s) == 0 { return 1 }
+    0
+}
+
+pub fn str_trim(s: str) -> str {
+    let n = str.len(s)
+    var a: i64 = 0
+    while a < n && str_is_space(str.byte_at(s, a)) == 1 { a += 1 }
+    var b: i64 = n
+    while b > a && str_is_space(str.byte_at(s, b - 1)) == 1 { b -= 1 }
+    str.slice(s, a, b)
+}
+
+pub fn str_to_upper(s: str) -> str {
+    let n = str.len(s)
+    let sb = StrBuf.new()
+    var i: i64 = 0
+    while i < n {
+        var c: i64 = str.byte_at(s, i)
+        if c >= 97 && c <= 122 { c -= 32 }
+        sb.push_byte(c)
+        i += 1
+    }
+    sb.to_str()
+}
+
+pub fn str_to_lower(s: str) -> str {
+    let n = str.len(s)
+    let sb = StrBuf.new()
+    var i: i64 = 0
+    while i < n {
+        var c: i64 = str.byte_at(s, i)
+        if c >= 65 && c <= 90 { c += 32 }
+        sb.push_byte(c)
+        i += 1
+    }
+    sb.to_str()
+}
+
+pub fn str_repeat(s: str, count: i64) -> str {
+    let sb = StrBuf.new()
+    var i: i64 = 0
+    while i < count {
+        sb.push_str(s)
+        i += 1
+    }
+    sb.to_str()
+}
+
+pub fn str_count_byte(s: str, ch: i64) -> i64 {
+    let n = str.len(s)
+    var c: i64 = 0
+    var i: i64 = 0
+    while i < n {
+        if str.byte_at(s, i) == ch { c += 1 }
+        i += 1
+    }
+    c
+}
+
+pub fn str_replace(s: str, from: str, to: str) -> str {
+    let flen = str.len(from)
+    if flen == 0 { return s }
+    let slen = str.len(s)
+    let sb = StrBuf.new()
+    var i: i64 = 0
+    while i < slen {
+        if i + flen <= slen {
+            var matched: i64 = 1
+            var j: i64 = 0
+            while j < flen {
+                if str.byte_at(s, i + j) != str.byte_at(from, j) {
+                    matched = 0
+                    break
+                }
+                j += 1
+            }
+            if matched == 1 {
+                sb.push_str(to)
+                i += flen
+                continue
+            }
+        }
+        sb.push_byte(str.byte_at(s, i))
+        i += 1
+    }
+    sb.to_str()
+}

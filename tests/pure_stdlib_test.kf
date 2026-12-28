@@ -1,0 +1,77 @@
+use std.html
+use std.json
+use std.sort
+use std.enc
+use std.hash
+use std.str
+use std.bytes
+use std.collections
+use std.math
+use std.rand
+use std.crypto
+
+pub fn main() -> i64 {
+    // 1. std.sort (pure Kampfer quicksort + bsearch + reverse)
+    let v = Vec.with_capacity(16)
+    v.push(42); v.push(7); v.push(99); v.push(1); v.push(15); v.push(7)
+    sort_quicksort(v)
+    test.assert_eq(sort_is_sorted_pure(v), 1)
+    test.assert_eq(v[0], 1)
+    test.assert_eq(v[5], 99)
+    test.assert_eq(sort_bsearch(v, 42), 4)
+    test.assert_eq(sort_bsearch(v, 100), -1)
+    sort_reverse(v)
+    test.assert_eq(v[0], 99)
+    test.assert_eq(v[5], 1)
+
+    // 2. std.enc (pure Kampfer hex + base64)
+    let b = Bytes.from_str("Kampfer")
+    let hx = enc_hex_encode(b)
+    test.assert_eq(str.eq(hx, "4b616d70666572"), 1)
+    let dec = enc_hex_decode(hx)
+    test.assert_eq(bytes_ct_eq_pure(b, dec), 1)
+    let b64 = enc_base64_encode_pure(b)
+    test.assert_eq(str.eq(b64, "S2FtcGZlcg=="), 1)
+
+    // 3. std.str (pure Kampfer trim/case/replace/repeat)
+    test.assert_eq(str.eq(str_trim("  hello world \n\t "), "hello world"), 1)
+    test.assert_eq(str.eq(str_to_upper("Kampfer 0.4.1"), "KAMPFER 0.4.1"), 1)
+    test.assert_eq(str.eq(str_to_lower("KAMPFER"), "kampfer"), 1)
+    test.assert_eq(str.eq(str_replace("a-b-c", "-", "::"), "a::b::c"), 1)
+    test.assert_eq(str.eq(str_repeat("kf", 3), "kfkfkf"), 1)
+
+    // 4. std.hash & std.crypto
+    test.assert_eq(hash_fnv1a_str("kampfer"), hash_fnv1a_bytes_pure(Bytes.from_str("kampfer")))
+    test.assert_eq(crypto_ct_eq_str("secret", "secret"), 1)
+    test.assert_eq(crypto_ct_eq_str("secret", "secreX"), 0)
+
+    // 5. std.collections & std.math & std.rand
+    test.assert_eq(collections_sum_i64(v), 171)
+    test.assert_eq(collections_min_i64(v), 1)
+    test.assert_eq(collections_max_i64(v), 99)
+    test.assert_eq(math_gcd(48, 18), 6)
+    test.assert_eq(math_lcm(12, 18), 36)
+    test.assert_eq(math_isqrt(144), 12)
+    test.assert_eq(math_pow(2, 10), 1024)
+    let r = rand_range(12345, 10, 20)
+    test.assert_true(r >= 10 && r < 20)
+
+    // 6. std.json (pure Kampfer recursive-descent parser & queries)
+    let j = "{\"ver\":\"0.4.1\",\"ok\":true,\"items\":[{\"name\":\"crc32c\",\"ms\":\"23.543\"},{\"name\":\"sha256\",\"ms\":\"53.265\"}]}"
+    test.assert_eq(json_is_valid(j), 1)
+    test.assert_eq(str.eq(json_get_str(j, "ver"), "0.4.1"), 1)
+    let arr = json_get_raw(j, "items")
+    test.assert_eq(json_arr_len(arr), 2)
+    let it1 = json_arr_at(arr, 1)
+    test.assert_eq(str.eq(json_get_str(it1, "name"), "sha256"), 1)
+    test.assert_eq(str.eq(json_get_str(it1, "ms"), "53.265"), 1)
+
+    // 7. std.html (pure Kampfer structured HTML builder + escaping)
+    let h = html_new()
+    html_el_cls(h, "div", "card", "x < y & z > 0")
+    let out = html_to_str(h)
+    test.assert_eq(str.eq(out, "<div class=\"card\">x &lt; y &amp; z &gt; 0</div>\n"), 1)
+
+    println_str("PURE_STDLIB_ALL_PASS")
+    0
+}

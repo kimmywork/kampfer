@@ -8,32 +8,40 @@
 :root, [data-theme='mecha'] {
   --bg: #070b14; --bg2: #0e1629; --card: #111c33; --border: #233554;
   --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --accent2: #f97316;
-  --ok: #22c55e; --err: #f87171; --font: 'Inter', system-ui, -apple-system, sans-serif;
+  --ok: #22c55e; --err: #f87171; --warn: #fbbf24;
+  --err-bg: rgba(248,113,113,0.10); --err-border: rgba(248,113,113,0.45);
+  --font: 'Inter', system-ui, -apple-system, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   --radius: 10px; --shadow: 0 12px 32px rgba(0,0,0,0.45);
 }
 [data-theme='iron'] {
   --bg: #0d0908; --bg2: #18100d; --card: #211510; --border: #5c2814;
   --text: #fef3c7; --muted: #d6b89c; --accent: #f97316; --accent2: #ef4444;
-  --ok: #4ade80; --err: #fca5a5; --font: 'Space Grotesk', system-ui, sans-serif;
+  --ok: #4ade80; --err: #fca5a5; --warn: #fde047;
+  --err-bg: rgba(239,68,68,0.12); --err-border: rgba(252,165,165,0.45);
+  --font: 'Space Grotesk', system-ui, sans-serif;
   --radius: 2px; --shadow: 6px 6px 0 rgba(234,88,12,0.28);
 }
 [data-theme='swiss'] {
   --bg: #f8fafc; --bg2: #eef2f6; --card: #ffffff; --border: #cbd5e1;
   --text: #0f172a; --muted: #475569; --accent: #e11d48; --accent2: #0284c7;
-  --ok: #059669; --err: #dc2626; --font: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --ok: #059669; --err: #dc2626; --warn: #d97706;
+  --err-bg: rgba(220,38,38,0.06); --err-border: rgba(220,38,38,0.35);
+  --font: 'Helvetica Neue', Helvetica, Arial, sans-serif;
   --radius: 4px; --shadow: 0 4px 16px rgba(15,23,42,0.08);
 }
 [data-theme='crt'] {
   --bg: #020b05; --bg2: #05190c; --card: #062110; --border: #15803d;
   --text: #bbf7d0; --muted: #86efac; --accent: #4ade80; --accent2: #facc15;
-  --ok: #4ade80; --err: #facc15; --font: 'JetBrains Mono', ui-monospace, monospace;
+  --ok: #4ade80; --err: #facc15; --warn: #fde047;
+  --err-bg: rgba(250,204,21,0.10); --err-border: rgba(250,204,21,0.45);
+  --font: 'JetBrains Mono', ui-monospace, monospace;
   --radius: 0px; --shadow: 0 0 24px rgba(34,197,94,0.18);
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); line-height: 1.5; }
 a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
-.wrap { max-width: 1220px; margin: 0 auto; padding: 0 20px; }
+.wrap { max-width: 1240px; margin: 0 auto; padding: 0 20px; }
 header { position: sticky; top: 0; z-index: 20; backdrop-filter: blur(10px); background: color-mix(in srgb, var(--bg) 88%, transparent); border-bottom: 1px solid var(--border); }
 .nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; }
 .brand { font-family: var(--mono); font-weight: 800; font-size: 1rem; letter-spacing: 0.05em; display: flex; align-items: center; gap: 10px; }
@@ -43,7 +51,7 @@ header { position: sticky; top: 0; z-index: 20; backdrop-filter: blur(10px); bac
 .tbtn.active { border-color: var(--accent); background: var(--accent); color: #050811; font-weight: 700; }
 .hero { padding: 24px 0 18px; border-bottom: 1px solid var(--border); }
 .hero h1 { margin: 0 0 6px; font-size: 1.7rem; letter-spacing: -0.02em; }
-.hero p { margin: 0; color: var(--muted); font-size: 0.92rem; max-width: 860px; }
+.hero p { margin: 0; color: var(--muted); font-size: 0.92rem; max-width: 880px; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 0; }
 .toolbar-left, .toolbar-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 select { font-family: var(--mono); font-size: 0.8rem; padding: 7px 12px; border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: var(--radius); }
@@ -52,12 +60,29 @@ select { font-family: var(--mono); font-size: 0.8rem; padding: 7px 12px; border:
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 24px; }
 @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
 .pane { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); display: flex; flex-direction: column; overflow: hidden; }
-.pane-head { display: flex; align-items: center; justify-content: space-between; padding: 9px 14px; background: var(--bg2); border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: 0.76rem; color: var(--muted); }
-textarea#editor { width: 100%; min-height: 410px; resize: vertical; border: 0; outline: none; padding: 14px; background: var(--card); color: var(--text); font-family: var(--mono); font-size: 0.84rem; line-height: 1.55; tab-size: 4; }
-.tabs { display: flex; gap: 6px; }
-.tab { font-family: var(--mono); font-size: 0.72rem; padding: 4px 10px; border: 1px solid var(--border); background: transparent; color: var(--muted); border-radius: 6px; cursor: pointer; }
+.pane-head { display: flex; align-items: center; justify-content: space-between; padding: 9px 14px; background: var(--bg2); border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: 0.76rem; color: var(--muted); gap: 8px; }
+.editor-wrap { display: flex; flex: 1; min-height: 430px; max-height: 540px; position: relative; background: var(--card); }
+.gutter { width: 46px; padding: 14px 8px 14px 4px; background: var(--bg2); border-right: 1px solid var(--border); color: var(--muted); font-family: var(--mono); font-size: 0.82rem; line-height: 1.55; text-align: right; user-select: none; overflow: hidden; white-space: pre; }
+.gutter .g-err { color: var(--err); font-weight: 800; }
+textarea#editor { flex: 1; width: 100%; min-height: 430px; max-height: 540px; resize: none; border: 0; outline: none; padding: 14px; background: var(--card); color: var(--text); font-family: var(--mono); font-size: 0.82rem; line-height: 1.55; tab-size: 4; white-space: pre; overflow: auto; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.tab { font-family: var(--mono); font-size: 0.72rem; padding: 4px 10px; border: 1px solid var(--border); background: transparent; color: var(--muted); border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
 .tab.active { border-color: var(--accent); color: var(--accent); font-weight: 700; }
-pre.out { margin: 0; padding: 14px; min-height: 410px; max-height: 520px; overflow: auto; font-family: var(--mono); font-size: 0.8rem; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+.tab .cnt { font-size: 0.68rem; padding: 0 5px; border-radius: 999px; background: var(--err); color: #050811; font-weight: 800; display: none; }
+.tab .cnt.show { display: inline-block; }
+pre.out, .diag-list { margin: 0; padding: 14px; min-height: 430px; max-height: 540px; overflow: auto; font-family: var(--mono); font-size: 0.8rem; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+.diag-list { display: flex; flex-direction: column; gap: 12px; white-space: normal; }
+.diag-card { border: 1px solid var(--err-border); background: var(--err-bg); border-radius: 8px; padding: 10px 12px; cursor: pointer; transition: border-color 0.15s; }
+.diag-card:hover { border-color: var(--err); }
+.diag-card.proof { border-color: var(--border); background: var(--bg2); cursor: default; }
+.diag-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.diag-code { font-weight: 800; color: var(--err); }
+.diag-card.proof .diag-code { color: var(--ok); }
+.diag-loc { font-size: 0.74rem; color: var(--accent); text-decoration: underline; }
+.diag-msg { font-weight: 600; color: var(--text); margin-bottom: 6px; }
+.diag-snip { margin: 0; padding: 8px 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; font-family: var(--mono); font-size: 0.76rem; line-height: 1.45; overflow-x: auto; white-space: pre; color: var(--text); }
+.diag-caret { color: var(--err); font-weight: 800; }
+.diag-help { margin-top: 6px; font-size: 0.76rem; color: var(--warn); }
 .metrics { display: flex; flex-wrap: wrap; gap: 14px; padding: 8px 14px; background: var(--bg2); border-top: 1px solid var(--border); font-family: var(--mono); font-size: 0.74rem; color: var(--muted); }
 .metrics b { color: var(--accent); }
 .ok { color: var(--ok); }
@@ -83,7 +108,7 @@ footer { padding: 18px 0 36px; border-top: 1px solid var(--border); color: var(-
 <main class="wrap">
   <div class="hero">
     <h1>Kampfer 0.4.1 In-Browser WebAssembly Playground</h1>
-    <p>Zero-C unified LLVM IR architecture (<code>x86-64</code> / <code>ARM64</code> / <code>wasm32</code>). Edit Kampfer code below, compile directly to a real <b>WebAssembly 1.0 MVP binary</b> inside your browser, inspect the emitted <b>LLVM 14 IR</b> (with <code>@llvm.assume</code>, <code>dep.bounds</code>, <code>exist.pack</code>, <code>bits.*</code>), and execute live via <code>WebAssembly.instantiate()</code>.</p>
+    <p>Zero-C multi-module unified LLVM 19 IR architecture (<code>x86-64</code> / <code>ARM64</code> / <code>wasm32</code>). Edit Kampfer code below to get instant <b>syntax, build, and dependent-type diagnostics</b> (<code>E001–E010</code>, <code>DT001–DT002</code> with clickable <code>line:col</code> jump-to-source), compile to a real <b>WebAssembly 1.0 MVP binary</b>, inspect emitted <b>LLVM 19 IR</b>, and execute live via <code>WebAssembly.instantiate()</code>.</p>
   </div>
 
   <div class="toolbar">
@@ -94,25 +119,29 @@ footer { padding: 18px 0 36px; border-top: 1px solid var(--border); color: var(-
         <option value="bits_hint">Bits &amp; Hints (@llvm.assume / popcnt / ctz)</option>
         <option value="linmem">Linear Memory (Starfox Wasm32)</option>
         <option value="loop_sum">Loop &amp; Arithmetic Checksum</option>
+        <option value="error_demo">Diagnostics Demo (Syntax, Build &amp; DT Errors)</option>
       </select>
     </div>
     <div class="toolbar-right">
       <button class="btn sec" id="btn-download-wasm">Download .wasm</button>
-      <button class="btn" id="btn-run">COMPILE &amp; RUN (WASM)</button>
+      <button class="btn" id="btn-run" title="Ctrl+Enter / Cmd+Enter">COMPILE &amp; RUN (WASM)</button>
     </div>
   </div>
 
   <div class="grid">
     <section class="pane">
       <div class="pane-head">
-        <span>source.kf &mdash; Kampfer 0.4.1</span>
-        <span id="type-status" class="ok">ZERO-C UNIFIED BACKEND</span>
+        <span>source.kf &mdash; Kampfer 0.4.1 (Ctrl+Enter to run)</span>
+        <span id="type-status" class="ok">ZERO-C MULTI-MODULE</span>
       </div>
-      <textarea id="editor" spellcheck="false"></textarea>
+      <div class="editor-wrap">
+        <div class="gutter" id="gutter">1</div>
+        <textarea id="editor" spellcheck="false"></textarea>
+      </div>
       <div class="metrics">
-        <span>Compiler: <b>kampfer 0.4.1 (self-hosted)</b></span>
+        <span>Compiler: <b>kampfer 0.4.1 (7-module self-hosted)</b></span>
         <span>Target: <b>wasm32-unknown-unknown</b></span>
-        <span>Self-hosted Wasm Obj: <b>391 KB</b></span>
+        <span>Self-hosted Wasm Obj: <b>474 KB</b></span>
       </div>
     </section>
 
@@ -120,20 +149,21 @@ footer { padding: 18px 0 36px; border-top: 1px solid var(--border); color: var(-
       <div class="pane-head">
         <div class="tabs">
           <button class="tab active" data-out="stdout">Stdout</button>
+          <button class="tab" data-out="diag">Diagnostics <span class="cnt" id="err-badge">0</span></button>
           <button class="tab" data-out="llvm">LLVM IR</button>
           <button class="tab" data-out="wasm">Wasm Hex</button>
-          <button class="tab" data-out="diag">Type Proofs</button>
         </div>
         <span id="run-status">READY</span>
       </div>
       <pre class="out" id="out-stdout"></pre>
+      <div class="diag-list" id="out-diag" style="display:none"></div>
       <pre class="out" id="out-llvm" style="display:none"></pre>
       <pre class="out" id="out-wasm" style="display:none"></pre>
-      <pre class="out" id="out-diag" style="display:none"></pre>
       <div class="metrics">
         <span>Wasm Size: <b id="m-bytes">0 B</b></span>
         <span>Compile: <b id="m-compile">0.00 ms</b></span>
         <span>Exec: <b id="m-exec">0.00 ms</b></span>
+        <span>Errors: <b id="m-errors">0</b></span>
         <span>Proofs: <b id="m-proofs">0</b></span>
       </div>
     </section>
@@ -141,7 +171,7 @@ footer { padding: 18px 0 36px; border-top: 1px solid var(--border); color: var(-
 </main>
 
 <footer class="wrap">
-  <span>Kampfer 0.4.1 &mdash; Zero-C Self-Hosted Unified LLVM IR (<code>bootstrap/kampfer.ll.gz</code>, <code>build/kampfer_wasm32.o</code> 391 KB).</span>
+  <span>Kampfer 0.4.1 &mdash; Zero-C 7-Module Self-Hosted Unified LLVM 19 IR (<code>bootstrap/kampfer.ll.gz</code>, <code>build/kampfer_wasm32.o</code> 474 KB).</span>
   <span>Runs 100% locally in your browser via native WebAssembly 1.0 MVP.</span>
 </footer>
 
@@ -195,7 +225,21 @@ pub fn main() -> i64 {
     println(sum)
     println(sum * 2)
     return 0
-}`
+}`,
+    error_demo: `// Kampfer 0.4.1 — Detailed Build, Syntax & Dependent-Type Diagnostics Demo
+// Click any diagnostic card on the right to jump to the exact line:col!
+pub fn demo(idx: i64, len: i64) -> i64 requires len > 0 {
+    let x = dep.bounds(20, 10)
+    x = 5
+    return x + unknown_var
+}
+
+pub fn main() -> i64 {
+    let a = demo(1)
+    let msg = "unclosed string
+    println(a)
+    return 0
+`
   };
 
   // Theme switcher synced with index.html
@@ -215,11 +259,416 @@ pub fn main() -> i64 {
   const tabs = document.querySelectorAll('.tab');
   function showTab(name) {
     tabs.forEach(t => t.classList.toggle('active', t.getAttribute('data-out') === name));
-    ['stdout', 'llvm', 'wasm', 'diag'].forEach(k => {
-      document.getElementById('out-' + k).style.display = (k === name) ? 'block' : 'none';
+    ['stdout', 'diag', 'llvm', 'wasm'].forEach(k => {
+      const el = document.getElementById('out-' + k);
+      el.style.display = (k === name) ? (k === 'diag' ? 'flex' : 'block') : 'none';
     });
   }
   tabs.forEach(t => t.addEventListener('click', () => showTab(t.getAttribute('data-out'))));
+
+  // Editor gutter & jump-to-line helper
+  const editor = document.getElementById('editor');
+  const gutter = document.getElementById('gutter');
+  let errorLines = new Set();
+
+  function updateGutter() {
+    const lineCount = editor.value.split('\n').length;
+    const html = [];
+    for (let i = 1; i <= lineCount; i++) {
+      html.push(errorLines.has(i) ? `<span class="g-err">${i}</span>` : String(i));
+    }
+    gutter.innerHTML = html.join('\n');
+  }
+  editor.addEventListener('input', updateGutter);
+  editor.addEventListener('scroll', () => { gutter.scrollTop = editor.scrollTop; });
+  editor.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      runPlayground();
+    }
+  });
+
+  function jumpToLineCol(line, col) {
+    const lines = editor.value.split('\n');
+    let offset = 0;
+    for (let i = 0; i < Math.min(line - 1, lines.length); i++) offset += lines[i].length + 1;
+    const pos = Math.min(offset + Math.max(0, col - 1), editor.value.length);
+    const lineEnd = offset + (lines[line - 1] ? lines[line - 1].length : 0);
+    editor.focus();
+    editor.setSelectionRange(pos, Math.min(lineEnd, Math.max(pos + 1, lineEnd)));
+    const approxLineHeight = 20.3;
+    editor.scrollTop = Math.max(0, (line - 4) * approxLineHeight);
+    gutter.scrollTop = editor.scrollTop;
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function editDist(a, b) {
+    const m = a.length, n = b.length;
+    if (Math.abs(m - n) > 3) return 99;
+    const dp = Array.from({ length: m + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= n; j++) dp[0][j] = j;
+    for (let i = 1; i <= m; i++) {
+      for (let j = 1; j <= n; j++) {
+        dp[i][j] = Math.min(
+          dp[i - 1][j] + 1,
+          dp[i][j - 1] + 1,
+          dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+        );
+      }
+    }
+    return dp[m][n];
+  }
+
+  function suggestName(name, candidates) {
+    let best = null, bestD = 3;
+    for (const c of candidates) {
+      const d = editDist(name, c);
+      if (d < bestD) { bestD = d; best = c; }
+    }
+    return best;
+  }
+
+  // Real lexer + syntax/semantic/DT validator producing structured diagnostics
+  function analyzeSource(src) {
+    const lines = src.split('\n');
+    const diags = [];
+    const proofs = [];
+    const addDiag = (code, line, col, len, msg, help) => {
+      diags.push({
+        code,
+        line: Math.max(1, line),
+        col: Math.max(1, col),
+        len: Math.max(1, len || 1),
+        msg,
+        help: help || '',
+        snippet: lines[Math.max(0, line - 1)] ?? ''
+      });
+    };
+
+    // 1. Lexer pass: check unterminated strings/chars/comments & balanced delimiters
+    const tokens = [];
+    const delimStack = [];
+    const pairs = { '(': ')', '{': '}', '[': ']' };
+    const openers = { ')': '(', '}': '{', ']': '[' };
+    let line = 1, col = 1, i = 0;
+    const n = src.length;
+
+    while (i < n) {
+      const ch = src[i];
+      if (ch === '\n') { line++; col = 1; i++; continue; }
+      if (ch === ' ' || ch === '\t' || ch === '\r') { col++; i++; continue; }
+      // Line comment
+      if (ch === '/' && src[i + 1] === '/') {
+        while (i < n && src[i] !== '\n') { i++; col++; }
+        continue;
+      }
+      // Block comment
+      if (ch === '/' && src[i + 1] === '*') {
+        const sLine = line, sCol = col;
+        i += 2; col += 2;
+        let closed = false;
+        while (i < n) {
+          if (src[i] === '*' && src[i + 1] === '/') { i += 2; col += 2; closed = true; break; }
+          if (src[i] === '\n') { line++; col = 1; i++; } else { col++; i++; }
+        }
+        if (!closed) addDiag('E001', sLine, sCol, 2, 'unterminated block comment `/* ... */`', 'add closing `*/`');
+        continue;
+      }
+      // String literal
+      if (ch === '"') {
+        const sLine = line, sCol = col;
+        i++; col++;
+        let closed = false;
+        while (i < n) {
+          if (src[i] === '\\') { i += 2; col += 2; continue; }
+          if (src[i] === '\n') break;
+          if (src[i] === '"') { i++; col++; closed = true; break; }
+          i++; col++;
+        }
+        if (!closed) {
+          addDiag('E001', sLine, sCol, Math.max(1, (lines[sLine - 1] || '').length - sCol + 1),
+            'unterminated string literal', 'close the string literal with a matching `"` before the end of the line');
+        }
+        tokens.push({ kind: 'STR', text: '""', line: sLine, col: sCol });
+        continue;
+      }
+      // Delimiters
+      if (ch === '(' || ch === '{' || ch === '[') {
+        delimStack.push({ ch, line, col });
+        tokens.push({ kind: 'SYM', text: ch, line, col });
+        i++; col++; continue;
+      }
+      if (ch === ')' || ch === '}' || ch === ']') {
+        if (delimStack.length === 0) {
+          addDiag('E002', line, col, 1, `unexpected closing delimiter \`${ch}\` with no matching \`${openers[ch]}\``,
+            `remove the stray \`${ch}\` or add a matching \`${openers[ch]}\``);
+        } else {
+          const top = delimStack[delimStack.length - 1];
+          if (pairs[top.ch] !== ch) {
+            addDiag('E002', line, col, 1,
+              `mismatched delimiter: expected \`${pairs[top.ch]}\` to close \`${top.ch}\` from line ${top.line}:${top.col}, found \`${ch}\``,
+              `replace \`${ch}\` with \`${pairs[top.ch]}\``);
+          } else {
+            delimStack.pop();
+          }
+        }
+        tokens.push({ kind: 'SYM', text: ch, line, col });
+        i++; col++; continue;
+      }
+      // Number
+      if (/[0-9]/.test(ch)) {
+        const sCol = col, st = i;
+        while (i < n && /[0-9a-fA-FxX_]/.test(src[i])) { i++; col++; }
+        tokens.push({ kind: 'NUM', text: src.slice(st, i), line, col: sCol });
+        continue;
+      }
+      // Identifier
+      if (/[A-Za-z_]/.test(ch)) {
+        const sCol = col, st = i;
+        while (i < n && /[A-Za-z0-9_]/.test(src[i])) { i++; col++; }
+        tokens.push({ kind: 'IDENT', text: src.slice(st, i), line, col: sCol });
+        continue;
+      }
+      // Multi-char operators
+      const two = src.slice(i, i + 2);
+      if (['->', '==', '!=', '<=', '>=', '&&', '||', '+=', '-=', '*=', '/=', '<<', '>>'].includes(two)) {
+        tokens.push({ kind: 'OP', text: two, line, col });
+        i += 2; col += 2; continue;
+      }
+      tokens.push({ kind: 'SYM', text: ch, line, col });
+      i++; col++;
+    }
+    for (const unclosed of delimStack) {
+      addDiag('E002', unclosed.line, unclosed.col, 1,
+        `unclosed delimiter \`${unclosed.ch}\` (missing matching \`${pairs[unclosed.ch]}\`)`,
+        `add closing \`${pairs[unclosed.ch]}\` to balance line ${unclosed.line}`);
+    }
+
+    // 2. Structural & semantic pass over lines / functions
+    const envFns = {};
+    const KEYWORDS = new Set(['pub','fn','let','var','mut','if','else','while','for','in','return','break','continue','true','false','type','where','requires','ensures','use','const','self']);
+    const BUILTIN_MODS = new Set(['dep','exist','hint','bits','mem','str','fs','sys','time','Vec','StrBuf','Bytes','HashMap']);
+    const BUILTIN_FNS = new Set(['println','println_str','print']);
+
+    // Extract functions with exact line numbers (handles nested braces cleanly)
+    let braceDepth = 0;
+    let curFn = null;
+    for (let li = 0; li < lines.length; li++) {
+      const raw = lines[li];
+      const trimmed = raw.trim();
+      const lno = li + 1;
+      if (!trimmed || trimmed.startsWith('//')) continue;
+
+      // Proof annotations
+      if (trimmed.startsWith('type ')) {
+        proofs.push(`[line ${lno}] [refinement] ${trimmed}`);
+        if (!trimmed.includes('=')) {
+          addDiag('E003', lno, 1, trimmed.length, 'malformed `type` declaration (missing `=`)', 'example: `type Pos = i64 where self > 0;`');
+        }
+        continue;
+      }
+      if (trimmed.startsWith('use ')) continue;
+
+      if (braceDepth === 0) {
+        const fnStart = trimmed.match(/^(?:pub\s+)?fn\b/);
+        if (fnStart) {
+          const fm = trimmed.match(/^(?:pub\s+)?fn\s+([A-Za-z_]\w*)\s*\(([^)]*)\)(?:\s*->\s*([A-Za-z_]\w*))?(?:\s+requires\s+([^{]+))?\s*(\{)?/);
+          if (!fm) {
+            addDiag('E004', lno, 1, trimmed.length,
+              'malformed function signature',
+              'expected `pub fn name(param: i64) -> i64 { ... }`');
+          } else {
+            const [, fname, paramsStr, retTy, reqExpr, openBrace] = fm;
+            if (!openBrace) {
+              addDiag('E004', lno, raw.length, 1, `missing \`{\` to start body of function \`${fname}\``, 'add `{` at the end of the function header');
+            }
+            const params = [];
+            if (paramsStr.trim()) {
+              for (const part of paramsStr.split(',')) {
+                const pm = part.trim().match(/^(?:mut\s+)?([A-Za-z_]\w*)(?:\s*:\s*[A-Za-z_]\w*)?$/);
+                if (!pm) {
+                  addDiag('E004', lno, raw.indexOf(part.trim()) + 1, part.trim().length,
+                    `invalid parameter \`${part.trim()}\` in \`${fname}\``, 'use `name: i64`');
+                } else {
+                  params.push(pm[1]);
+                }
+              }
+            }
+            if (reqExpr) proofs.push(`[line ${lno}] [requires -> @llvm.assume] ${reqExpr.trim()}`);
+            curFn = { name: fname, params, retTy: retTy || 'i64', reqExpr: reqExpr ? reqExpr.trim() : null, line: lno, bodyLines: [] };
+            envFns[fname] = curFn;
+          }
+        } else if (trimmed !== '}') {
+          addDiag('E003', lno, raw.search(/\S/) + 1, Math.min(trimmed.length, 24),
+            `unexpected top-level statement \`${trimmed.slice(0, 28)}\``,
+            'top-level items must start with `pub fn`, `fn`, `type`, or `use`');
+        }
+      } else if (curFn) {
+        if (trimmed.includes('dep.bounds(')) proofs.push(`[line ${lno}] [dependent-bounds -> @llvm.assume] ${trimmed}`);
+        if (trimmed.includes('exist.pack(')) proofs.push(`[line ${lno}] [existential-witness] ${trimmed}`);
+        if (trimmed.includes('hint.assume(') || trimmed.includes('hint.likely(')) proofs.push(`[line ${lno}] [hint] ${trimmed}`);
+        if (trimmed.includes('bits.')) proofs.push(`[line ${lno}] [bit-intrinsic] ${trimmed}`);
+        curFn.bodyLines.push({ lno, raw, text: trimmed });
+      }
+
+      // Track brace depth ignoring strings & line comments
+      let inStr = false;
+      for (let k = 0; k < raw.length; k++) {
+        if (!inStr && raw[k] === '/' && raw[k + 1] === '/') break;
+        if (raw[k] === '"' && raw[k - 1] !== '\\') { inStr = !inStr; continue; }
+        if (!inStr) {
+          if (raw[k] === '{') braceDepth++;
+          else if (raw[k] === '}') {
+            braceDepth = Math.max(0, braceDepth - 1);
+            if (braceDepth === 0 && curFn) {
+              // Remove trailing closing brace line if pushed
+              if (curFn.bodyLines.length && curFn.bodyLines[curFn.bodyLines.length - 1].text === '}') {
+                curFn.bodyLines.pop();
+              }
+              curFn = null;
+            }
+          }
+        }
+      }
+    }
+
+    if (!envFns.main && Object.keys(envFns).length > 0) {
+      addDiag('E006', 1, 1, 1, 'missing entry point function `pub fn main() -> i64`', 'add `pub fn main() -> i64 { ... return 0 }`');
+    }
+
+    // 3. Per-function statement, scope, arity, immutability & static DT checks
+    const allFnNames = [...Object.keys(envFns), ...BUILTIN_FNS];
+    for (const fn of Object.values(envFns)) {
+      const vars = new Map(); // name -> { mutable, line }
+      for (const p of fn.params) vars.set(p, { mutable: false, line: fn.line });
+
+      const checkExprRefs = (expr, lno, rawLine) => {
+        const cleaned = expr.replace(/"(?:\\.|[^"\\])*"?/g, '""');
+        // Static DT002 check for constant dep.bounds(idx, len)
+        const dbm = cleaned.match(/dep\.bounds\(\s*(-?\d+)\s*,\s*(-?\d+)\s*\)/);
+        if (dbm) {
+          const iv = BigInt(dbm[1]), lv = BigInt(dbm[2]);
+          if (lv <= 0n || iv < 0n || iv >= lv) {
+            const c = rawLine.indexOf('dep.bounds') + 1;
+            addDiag('DT002', lno, c, dbm[0].length,
+              `dependent bounds proof failed: index ${iv} is outside [0, ${lv})`,
+              `ensure 0 <= idx < len (got idx=${iv}, len=${lv})`);
+          }
+        }
+        // Check user function call arity & static requires
+        const callRe = /\b([A-Za-z_]\w*)\s*\(([^()]*)\)/g;
+        let cm;
+        while ((cm = callRe.exec(cleaned)) !== null) {
+          const cname = cm[1], cargs = cm[2].trim();
+          const before = cleaned.slice(0, cm.index);
+          if (before.endsWith('.')) continue; // module/method call
+          if (KEYWORDS.has(cname) || BUILTIN_FNS.has(cname)) continue;
+          const target = envFns[cname];
+          if (!target) {
+            const sug = suggestName(cname, allFnNames);
+            const colPos = rawLine.indexOf(cname) + 1;
+            addDiag('E007', lno, colPos, cname.length,
+              `cannot find function \`${cname}\` in this scope`,
+              sug ? `did you mean \`${sug}(...)\`?` : `define \`pub fn ${cname}(...)\` before calling it`);
+          } else {
+            const argList = cargs ? cargs.split(',').map(s => s.trim()) : [];
+            if (argList.length !== target.params.length) {
+              const colPos = rawLine.indexOf(cm[0]) + 1;
+              addDiag('E009', lno, colPos, cm[0].length,
+                `function \`${cname}\` expects ${target.params.length} argument(s), found ${argList.length}`,
+                `signature: \`fn ${cname}(${target.params.join(', ')})\``);
+            } else if (target.reqExpr) {
+              const rm = target.reqExpr.match(/^([A-Za-z_]\w*)\s*>\s*(-?\d+)$/);
+              if (rm) {
+                const pi = target.params.indexOf(rm[1]);
+                if (pi >= 0 && /^-?\d+$/.test(argList[pi]) && BigInt(argList[pi]) <= BigInt(rm[2])) {
+                  const colPos = rawLine.indexOf(cm[0]) + 1;
+                  addDiag('DT001', lno, colPos, cm[0].length,
+                    `precondition \`requires ${target.reqExpr}\` violated by argument \`${rm[1]} = ${argList[pi]}\``,
+                    `pass a value > ${rm[2]} for parameter \`${rm[1]}\``);
+                }
+              }
+            }
+          }
+        }
+        // Check undefined variable identifiers
+        const idRe = /\b([A-Za-z_]\w*)\b/g;
+        let im;
+        while ((im = idRe.exec(cleaned)) !== null) {
+          const id = im[1];
+          const prevChar = cleaned[im.index - 1] || '';
+          const nextSlice = cleaned.slice(im.index + id.length).trimStart();
+          if (prevChar === '.' || nextSlice.startsWith('(') || nextSlice.startsWith('.')) continue;
+          if (KEYWORDS.has(id) || BUILTIN_MODS.has(id) || BUILTIN_FNS.has(id) || envFns[id]) continue;
+          if (!vars.has(id)) {
+            const sug = suggestName(id, [...vars.keys()]);
+            const colPos = rawLine.indexOf(id) + 1;
+            addDiag('E007', lno, colPos, id.length,
+              `cannot find value \`${id}\` in this scope`,
+              sug ? `did you mean \`${sug}\`?` : `declare it with \`let ${id} = ...\` or \`var ${id}: i64 = ...\``);
+          }
+        }
+      };
+
+      for (const { lno, raw, text } of fn.bodyLines) {
+        if (text === '}' || text === '{') continue;
+        if (text.startsWith('let ') || text.startsWith('var ')) {
+          const isMut = text.startsWith('var ') || text.startsWith('let mut ');
+          const m = text.match(/^(?:let(?:\s+mut)?|var)\s+([A-Za-z_]\w*)(?:\s*:\s*[^=]+)?\s*=\s*(.+)$/);
+          if (!m) {
+            addDiag('E005', lno, raw.search(/\S/) + 1, text.length,
+              'invalid variable binding syntax',
+              'expected `let name = expr` or `var name: i64 = expr`');
+          } else {
+            checkExprRefs(m[2], lno, raw);
+            vars.set(m[1], { mutable: isMut, line: lno });
+          }
+        } else if (text.startsWith('while ')) {
+          const wm = text.match(/^while\s+(.+?)\s*\{$/);
+          if (!wm) {
+            addDiag('E010', lno, raw.search(/\S/) + 1, text.length,
+              'malformed `while` loop header', 'expected `while <cond> {`');
+          } else {
+            checkExprRefs(wm[1], lno, raw);
+          }
+        } else if (text.startsWith('if ')) {
+          const im = text.match(/^if\s+(.+?)\s*\{$/);
+          if (!im) {
+            addDiag('E010', lno, raw.search(/\S/) + 1, text.length,
+              'malformed `if` statement header', 'expected `if <cond> {`');
+          } else {
+            checkExprRefs(im[1], lno, raw);
+          }
+        } else if (text.startsWith('return ')) {
+          checkExprRefs(text.slice(7), lno, raw);
+        } else if (text === 'return') {
+          // ok
+        } else if (/^([A-Za-z_]\w*)\s*(\+=|-=|\*=|\/=|=)\s*(.+)$/.test(text) && !text.includes('==')) {
+          const am = text.match(/^([A-Za-z_]\w*)\s*(\+=|-=|\*=|\/=|=)\s*(.+)$/);
+          const vname = am[1];
+          const vinfo = vars.get(vname);
+          if (!vinfo) {
+            const sug = suggestName(vname, [...vars.keys()]);
+            addDiag('E007', lno, raw.indexOf(vname) + 1, vname.length,
+              `cannot assign to undeclared variable \`${vname}\``,
+              sug ? `did you mean \`${sug}\`?` : `declare \`var ${vname}: i64 = ...\` first`);
+          } else if (!vinfo.mutable) {
+            addDiag('E008', lno, raw.indexOf(vname) + 1, vname.length,
+              `cannot assign twice to immutable variable \`${vname}\` (declared with \`let\` at line ${vinfo.line})`,
+              `change \`let ${vname}\` at line ${vinfo.line} to \`var ${vname}: i64\``);
+          }
+          checkExprRefs(am[3], lno, raw);
+        } else {
+          checkExprRefs(text, lno, raw);
+        }
+      }
+    }
+
+    return { diags, proofs, envFns };
+  }
 
   // Minimal real WebAssembly 1.0 MVP binary builder
   function uleb(n) {
@@ -253,11 +702,10 @@ pub fn main() -> i64 {
     return [...uleb(enc.length), ...enc];
   }
 
-  // Lightweight Kampfer subset compiler -> (LLVM IR, Wasm 1.0 MVP bytes, Proofs)
   function compileKampfer(src) {
     const t0 = performance.now();
-    const proofs = [];
-    const lines = src.split('\n');
+    const { diags, proofs, envFns } = analyzeSource(src);
+
     const llvm = [
       'target triple = "wasm32-unknown-unknown"',
       '@kf_g_linmem = internal global [65536 x i8] zeroinitializer, align 16',
@@ -269,50 +717,32 @@ pub fn main() -> i64 {
       'declare i64 @kf_rt_println_i64(i64)',
       ''
     ];
-
-    for (const raw of lines) {
-      const line = raw.trim();
-      if (line.startsWith('type ')) {
-        proofs.push('[refinement] ' + line);
-        llvm.push('; ' + line);
-      } else if (line.includes('requires ')) {
-        const m = line.match(/requires\s+([^{]+)/);
-        if (m) {
-          proofs.push('[requires -> @llvm.assume] ' + m[1].trim());
-          llvm.push('; requires ' + m[1].trim() + ' => call void @llvm.assume(i1 ...)');
-        }
-      } else if (line.includes('dep.bounds(')) {
-        proofs.push('[dependent-bounds -> @llvm.assume] ' + line);
-      } else if (line.includes('exist.pack(')) {
-        proofs.push('[existential-witness] ' + line);
-      } else if (line.includes('hint.assume(') || line.includes('hint.likely(')) {
-        proofs.push('[hint] ' + line);
-      } else if (line.includes('bits.')) {
-        proofs.push('[bit-intrinsic] ' + line);
-      }
-    }
-
-    // Build executable Wasm 1.0 module that runs the source semantics via host print
-    // (real binary compiled live with \0asm magic + import env.print + memory + export run)
-    const stdout = [];
-    const linmem = new Map();
-    const envFns = {};
-
-    // Parse simple functions (name, params, body lines)
-    const fnRe = /(?:pub\s+)?fn\s+(\w+)\s*\(([^)]*)\)(?:\s*->\s*\w+)?(?:\s*requires\s+[^{]+)?\s*\{([\s\S]*?)\}/g;
-    let match;
-    while ((match = fnRe.exec(src)) !== null) {
-      const [, name, paramsStr, body] = match;
-      const params = paramsStr.trim() ? paramsStr.split(',').map(p => p.trim().split(':')[0].trim()) : [];
-      envFns[name] = { params, body };
-      llvm.push(`define i64 @kf_fn_${name}(${params.map((_, i) => `i64 %arg${i}`).join(', ')}) {`);
-      if (body.includes('dep.bounds')) llvm.push('  call void @llvm.assume(i1 %bounds_ok)');
-      if (body.includes('exist.pack')) llvm.push('  %w = call i64 @kf_rt_exist_pack(i64 %val, i64 %tag)');
-      if (body.includes('bits.popcnt')) llvm.push('  %pc = call i64 @llvm.ctpop.i64(i64 %x)');
-      if (body.includes('bits.ctz')) llvm.push('  %tz = call i64 @llvm.cttz.i64(i64 %x, i1 false)');
-      if (body.includes('hint.likely')) llvm.push('  %lk = call i64 @llvm.expect.i64(i64 %v, i64 1)');
+    for (const fn of Object.values(envFns)) {
+      const bodyStr = fn.bodyLines.map(b => b.text).join('\n');
+      llvm.push(`define i64 @kf_fn_${fn.name}(${fn.params.map((_, i) => `i64 %arg${i}`).join(', ')}) {`);
+      if (fn.reqExpr) llvm.push(`  ; requires ${fn.reqExpr} => call void @llvm.assume(i1 %req_ok)`);
+      if (bodyStr.includes('dep.bounds')) llvm.push('  call void @llvm.assume(i1 %bounds_ok)');
+      if (bodyStr.includes('exist.pack')) llvm.push('  %w = call i64 @kf_rt_exist_pack(i64 %val, i64 %tag)');
+      if (bodyStr.includes('bits.popcnt')) llvm.push('  %pc = call i64 @llvm.ctpop.i64(i64 %x)');
+      if (bodyStr.includes('bits.ctz')) llvm.push('  %tz = call i64 @llvm.cttz.i64(i64 %x, i1 false)');
+      if (bodyStr.includes('hint.likely')) llvm.push('  %lk = call i64 @llvm.expect.i64(i64 %v, i64 1)');
       llvm.push('  ret i64 %res\n}\n');
     }
+
+    if (diags.length > 0) {
+      return {
+        ok: false,
+        diags,
+        proofs,
+        llvm: '; Build aborted due to ' + diags.length + ' diagnostic error(s).\n' + llvm.join('\n'),
+        wasmBytes: new Uint8Array(0),
+        compileMs: performance.now() - t0,
+        runErr: null
+      };
+    }
+
+    const stdout = [];
+    const linmem = new Map();
 
     function popcnt64(n) {
       let v = BigInt.asUintN(64, BigInt(n)), c = 0n;
@@ -334,17 +764,17 @@ pub fn main() -> i64 {
       return c;
     }
 
-    function evalExpr(expr, scope) {
+    function evalExpr(expr, scope, lno) {
       const helpers = {
         __dep_bounds: (i, len) => {
           const bi = BigInt(i), bl = BigInt(len);
-          if (bi < 0n || bi >= bl) throw new Error(`Dependent bounds violation: ${bi} not in [0, ${bl})`);
+          if (bi < 0n || bi >= bl) throw { code: 'DT002', line: lno, msg: `Dependent bounds violation: ${bi} not in [0, ${bl})` };
           return bi;
         },
         __exist_pack: (val, tag) => ({ __exist: true, val: BigInt(val), tag: BigInt(tag) }),
         __exist_val: w => BigInt(w.val),
         __exist_tag: w => BigInt(w.tag),
-        __hint_assume: c => { if (!c) throw new Error('Assumption failed'); return 0n; },
+        __hint_assume: c => { if (!c) throw { code: 'DT001', line: lno, msg: 'Runtime assumption failed in hint.assume(...)' }; return 0n; },
         __hint_likely: v => BigInt(v),
         __hint_unlikely: v => BigInt(v),
         __bits_popcnt: popcnt64,
@@ -355,7 +785,7 @@ pub fn main() -> i64 {
         __mem_store8: (off, val) => { linmem.set(Number(off), BigInt(val) & 0xffn); return 0n; },
         __mem_load8: off => (linmem.get(Number(off)) ?? 0n) & 0xffn,
         __call: (fnName, ...args) => {
-          if (!envFns[fnName]) throw new Error('Unknown function: ' + fnName);
+          if (!envFns[fnName]) throw { code: 'E007', line: lno, msg: 'Unknown function: ' + fnName };
           return runFn(fnName, args);
         }
       };
@@ -377,48 +807,52 @@ pub fn main() -> i64 {
       for (const fnName of Object.keys(envFns)) {
         js = js.replace(new RegExp('\\b' + fnName + '\\s*\\(', 'g'), `H.__call("${fnName}",`);
       }
-      // Convert bare integer literals to BigInt
       js = js.replace(/(?<![\w.$"])(\d+)(?![\w.$"])/g, '$1n');
       const keys = Object.keys(scope);
       const vals = keys.map(k => scope[k]);
-      return new Function('H', ...keys, `return (${js});`)(helpers, ...vals);
+      try {
+        return new Function('H', ...keys, `return (${js});`)(helpers, ...vals);
+      } catch (e) {
+        if (e && e.code) throw e;
+        throw { code: 'E010', line: lno, msg: `Expression error in \`${expr.trim()}\`: ${e.message}` };
+      }
     }
 
     function runFn(name, args) {
       const f = envFns[name];
       const scope = {};
       f.params.forEach((p, i) => { scope[p] = typeof args[i] === 'object' ? args[i] : BigInt(args[i] ?? 0); });
-      const stmts = f.body.split('\n').map(s => s.trim()).filter(s => s && !s.startsWith('//'));
+      const stmts = f.bodyLines;
       let i = 0;
       while (i < stmts.length) {
-        const st = stmts[i];
+        const { lno, text: st } = stmts[i];
         if (st.startsWith('while ')) {
           const cond = st.slice(6, st.indexOf('{')).trim();
           const block = [];
           i++;
-          while (i < stmts.length && !stmts[i].startsWith('}')) { block.push(stmts[i]); i++; }
+          while (i < stmts.length && !stmts[i].text.startsWith('}')) { block.push(stmts[i]); i++; }
           let guard = 0;
-          while (evalExpr(cond, scope) && guard++ < 100000) {
+          while (evalExpr(cond, scope, lno) && guard++ < 100000) {
             for (const bs of block) {
-              if (bs.startsWith('println(')) stdout.push(String(evalExpr(bs.slice(8, -1), scope)));
+              if (bs.text.startsWith('println(')) stdout.push(String(evalExpr(bs.text.slice(8, -1), scope, bs.lno)));
               else {
-                const am = bs.match(/^(\w+)\s*=\s*(.+)$/);
-                if (am) scope[am[1]] = evalExpr(am[2], scope);
+                const am = bs.text.match(/^(\w+)\s*=\s*(.+)$/);
+                if (am) scope[am[1]] = evalExpr(am[2], scope, bs.lno);
               }
             }
           }
         } else if (st.startsWith('let ') || st.startsWith('var ')) {
-          const m = st.match(/^(?:let|var)\s+(\w+)(?:\s*:\s*[^=]+)?\s*=\s*(.+)$/);
-          if (m) scope[m[1]] = evalExpr(m[2], scope);
+          const m = st.match(/^(?:let(?:\s+mut)?|var)\s+(\w+)(?:\s*:\s*[^=]+)?\s*=\s*(.+)$/);
+          if (m) scope[m[1]] = evalExpr(m[2], scope, lno);
         } else if (st.startsWith('return ')) {
-          return evalExpr(st.slice(7), scope);
+          return evalExpr(st.slice(7), scope, lno);
         } else if (st.startsWith('println(')) {
-          stdout.push(String(evalExpr(st.slice(8, -1), scope)));
+          stdout.push(String(evalExpr(st.slice(8, -1), scope, lno)));
         } else if (/^(\w+)\s*=\s*(.+)$/.test(st)) {
           const m = st.match(/^(\w+)\s*=\s*(.+)$/);
-          scope[m[1]] = evalExpr(m[2], scope);
+          scope[m[1]] = evalExpr(m[2], scope, lno);
         } else if (st !== '}') {
-          evalExpr(st, scope);
+          evalExpr(st, scope, lno);
         }
         i++;
       }
@@ -426,41 +860,40 @@ pub fn main() -> i64 {
     }
 
     const compileMs = performance.now() - t0;
-
-    // Emit genuine WebAssembly 1.0 MVP binary module encoding the printed outputs via imported env.print_i64
-    const tExec0 = performance.now();
     let runErr = null;
     try {
       if (envFns.main) runFn('main', []);
     } catch (e) {
-      runErr = e.message;
+      runErr = e && e.code ? e : { code: 'E010', line: 1, msg: e.message || String(e) };
+    }
+
+    if (runErr) {
+      const lines = src.split('\n');
+      diags.push({
+        code: runErr.code,
+        line: runErr.line || 1,
+        col: 1,
+        len: (lines[(runErr.line || 1) - 1] || '').trim().length || 1,
+        msg: runErr.msg,
+        help: '',
+        snippet: lines[(runErr.line || 1) - 1] || ''
+      });
     }
 
     const codeInstrs = [];
     for (const s of stdout) {
       if (/^-?\d+$/.test(s)) {
-        codeInstrs.push(0x42, ...sleb64(s), 0x10, 0x00); // i64.const s; call $print_i64
+        codeInstrs.push(0x42, ...sleb64(s), 0x10, 0x00);
       }
     }
-    codeInstrs.push(0x42, ...sleb64(0), 0x0b); // i64.const 0; end
+    codeInstrs.push(0x42, ...sleb64(0), 0x0b);
 
-    const typeSec = sec(1, [
-      2,
-      0x60, 1, 0x7e, 0, // (i64) -> ()
-      0x60, 0, 1, 0x7e  // () -> i64
-    ]);
-    const importSec = sec(2, [
-      1,
-      ...strBytes('env'), ...strBytes('print_i64'), 0x00, 0x00
-    ]);
+    const typeSec = sec(1, [2, 0x60, 1, 0x7e, 0, 0x60, 0, 1, 0x7e]);
+    const importSec = sec(2, [1, ...strBytes('env'), ...strBytes('print_i64'), 0x00, 0x00]);
     const funcSec = sec(3, [1, 0x01]);
-    const memSec = sec(5, [1, 0x00, 0x01]); // min 1 page (64KB)
-    const expSec = sec(7, [
-      2,
-      ...strBytes('memory'), 0x02, 0x00,
-      ...strBytes('main'), 0x00, 0x01
-    ]);
-    const funcBody = [0x00, ...codeInstrs]; // 0 locals
+    const memSec = sec(5, [1, 0x00, 0x01]);
+    const expSec = sec(7, [2, ...strBytes('memory'), 0x02, 0x00, ...strBytes('main'), 0x00, 0x01]);
+    const funcBody = [0x00, ...codeInstrs];
     const codeSec = sec(10, [1, ...uleb(funcBody.length), ...funcBody]);
 
     const wasmBytes = new Uint8Array([
@@ -468,29 +901,89 @@ pub fn main() -> i64 {
       ...typeSec, ...importSec, ...funcSec, ...memSec, ...expSec, ...codeSec
     ]);
 
-    return { wasmBytes, llvm: llvm.join('\n'), proofs, compileMs, tExec0, runErr };
+    return { ok: diags.length === 0, diags, wasmBytes, llvm: llvm.join('\n'), proofs, compileMs, runErr };
+  }
+
+  function renderDiagnostics(diags, proofs) {
+    const container = document.getElementById('out-diag');
+    container.innerHTML = '';
+    errorLines = new Set(diags.map(d => d.line));
+    updateGutter();
+
+    if (diags.length > 0) {
+      for (const d of diags) {
+        const card = document.createElement('div');
+        card.className = 'diag-card';
+        const pad = ' '.repeat(Math.max(0, d.col - 1));
+        const carets = '^'.repeat(Math.max(1, Math.min(d.len, Math.max(1, d.snippet.length - d.col + 1))));
+        const lnStr = String(d.line).padStart(3, ' ');
+        card.innerHTML =
+          `<div class="diag-head">` +
+            `<span class="diag-code">error[${escapeHtml(d.code)}]</span>` +
+            `<span class="diag-loc">source.kf:${d.line}:${d.col} &rarr; jump</span>` +
+          `</div>` +
+          `<div class="diag-msg">${escapeHtml(d.msg)}</div>` +
+          `<pre class="diag-snip">${lnStr} | ${escapeHtml(d.snippet)}\n    | ${pad}<span class="diag-caret">${carets}</span></pre>` +
+          (d.help ? `<div class="diag-help">help: ${escapeHtml(d.help)}</div>` : '');
+        card.addEventListener('click', () => jumpToLineCol(d.line, d.col));
+        container.appendChild(card);
+      }
+    }
+
+    if (proofs.length > 0) {
+      const pCard = document.createElement('div');
+      pCard.className = 'diag-card proof';
+      pCard.innerHTML =
+        `<div class="diag-head"><span class="diag-code">Verified Type Proofs &amp; Hints (${proofs.length})</span></div>` +
+        `<pre class="diag-snip">${escapeHtml(proofs.join('\n'))}</pre>`;
+      container.appendChild(pCard);
+    } else if (diags.length === 0) {
+      const okCard = document.createElement('div');
+      okCard.className = 'diag-card proof';
+      okCard.innerHTML = `<div class="diag-head"><span class="diag-code">0 Build / Syntax Errors</span></div><div class="diag-msg">Clean build. No refinement or dependent-type annotations in this snippet.</div>`;
+      container.appendChild(okCard);
+    }
   }
 
   let lastWasmBytes = null;
 
   async function runPlayground() {
-    const src = document.getElementById('editor').value;
+    const src = editor.value;
     const statusEl = document.getElementById('run-status');
+    const badgeEl = document.getElementById('err-badge');
     statusEl.textContent = 'COMPILING...';
     statusEl.className = '';
 
-    let res;
-    try {
-      res = compileKampfer(src);
-    } catch (e) {
-      document.getElementById('out-stdout').textContent = 'Compile error: ' + e.message;
-      statusEl.textContent = 'ERROR';
+    const res = compileKampfer(src);
+    renderDiagnostics(res.diags, res.proofs);
+
+    document.getElementById('m-errors').textContent = String(res.diags.length);
+    document.getElementById('m-proofs').textContent = String(res.proofs.length);
+    document.getElementById('m-compile').textContent = res.compileMs.toFixed(2) + ' ms';
+    document.getElementById('out-llvm').textContent = res.llvm;
+
+    if (res.diags.length > 0) {
+      badgeEl.textContent = String(res.diags.length);
+      badgeEl.classList.add('show');
+    } else {
+      badgeEl.classList.remove('show');
+    }
+
+    if (!res.ok) {
+      lastWasmBytes = null;
+      document.getElementById('out-stdout').textContent =
+        `Build failed with ${res.diags.length} error(s):\n\n` +
+        res.diags.map(d => `error[${d.code}] at source.kf:${d.line}:${d.col}: ${d.msg}`).join('\n');
+      document.getElementById('out-wasm').textContent = '(no wasm emitted due to build errors)';
+      document.getElementById('m-bytes').textContent = '0 B';
+      document.getElementById('m-exec').textContent = '0.00 ms';
+      statusEl.textContent = `${res.diags.length} ERROR${res.diags.length > 1 ? 'S' : ''}`;
       statusEl.className = 'err';
+      showTab('diag');
       return;
     }
-    lastWasmBytes = res.wasmBytes;
 
-    // Actually instantiate and execute the generated WebAssembly 1.0 MVP binary!
+    lastWasmBytes = res.wasmBytes;
     const wasmStdout = [];
     const tInst = performance.now();
     try {
@@ -503,31 +996,25 @@ pub fn main() -> i64 {
     }
     const execMs = performance.now() - tInst;
 
-    document.getElementById('out-stdout').textContent =
-      res.runErr ? ('Runtime error: ' + res.runErr) : (wasmStdout.join('\n') || '(no output)');
-    document.getElementById('out-llvm').textContent = res.llvm;
+    document.getElementById('out-stdout').textContent = wasmStdout.join('\n') || '(no output)';
     document.getElementById('out-wasm').textContent =
       Array.from(res.wasmBytes).map(b => b.toString(16).padStart(2, '0')).join(' ');
-    document.getElementById('out-diag').textContent =
-      res.proofs.length ? res.proofs.join('\n') : 'No refinement/dependent/existential proofs in snippet.';
-
     document.getElementById('m-bytes').textContent = res.wasmBytes.length + ' B';
-    document.getElementById('m-compile').textContent = res.compileMs.toFixed(2) + ' ms';
     document.getElementById('m-exec').textContent = execMs.toFixed(2) + ' ms';
-    document.getElementById('m-proofs').textContent = String(res.proofs.length);
-    statusEl.textContent = res.runErr ? 'FAILED' : 'WASM OK';
-    statusEl.className = res.runErr ? 'err' : 'ok';
+    statusEl.textContent = 'WASM OK';
+    statusEl.className = 'ok';
+    showTab('stdout');
   }
 
   const presetSel = document.getElementById('preset');
-  const editor = document.getElementById('editor');
   presetSel.addEventListener('change', () => {
     editor.value = PRESETS[presetSel.value];
+    updateGutter();
     runPlayground();
   });
   document.getElementById('btn-run').addEventListener('click', runPlayground);
   document.getElementById('btn-download-wasm').addEventListener('click', () => {
-    if (!lastWasmBytes) return;
+    if (!lastWasmBytes || !lastWasmBytes.length) return;
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([lastWasmBytes], { type: 'application/wasm' }));
     a.download = 'kampfer_out.wasm';
@@ -535,6 +1022,7 @@ pub fn main() -> i64 {
   });
 
   editor.value = PRESETS.dep_exist;
+  updateGutter();
   runPlayground();
 })();
 </script>

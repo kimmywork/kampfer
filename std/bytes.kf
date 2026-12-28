@@ -1,6 +1,6 @@
-//! std.bytes — Dependent-Length Bytes[N] with Static DT001 Bounds & QTT Linear Drop
-//! Supports Bytes.zeroed(N), Bytes.from_str(s), bytes.find_byte, bytes.eq, bytes.fill, bytes.read_u64_le.
-pub fn count_byte(b: Bytes, needle: i64) -> i64 {
+//! std.bytes — Pure-Kampfer Dependent-Length Bytes Utilities
+
+pub fn bytes_count_byte(b: Bytes, needle: i64) -> i64 {
     let n = b.len()
     var i: i64 = 0
     var c: i64 = 0
@@ -9,4 +9,32 @@ pub fn count_byte(b: Bytes, needle: i64) -> i64 {
         i += 1
     }
     c
+}
+
+pub fn bytes_reverse(b: Bytes) -> i64 {
+    let n = b.len()
+    var i: i64 = 0
+    var j: i64 = n - 1
+    while i < j {
+        let tmp = b[dep.bounds(i, n)]
+        b[dep.bounds(i, n)] = b[dep.bounds(j, n)]
+        b[dep.bounds(j, n)] = tmp
+        i += 1
+        j -= 1
+    }
+    0
+}
+
+pub fn bytes_ct_eq_pure(a: Bytes, b: Bytes) -> i64 {
+    let na = a.len()
+    let nb = b.len()
+    if na != nb { return 0 }
+    var diff: i64 = 0
+    var i: i64 = 0
+    while i < na {
+        diff = diff | (a[dep.bounds(i, na)] ^ b[dep.bounds(i, nb)])
+        i += 1
+    }
+    if diff == 0 { return 1 }
+    0
 }

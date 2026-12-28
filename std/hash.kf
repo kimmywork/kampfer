@@ -1,6 +1,38 @@
-//! std.hash — SSE4.2 Hardware CRC-32C, WyHash, FNV-1a & Existential Hasher Witness
-//! Existential Hasher tags: 1 = CRC32C, 2 = FNV1A, 3 = WyHash.
-pub fn crc32c_bytes(b: Bytes) -> i64 { hash.crc32c_bytes(b) }
-pub fn wyhash_u64(x: i64) -> i64 { hash.wyhash_u64(x) }
-pub fn fnv1a_bytes(b: Bytes) -> i64 { hash.fnv1a_bytes(b) }
-pub fn hasher_witness(algo_tag: i64) -> i64 { exist.pack(0, algo_tag) }
+//! std.hash — Pure-Kampfer FNV-1a, DJB2, SplitMix64 & Existential Hasher Witness
+
+pub fn hash_fnv1a_str(s: str) -> i64 {
+    let n = str.len(s)
+    var h: i64 = -3750763034362895579
+    var i: i64 = 0
+    while i < n {
+        h = (h ^ str.byte_at(s, i)) * 1099511628211
+        i += 1
+    }
+    h
+}
+
+pub fn hash_fnv1a_bytes_pure(b: Bytes) -> i64 {
+    let n = b.len()
+    var h: i64 = -3750763034362895579
+    var i: i64 = 0
+    while i < n {
+        h = (h ^ b[dep.bounds(i, n)]) * 1099511628211
+        i += 1
+    }
+    h
+}
+
+pub fn hash_djb2_str(s: str) -> i64 {
+    let n = str.len(s)
+    var h: i64 = 5381
+    var i: i64 = 0
+    while i < n {
+        h = ((h << 5) + h) + str.byte_at(s, i)
+        i += 1
+    }
+    h
+}
+
+pub fn hash_witness(algo_tag: i64) -> i64 {
+    exist.pack(0, algo_tag)
+}

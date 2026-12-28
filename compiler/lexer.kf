@@ -1,0 +1,159 @@
+// =========================================================================
+// Kampfer 0.4.1 Lexer (compiler/lexer.kf)
+// =========================================================================
+
+// Token kind constants:
+// 0=EOF, 1=INT, 2=STR, 3=IDENT
+// 10=pub, 11=fn, 12=let, 13=var, 14=mut, 15=if, 16=else, 17=while, 18=for, 19=in
+// 20=return, 21=become, 22=break, 23=continue, 24=true, 25=false, 26=with
+// 30=(, 31=), 32={, 33=}, 34=[, 35=], 36=,, 37=:, 38=;, 39=., 40=.., 41=..=, 42=->
+// 50=+, 51=-, 52=*, 53=/, 54=%, 55=&, 56=|, 57=^, 58=<<, 59=>>, 60=!
+// 61==, 62=+=, 63=-=, 64=*=
+// 70===, 71=!=, 72=<, 73=<=, 74=>, 75=>=, 76=&&, 77=||
+
+pub fn is_digit(b: i64) -> i64 {
+    if b >= 48 && b <= 57 { return 1 }
+    0
+}
+
+pub fn is_alpha(b: i64) -> i64 {
+    if (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 { return 1 }
+    0
+}
+
+pub fn kw_kind(s: str) -> i64 {
+    if str.eq(s, "pub") == 1 { return 10 }
+    if str.eq(s, "fn") == 1 { return 11 }
+    if str.eq(s, "let") == 1 { return 12 }
+    if str.eq(s, "var") == 1 { return 13 }
+    if str.eq(s, "mut") == 1 { return 14 }
+    if str.eq(s, "if") == 1 { return 15 }
+    if str.eq(s, "else") == 1 { return 16 }
+    if str.eq(s, "while") == 1 { return 17 }
+    if str.eq(s, "for") == 1 { return 18 }
+    if str.eq(s, "in") == 1 { return 19 }
+    if str.eq(s, "return") == 1 { return 20 }
+    if str.eq(s, "become") == 1 { return 21 }
+    if str.eq(s, "break") == 1 { return 22 }
+    if str.eq(s, "continue") == 1 { return 23 }
+    if str.eq(s, "true") == 1 { return 24 }
+    if str.eq(s, "false") == 1 { return 25 }
+    if str.eq(s, "with") == 1 { return 26 }
+    3
+}
+
+pub fn lex_all(src: str, tk: Vec, ts: Vec, te: Vec) -> i64 {
+    let n = str.len(src)
+    var i: i64 = 0
+    while i < n {
+        let b = str.byte_at(src, i)
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            i += 1
+            continue
+        }
+        if b == 47 && i + 1 < n && str.byte_at(src, i + 1) == 47 {
+            i += 2
+            while i < n && str.byte_at(src, i) != 10 { i += 1 }
+            continue
+        }
+        if is_digit(b) == 1 {
+            let st = i
+            while i < n && (is_digit(str.byte_at(src, i)) == 1 || str.byte_at(src, i) == 95) {
+                i += 1
+            }
+            tk.push(1)
+            ts.push(st)
+            te.push(i)
+            continue
+        }
+        if is_alpha(b) == 1 {
+            let st = i
+            while i < n && (is_alpha(str.byte_at(src, i)) == 1 || is_digit(str.byte_at(src, i)) == 1) {
+                i += 1
+            }
+            let w = str.slice(src, st, i)
+            tk.push(kw_kind(w))
+            ts.push(st)
+            te.push(i)
+            continue
+        }
+        if b == 34 {
+            i += 1
+            let st = i
+            while i < n && str.byte_at(src, i) != 34 {
+                if str.byte_at(src, i) == 92 && i + 1 < n { i += 2 } else { i += 1 }
+            }
+            tk.push(2)
+            ts.push(st)
+            te.push(i)
+            if i < n { i += 1 }
+            continue
+        }
+        let st = i
+        let b2 = 0
+        var nb: i64 = 0
+        if i + 1 < n { nb = str.byte_at(src, i + 1) }
+        if b == 45 && nb == 62 { tk.push(42); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 46 && nb == 46 {
+            if i + 2 < n && str.byte_at(src, i + 2) == 61 {
+                tk.push(41); ts.push(st); te.push(i + 3); i += 3; continue
+            }
+            tk.push(40); ts.push(st); te.push(i + 2); i += 2; continue
+        }
+        if b == 61 && nb == 61 { tk.push(70); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 33 && nb == 61 { tk.push(71); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 60 && nb == 61 { tk.push(73); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 62 && nb == 61 { tk.push(75); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 60 && nb == 60 { tk.push(58); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 62 && nb == 62 { tk.push(59); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 38 && nb == 38 { tk.push(76); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 124 && nb == 124 { tk.push(77); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 43 && nb == 61 { tk.push(62); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 45 && nb == 61 { tk.push(63); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 42 && nb == 61 { tk.push(64); ts.push(st); te.push(i + 2); i += 2; continue }
+
+        var k: i64 = 0
+        if b == 40 { k = 30 }
+        if b == 41 { k = 31 }
+        if b == 123 { k = 32 }
+        if b == 125 { k = 33 }
+        if b == 91 { k = 34 }
+        if b == 93 { k = 35 }
+        if b == 44 { k = 36 }
+        if b == 58 { k = 37 }
+        if b == 59 { k = 38 }
+        if b == 46 { k = 39 }
+        if b == 43 { k = 50 }
+        if b == 45 { k = 51 }
+        if b == 42 { k = 52 }
+        if b == 47 { k = 53 }
+        if b == 37 { k = 54 }
+        if b == 38 { k = 55 }
+        if b == 124 { k = 56 }
+        if b == 94 { k = 57 }
+        if b == 33 { k = 60 }
+        if b == 61 { k = 61 }
+        if b == 60 { k = 72 }
+        if b == 62 { k = 74 }
+        tk.push(k)
+        ts.push(st)
+        te.push(i + 1)
+        i += 1
+    }
+    tk.push(0)
+    ts.push(n)
+    te.push(n)
+    tk.len()
+}
+
+// =========================================================================
+// Compiler State Vector Indices:
+//   st[0] = pos
+//   st[1] = tmp_id
+//   st[2] = lbl_id
+//   st[3] = var_count
+//   st[4] = str_count
+//   st[5] = loop_depth
+//   st[6] = cur_fn_s
+//   st[7] = cur_fn_e
+//   st[8] = cur_fn_params

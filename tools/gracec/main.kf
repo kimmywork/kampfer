@@ -1,0 +1,398 @@
+// tools/gracec/main.kf — Multi-module Grace compiler written in 100% pure Kampfer.
+// Compiles single-file and multi-file Grace (.grace) projects (including egoist/grace
+// itself!) to LLVM 19 IR and native executables linked with Grace's C runtime.
+
+use lexer
+use runtime_decls
+use dispatch
+use codegen
+
+pub fn dirname_of(path: str) -> str {
+    let n = str.len(path)
+    var i: i64 = n - 1
+    while i >= 0 {
+        if str.byte_at(path, i) == 47 {
+            return str.slice(path, 0, i)
+        }
+        i -= 1
+    }
+    "."
+}
+
+pub fn parent_dir(path: str) -> str {
+    let d = dirname_of(path)
+    if str.eq(d, ".") == 1 { return "." }
+    if str.ends_with(d, "/compiler") == 1 {
+        return str.slice(d, 0, str.len(d) - 9)
+    }
+    if str.eq(d, "compiler") == 1 { return "." }
+    d
+}
+
+pub fn load_grace_modules(entry_path: str, mod_sources: Vec, mod_visited: HashMap, root_dir: str) -> i64 {
+    let h = hash_str(entry_path)
+    if mod_visited.get_or(h, 0) == 1 { return 0 }
+    if fs.exists(entry_path) == 0 { return 0 }
+    mod_visited.insert(h, 1)
+    let src = fs.read_text(entry_path)
+    mod_sources.push(src)
+
+    let n = str.len(src)
+    var i: i64 = 0
+    while i < n {
+        if i + 4 < n && str.byte_at(src, i) == 117 && str.byte_at(src, i + 1) == 115 && str.byte_at(src, i + 2) == 101 && str.byte_at(src, i + 3) == 32 {
+            var j: i64 = i + 4
+            let p_start = j
+            while j < n && str.byte_at(src, j) != 10 && str.byte_at(src, j) != 13 && str.byte_at(src, j) != 32 && str.byte_at(src, j) != 59 {
+                j += 1
+            }
+            let spec = str.slice(src, p_start, j)
+            if str.starts_with(spec, "std.") == 0 {
+                let sb = StrBuf.new()
+                sb.push_str(root_dir)
+                sb.push_byte(47)
+                let sn = str.len(spec)
+                var k: i64 = 0
+                while k < sn {
+                    let ch = str.byte_at(spec, k)
+                    if ch == 46 {
+                        if k + 1 < sn && (str.byte_at(spec, k + 1) == 42 || str.byte_at(spec, k + 1) == 123) { break }
+                        sb.push_byte(47)
+                    } else {
+                        sb.push_byte(ch)
+                    }
+                    k += 1
+                }
+                sb.push_str(".grace")
+                let sub_path = sb.to_str()
+                load_grace_modules(sub_path, mod_sources, mod_visited, root_dir)
+            }
+        }
+        while i < n && str.byte_at(src, i) != 10 { i += 1 }
+        if i < n { i += 1 }
+    }
+    0
+}
+
+pub fn compile_grace_project(entry_path: str) -> str {
+    let mod_sources = Vec.with_capacity(64)
+    let mod_visited = HashMap.with_capacity(64)
+    let root_dir = parent_dir(entry_path)
+    load_grace_modules(entry_path, mod_sources, mod_visited, root_dir)
+
+    let fn_map = HashMap.with_capacity(1024)
+    let fn_ret = HashMap.with_capacity(1024)
+    let fn_emitted = HashMap.with_capacity(1024)
+    let const_map = HashMap.with_capacity(1024)
+    let const_str = HashMap.with_capacity(256)
+    let glob_type = HashMap.with_capacity(1024)
+    let glob_emitted = HashMap.with_capacity(1024)
+
+    let st = Vec.with_capacity(16)
+    var i: i64 = 0
+    while i < 16 { st.push(0); i += 1 }
+
+    let glob_out = StrBuf.new()
+    let init_out = StrBuf.new()
+    let str_out = StrBuf.new()
+    let fn_out = StrBuf.new()
+    var init_tmp: i64 = 0
+
+    // Pass 1: collect all consts (int + str), static mut globals, and fn arities/return types
+    var mi: i64 = 0
+    while mi < mod_sources.len() {
+        let msrc = mod_sources[mi]
+        let tk = Vec.with_capacity(4096)
+        let ts = Vec.with_capacity(4096)
+        let te = Vec.with_capacity(4096)
+        lex_grace(msrc, tk, ts, te)
+
+        var idx: i64 = 0
+        var depth: i64 = 0
+        while tk[idx] != 0 {
+            if tk[idx] == 32 { depth += 1; idx += 1; continue }
+            if tk[idx] == 33 { if depth > 0 { depth -= 1 }; idx += 1; continue }
+            if depth == 0 && tk[idx] == 3 {
+                let w = tok_s(msrc, ts, te, idx)
+                // const NAME [: Type] = val
+                if str.eq(w, "const") == 1 && tk[idx + 1] == 3 {
+                    let ch = hash_span(msrc, ts[idx + 1], te[idx + 1])
+                    var k2: i64 = idx + 2
+                    while tk[k2] != 0 && tk[k2] != 61 && tk[k2] != 32 { k2 += 1 }
+                    if tk[k2] == 61 {
+                        if tk[k2 + 1] == 1 {
+                            const_map.insert(ch, parse_num(msrc, ts[k2 + 1], te[k2 + 1]))
+                        } else if tk[k2 + 1] == 51 && tk[k2 + 2] == 1 {
+                            const_map.insert(ch, 0 - parse_num(msrc, ts[k2 + 2], te[k2 + 2]))
+                        } else if tk[k2 + 1] == 2 {
+                            let sid = intern_str_lit(st, str_out, msrc, ts[k2 + 1], te[k2 + 1])
+                            const_str.insert(ch, sid + 1)
+                        }
+                    }
+                }
+                // static [mut] NAME: TYPE = INIT
+                if str.eq(w, "static") == 1 {
+                    var k2: i64 = idx + 1
+                    if tk[k2] == 14 { k2 += 1 }
+                    if tk[k2] == 3 {
+                        let gname = tok_s(msrc, ts, te, k2)
+                        let gh = hash_span(msrc, ts[k2], te[k2])
+                        k2 += 1
+                        var gt: i64 = 0
+                        if tk[k2] == 37 {
+                            k2 += 1
+                            if tk[k2] == 3 {
+                                gt = grace_type_tag(tok_s(msrc, ts, te, k2))
+                            }
+                        }
+                        if glob_emitted.get_or(gh, 0) == 0 {
+                            glob_emitted.insert(gh, 1)
+                            glob_type.insert(gh, gt + 1)
+                            while tk[k2] != 0 && tk[k2] != 61 && tk[k2] != 32 { k2 += 1 }
+                            var init_val: i64 = 0
+                            var is_str_init: i64 = 0
+                            if gt == 1 { is_str_init = 1 }
+                            if tk[k2] == 61 {
+                                if tk[k2 + 1] == 1 { init_val = parse_num(msrc, ts[k2 + 1], te[k2 + 1]) }
+                                else if tk[k2 + 1] == 51 && tk[k2 + 2] == 1 { init_val = 0 - parse_num(msrc, ts[k2 + 2], te[k2 + 2]) }
+                                else if tk[k2 + 1] == 2 { is_str_init = 1 }
+                            }
+                            glob_out.push_str("@g_"); glob_out.push_str(gname); glob_out.push_str(" = internal global i64 "); glob_out.push_i64(init_val); glob_out.push_str("\n")
+                            if is_str_init == 1 {
+                                init_out.push_str("  %gi"); init_out.push_i64(init_tmp); init_out.push_str(" = ptrtoint ptr @.str_empty to i64\n")
+                                init_out.push_str("  store i64 %gi"); init_out.push_i64(init_tmp); init_out.push_str(", ptr @g_"); init_out.push_str(gname); init_out.push_str("\n")
+                                init_tmp += 1
+                            }
+                        }
+                    }
+                }
+            }
+            // fn NAME(params...) [-> RET]
+            if depth == 0 && tk[idx] == 11 && tk[idx + 1] == 3 {
+                let fh = hash_span(msrc, ts[idx + 1], te[idx + 1])
+                var p2: i64 = idx + 2
+                if tk[p2] == 30 {
+                    p2 += 1
+                    var pc: i64 = 0
+                    var pd: i64 = 1
+                    var expect_p: i64 = 1
+                    while tk[p2] != 0 && pd > 0 {
+                        if tk[p2] == 30 { pd += 1 }
+                        else if tk[p2] == 31 { pd -= 1 }
+                        else if pd == 1 && tk[p2] == 36 { expect_p = 1 }
+                        else if pd == 1 && expect_p == 1 && (tk[p2] == 3 || tk[p2] == 14) {
+                            if tk[p2] == 3 { pc += 1; expect_p = 0 }
+                        }
+                        p2 += 1
+                    }
+                    if fn_map.get_or(fh, -1) < 0 { fn_map.insert(fh, pc) }
+                    if tk[p2] == 42 && tk[p2 + 1] == 3 {
+                        let rtag = grace_type_tag(tok_s(msrc, ts, te, p2 + 1))
+                        fn_ret.insert(fh, rtag)
+                    }
+                }
+            }
+            idx += 1
+        }
+        mi += 1
+    }
+
+    // Pass 2: emit all functions across all loaded modules
+    let vs = Vec.with_capacity(512)
+    let ve = Vec.with_capacity(512)
+    let vid = Vec.with_capacity(512)
+    let vkind = Vec.with_capacity(512)
+    i = 0
+    while i < 512 { vs.push(0); ve.push(0); vid.push(0); vkind.push(0); i += 1 }
+    let brk = Vec.with_capacity(64)
+    let cont = Vec.with_capacity(64)
+    i = 0
+    while i < 64 { brk.push(0); cont.push(0); i += 1 }
+
+    mi = 0
+    while mi < mod_sources.len() {
+        let src = mod_sources[mi]
+        let tk = Vec.with_capacity(4096)
+        let ts = Vec.with_capacity(4096)
+        let te = Vec.with_capacity(4096)
+        lex_grace(src, tk, ts, te)
+        st[0] = 0
+        while tk[st[0]] != 0 {
+            let k = tk[st[0]]
+            if k == 45 {
+                st[0] = st[0] + 1
+                if tk[st[0]] == 3 { st[0] = st[0] + 1 }
+                if tk[st[0]] == 30 { skip_balanced(tk, st, 30, 31) }
+                continue
+            }
+            if k == 10 { st[0] = st[0] + 1; continue }
+            if k == 3 {
+                let w = tok_s(src, ts, te, st[0])
+                if str.eq(w, "struct") == 1 || str.eq(w, "enum") == 1 || str.eq(w, "trait") == 1 || str.eq(w, "impl") == 1 || str.eq(w, "effect") == 1 || str.eq(w, "test") == 1 {
+                    st[0] = st[0] + 1
+                    while tk[st[0]] != 32 && tk[st[0]] != 0 { st[0] = st[0] + 1 }
+                    skip_balanced(tk, st, 32, 33)
+                    continue
+                }
+                if str.eq(w, "use") == 1 || str.eq(w, "const") == 1 || str.eq(w, "static") == 1 || str.eq(w, "type") == 1 {
+                    st[0] = st[0] + 1
+                    while tk[st[0]] != 0 && tk[st[0]] != 10 && tk[st[0]] != 11 && tk[st[0]] != 45 {
+                        if tk[st[0]] == 3 {
+                            let nw = tok_s(src, ts, te, st[0])
+                            if str.eq(nw, "use") == 1 || str.eq(nw, "const") == 1 || str.eq(nw, "static") == 1 || str.eq(nw, "struct") == 1 || str.eq(nw, "enum") == 1 || str.eq(nw, "impl") == 1 || str.eq(nw, "test") == 1 || str.eq(nw, "type") == 1 { break }
+                        }
+                        if tk[st[0]] == 32 { skip_balanced(tk, st, 32, 33); continue }
+                        st[0] = st[0] + 1
+                    }
+                    continue
+                }
+            }
+            if k == 11 {
+                st[0] = st[0] + 1
+                let fnp = st[0]
+                if tk[fnp] != 3 { continue }
+                let fname = tok_s(src, ts, te, fnp)
+                let fh = hash_span(src, ts[fnp], te[fnp])
+                st[0] = fnp + 1
+                if tk[st[0]] == 34 { skip_balanced(tk, st, 34, 35) }
+                if fn_emitted.get_or(fh, 0) == 1 {
+                    while tk[st[0]] != 32 && tk[st[0]] != 0 { st[0] = st[0] + 1 }
+                    skip_balanced(tk, st, 32, 33)
+                    continue
+                }
+                fn_emitted.insert(fh, 1)
+                if tk[st[0]] == 30 { st[0] = st[0] + 1 }
+                st[1] = 0; st[2] = 0; st[3] = 0; st[5] = 0
+                st[6] = ts[fnp]; st[7] = te[fnp]
+                var pc: i64 = 0
+                while tk[st[0]] != 31 && tk[st[0]] != 0 {
+                    if tk[st[0]] == 14 { st[0] = st[0] + 1 }
+                    let pp = st[0]
+                    st[0] = pp + 1
+                    var pk: i64 = 0
+                    if tk[st[0]] == 37 {
+                        st[0] = st[0] + 1
+                        if tk[st[0]] == 3 {
+                            pk = grace_type_tag(tok_s(src, ts, te, st[0]))
+                        }
+                        skip_type(tk, st)
+                    }
+                    add_var(st, vs, ve, vid, vkind, ts[pp], te[pp], -pc - 1, pk)
+                    pc += 1
+                    if tk[st[0]] == 36 { st[0] = st[0] + 1 } else { break }
+                }
+                if tk[st[0]] == 31 { st[0] = st[0] + 1 }
+                st[8] = pc
+                if tk[st[0]] == 42 { st[0] = st[0] + 1; skip_type(tk, st) }
+                while tk[st[0]] != 32 && tk[st[0]] != 0 { st[0] = st[0] + 1 }
+
+                let alloca_out = StrBuf.new()
+                let body_out = StrBuf.new()
+                let body_end = find_block_end(tk, st[0])
+                st[10] = body_end - 1
+                let _ = parse_block(src, tk, ts, te, st, body_out, alloca_out, str_out, vs, ve, vid, vkind, brk, cont, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+                st[0] = body_end
+
+                fn_out.push_str("define i64 @gr_fn_"); fn_out.push_str(fname); fn_out.push_str("(")
+                var pi: i64 = 0
+                while pi < pc {
+                    if pi > 0 { fn_out.push_str(", ") }
+                    fn_out.push_str("i64 %arg"); fn_out.push_i64(pi)
+                    pi += 1
+                }
+                fn_out.push_str(") {\nentry:\n")
+                pi = 0
+                while pi < pc {
+                    fn_out.push_str("  %p"); fn_out.push_i64(pi); fn_out.push_str(" = alloca i64\n")
+                    fn_out.push_str("  store i64 %arg"); fn_out.push_i64(pi); fn_out.push_str(", ptr %p"); fn_out.push_i64(pi); fn_out.push_str("\n")
+                    pi += 1
+                }
+                fn_out.push_str(alloca_out.to_str())
+                fn_out.push_str("  br label %tco_entry\ntco_entry:\n")
+                fn_out.push_str(body_out.to_str())
+                fn_out.push_str("}\n\n")
+                continue
+            }
+            st[0] = st[0] + 1
+        }
+        mi += 1
+    }
+
+    let full = StrBuf.new()
+    emit_grace_runtime_ir(full)
+    full.push_str(glob_out.to_str())
+    full.push_str("\n")
+    full.push_str(str_out.to_str())
+    full.push_str("\n")
+    full.push_str("define internal void @gr_init_globals() {\n")
+    full.push_str(init_out.to_str())
+    full.push_str("  ret void\n}\n\n")
+    full.push_str(fn_out.to_str())
+    if fn_emitted.get_or(hash_str("main"), 0) == 1 {
+        full.push_str("define i32 @main(i32 %argc, ptr %argv) {\n  call void @grace_sys_init_args(i32 %argc, ptr %argv)\n  call void @gr_init_globals()\n  %rc = call i64 @gr_fn_main()\n  %rc8 = and i64 %rc, 255\n  %r32 = trunc i64 %rc8 to i32\n  ret i32 %r32\n}\n")
+    }
+    full.to_str()
+}
+
+pub fn main() -> i64 {
+    let argc = args.count()
+    if argc < 1 {
+        println_str("gracec 0.4.1 (full-semantics multi-module Grace compiler in pure Kampfer)")
+        return 0
+    }
+    let cmd = args.get(0)
+    if str.eq(cmd, "--version") == 1 || str.eq(cmd, "version") == 1 {
+        println_str("gracec 0.4.1 (full-semantics multi-module Grace compiler in pure Kampfer)")
+        return 0
+    }
+    if (str.eq(cmd, "build") == 1 || str.eq(cmd, "check") == 1) && argc >= 2 {
+        let in_path = args.get(1)
+        var out_path: str = "a.out"
+        var rt_path: str = "build/grace_rt.o"
+        var emit_ir: i64 = 0
+        var opt_rel: i64 = 0
+        var ai: i64 = 2
+        while ai < argc {
+            let a = args.get(ai)
+            if str.eq(a, "--emit-ir") == 1 { emit_ir = 1 }
+            else if str.eq(a, "--release") == 1 || str.eq(a, "-O3") == 1 { opt_rel = 1 }
+            else if str.eq(a, "-o") == 1 && ai + 1 < argc { ai += 1; out_path = args.get(ai) }
+            else if str.eq(a, "--rt") == 1 && ai + 1 < argc { ai += 1; rt_path = args.get(ai) }
+            ai += 1
+        }
+        let ir = compile_grace_project(in_path)
+        if str.eq(cmd, "check") == 1 { return 0 }
+        if emit_ir == 1 {
+            fs.write_text(out_path, ir)
+            return 0
+        }
+        if fs.exists(rt_path) == 0 {
+            if fs.exists("/working_dir/c_ec7aa10dafdd74b8/kampfer/build/grace_rt.o") == 1 {
+                rt_path = "/working_dir/c_ec7aa10dafdd74b8/kampfer/build/grace_rt.o"
+            }
+        }
+        let tmp_ll = str.concat(out_path, ".gracec.ll")
+        fs.write_text(tmp_ll, ir)
+        var rc: i64 = 0
+        if opt_rel == 1 {
+            let cmd_s = StrBuf.new()
+            cmd_s.push_str("clang -x ir -O3 -march=native -s -Wno-override-module -o ")
+            cmd_s.push_str(out_path); cmd_s.push_str(" "); cmd_s.push_str(tmp_ll)
+            cmd_s.push_str(" "); cmd_s.push_str(rt_path); cmd_s.push_str(" -lm -lpthread")
+            rc = sys.exec(cmd_s.to_str())
+        } else {
+            let tmp_o = str.concat(out_path, ".gracec.o")
+            let cmd_s = StrBuf.new()
+            cmd_s.push_str("llc -O0 -relocation-model=pic -filetype=obj -o ")
+            cmd_s.push_str(tmp_o); cmd_s.push_str(" "); cmd_s.push_str(tmp_ll)
+            cmd_s.push_str(" && clang -O0 -o "); cmd_s.push_str(out_path)
+            cmd_s.push_str(" "); cmd_s.push_str(tmp_o)
+            cmd_s.push_str(" "); cmd_s.push_str(rt_path); cmd_s.push_str(" -lm -lpthread")
+            rc = sys.exec(cmd_s.to_str())
+        }
+        if rc != 0 { return 1 }
+        return 0
+    }
+    println_str("usage: gracec [build|check|--version] <file.grace> [--emit-ir] [--release] [--rt <grace_rt.o>] [-o <out>]")
+    1
+}

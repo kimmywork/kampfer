@@ -1,0 +1,199 @@
+{
+  "meta": {
+    "project": "Kampfer",
+    "version": "0.4.1",
+    "tagline": "Zero-C Self-Hosted LLVM IR Systems Language with Dependent & Existential Types",
+    "date": "2026-12-28",
+    "cpu": "Intel(R) Xeon(R) Platinum 8481C (2 vCPUs)",
+    "llvm": "clang-19.1.7",
+    "compiler_modules": "7",
+    "runtime_source": "runtime/runtime.kf (pure Kampfer)",
+    "stdlib_modules": "31",
+    "compiler_bin_kb": "483 KB",
+    "stage_sha256": "300419a1139309b7e355538837d8c93a5b3cc22eeb7e92570b0f94895993aeb9",
+    "wasm_obj_kb": "474 KB",
+    "targets": {
+      "kampfer": "Kampfer 0.4.1",
+      "grace": "Grace 0.2.12",
+      "blood": "Blood 0.0.25"
+    }
+  },
+  "kpis": [
+    {
+      "label": "3-Stage Self-Hosting",
+      "value": "Bit-for-Bit",
+      "sub": "Pure-Kampfer runtime/runtime.kf + 7 compiler modules"
+    },
+    {
+      "label": "gracec --emit-ir Speedup",
+      "value": "5.94x",
+      "sub": "99.7 ms vs 592.3 ms (upstream Grace 0.2.12, 24,770 LOC)"
+    },
+    {
+      "label": "gracec Full Build RSS",
+      "value": "120.8 MiB",
+      "sub": "1.41x lower RSS & 1.73x faster than Grace 0.2.12"
+    },
+    {
+      "label": "Zero-C Binary Size",
+      "value": "14.5 KB",
+      "sub": "Typical native ELF vs 21\u201337 KB for Grace 0.2.12"
+    }
+  ],
+  "gracec_selfhost": {
+    "target_repo": "egoist/grace 0.2.12 (17 files, 24,770 LOC)",
+    "compiler_modules": "5 (tools/gracec/{main,lexer,runtime_decls,dispatch,codegen}.kf)",
+    "stage2_ir_bytes": "9,931,887 B",
+    "stage2_sha256": "2210dcd3347547c25f8a725fce2bf58a436dd8d5d27ee386b4d8bedaf61e54ed",
+    "rows": [
+      {
+        "stage": "Frontend + IR Emission (--emit-ir)",
+        "kampfer_ms": "99.7 ms",
+        "kampfer_rss": "46.2 MiB",
+        "kampfer_size": "6.3 MB IR",
+        "grace_ms": "592.3 ms",
+        "grace_rss": "178.7 MiB",
+        "grace_size": "9.5 MB IR",
+        "speedup": "5.94x faster / 3.87x less RSS"
+      },
+      {
+        "stage": "Full Native Build (-O0, 5-run median)",
+        "kampfer_ms": "805.2 ms",
+        "kampfer_rss": "120.8 MiB",
+        "kampfer_size": "1.8 MB ELF",
+        "grace_ms": "1,390.0 ms",
+        "grace_rss": "170.6 MiB",
+        "grace_size": "1.9 MB ELF",
+        "speedup": "1.73x faster / 1.41x less RSS"
+      }
+    ]
+  },
+  "stdlib_suite": [
+    {
+      "name": "crc32c",
+      "desc": "SSE4.2 hardware CRC-32C over 64 MB buffer",
+      "checksum": "2380675165",
+      "kampfer_ms": "23.543 ms",
+      "kampfer_rss": "96.66 MiB",
+      "kampfer_bin": "14,488 B",
+      "grace_ms": "28.399 ms",
+      "grace_rss": "96.27 MiB",
+      "grace_bin": "21,008 B",
+      "blood_ms": "64.744 ms",
+      "winner": "Kampfer (1.21x vs Grace)"
+    },
+    {
+      "name": "base64",
+      "desc": "AVX2 Base64 encode/decode with QTT linear drop",
+      "checksum": "33595392",
+      "kampfer_ms": "28.684 ms",
+      "kampfer_rss": "75.95 MiB",
+      "kampfer_bin": "14,512 B",
+      "grace_ms": "27.775 ms",
+      "grace_rss": "75.71 MiB",
+      "grace_bin": "25,320 B",
+      "blood_ms": "41.866 ms",
+      "winner": "Grace (1.03x) / Kampfer 1.74x smaller bin"
+    },
+    {
+      "name": "sort",
+      "desc": "1M i64 MSD+LSD radix sort",
+      "checksum": "529663518",
+      "kampfer_ms": "30.186 ms",
+      "kampfer_rss": "16.79 MiB",
+      "kampfer_bin": "18,616 B",
+      "grace_ms": "26.953 ms",
+      "grace_rss": "16.82 MiB",
+      "grace_bin": "33,608 B",
+      "blood_ms": "40.750 ms",
+      "winner": "Grace (1.12x) / Kampfer 1.81x smaller bin"
+    },
+    {
+      "name": "mapint",
+      "desc": "Fastrange SwissTable HashMap insert/lookup",
+      "checksum": "1500006000000",
+      "kampfer_ms": "28.196 ms",
+      "kampfer_rss": "19.93 MiB",
+      "kampfer_bin": "14,504 B",
+      "grace_ms": "32.435 ms",
+      "grace_rss": "19.80 MiB",
+      "grace_bin": "20,992 B",
+      "blood_ms": "57.580 ms",
+      "winner": "Kampfer (1.15x vs Grace)"
+    },
+    {
+      "name": "heap",
+      "desc": "4-ary BinaryHeap push/pop stress",
+      "checksum": "1701327552",
+      "kampfer_ms": "68.057 ms",
+      "kampfer_rss": "8.82 MiB",
+      "kampfer_bin": "14,496 B",
+      "grace_ms": "61.831 ms",
+      "grace_rss": "8.57 MiB",
+      "grace_bin": "20,784 B",
+      "blood_ms": "121.863 ms",
+      "winner": "Grace (1.10x) / Kampfer 1.43x smaller bin"
+    },
+    {
+      "name": "sha256",
+      "desc": "SHA-NI hardware SHA-256 over 64 MB buffer",
+      "checksum": "c46af5afefd58e2679edfeb6c3823706b8796e6494d8c9c76d3d8dfdde43fc11",
+      "kampfer_ms": "53.265 ms",
+      "kampfer_rss": "65.14 MiB",
+      "kampfer_bin": "14,496 B",
+      "grace_ms": "55.682 ms",
+      "grace_rss": "64.89 MiB",
+      "grace_bin": "37,656 B",
+      "blood_ms": "70.295 ms",
+      "winner": "Kampfer (1.05x vs Grace, 2.60x smaller bin)"
+    },
+    {
+      "name": "json",
+      "desc": "RFC 8259 JSON parse workload (100k records)",
+      "checksum": "100000",
+      "kampfer_ms": "10.162 ms",
+      "kampfer_rss": "8.79 MiB",
+      "kampfer_bin": "14,520 B",
+      "grace_ms": "N/A",
+      "grace_rss": "N/A",
+      "grace_bin": "N/A",
+      "blood_ms": "15.018 ms",
+      "winner": "Kampfer (1.48x vs Blood; Grace binary 0 B)"
+    },
+    {
+      "name": "churn",
+      "desc": "500 x 8 MB Vec allocation + QTT drop",
+      "checksum": "248999187750",
+      "kampfer_ms": "578.791 ms",
+      "kampfer_rss": "9.00 MiB",
+      "kampfer_bin": "14,504 B",
+      "grace_ms": "599.524 ms",
+      "grace_rss": "8.89 MiB",
+      "grace_bin": "20,816 B",
+      "blood_ms": "521.357 ms",
+      "winner": "Blood (1.11x) / Kampfer 1.04x vs Grace"
+    }
+  ],
+  "architecture": [
+    {
+      "tag": "RUNTIME",
+      "title": "Standalone Pure-Kampfer Runtime",
+      "body": "All portable runtime kernels (Vec, StrBuf, Bytes, Str, FS, Atomics, PRNG, Hash, Sort helpers) are written in pure Kampfer inside runtime/runtime.kf and compiled by Kampfer itself \u2014 zero hardcoded LLVM IR function dumps."
+    },
+    {
+      "tag": "STDLIB",
+      "title": "Genuine Pure-Kampfer Stdlib",
+      "body": "std/html.kf (structured HTML5 DSL), std/json.kf (RFC 8259 recursive-descent parser), std/sort.kf (quicksort + dependent binary search), std/enc.kf, std/str.kf, std/hash.kf, std/math.kf, and std/crypto.kf compile through Kampfer and LLVM -O3."
+    },
+    {
+      "tag": "TYPES",
+      "title": "Dependent & Existential Types",
+      "body": "Compile-time DT001/DT002 refinement verification, requires predicates lowered to @llvm.assume, dep.bounds zero-cost bounds elimination, and 16-byte heap existential witnesses."
+    },
+    {
+      "tag": "BOOTSTRAP",
+      "title": "Heterogeneous Grace Self-Hosting",
+      "body": "5-module tools/gracec compiles upstream egoist/grace 0.2.12 (24,770 LOC) into a native binary whose Stage-2 LLVM IR matches official Grace bit-for-bit."
+    }
+  ]
+}

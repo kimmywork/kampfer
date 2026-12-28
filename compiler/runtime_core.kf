@@ -1,0 +1,56 @@
+// =========================================================================
+// Kampfer 0.4.1 LLVM IR Target Header & ABI Declarations (compiler/runtime_core.kf)
+// All portable runtime functions (@kf_rt_*) are now implemented in pure
+// Kampfer inside runtime/runtime.kf and compiled by Kampfer itself!
+// =========================================================================
+
+pub fn emit_runtime_ir(rt: StrBuf) -> i64 {
+    rt.push_str("target triple = \"x86_64-pc-linux-gnu\"\n\n")
+    rt.push_str("@kf_g_argc = internal global i32 0\n")
+    rt.push_str("@kf_g_argv = internal global i8** null\n")
+    rt.push_str("@kf_g_linmem = internal global [65536 x i8] zeroinitializer, align 16\n")
+    rt.push_str("@.fmt_i64 = private unnamed_addr constant [6 x i8] c\"%lld\\0A\\00\"\n")
+    rt.push_str("@.fmt_i64_no_nl = private unnamed_addr constant [5 x i8] c\"%lld\\00\"\n")
+    rt.push_str("@.fmt_str_no_nl = private unnamed_addr constant [3 x i8] c\"%s\\00\"\n")
+    rt.push_str("@.mode_rb = private unnamed_addr constant [3 x i8] c\"rb\\00\"\n")
+    rt.push_str("@.mode_wb = private unnamed_addr constant [3 x i8] c\"wb\\00\"\n")
+    rt.push_str("@.mode_ab = private unnamed_addr constant [3 x i8] c\"ab\\00\"\n")
+    rt.push_str("@.empty_s = private unnamed_addr constant [1 x i8] c\"\\00\"\n")
+    rt.push_str("@.str_os = private unnamed_addr constant [6 x i8] c\"linux\\00\"\n")
+    rt.push_str("@.str_arch = private unnamed_addr constant [7 x i8] c\"x86_64\\00\"\n")
+    rt.push_str("@.hex_tbl = private unnamed_addr constant [17 x i8] c\"0123456789abcdef\\00\"\n\n")
+
+    rt.push_str("declare i32 @printf(i8*, ...)\ndeclare i32 @puts(i8*)\ndeclare i8* @malloc(i64)\n")
+    rt.push_str("declare i8* @calloc(i64, i64)\ndeclare i8* @realloc(i8*, i64)\ndeclare void @free(i8*)\n")
+    rt.push_str("declare i64 @strlen(i8*)\ndeclare i32 @strcmp(i8*, i8*)\ndeclare i8* @memcpy(i8*, i8*, i64)\n")
+    rt.push_str("declare i32 @snprintf(i8*, i64, i8*, ...)\ndeclare i64 @strtoll(i8*, i8**, i32)\n")
+    rt.push_str("declare i8* @fopen(i8*, i8*)\ndeclare i32 @fseek(i8*, i64, i32)\ndeclare i64 @ftell(i8*)\n")
+    rt.push_str("declare i64 @fread(i8*, i64, i64, i8*)\ndeclare i64 @fwrite(i8*, i64, i64, i8*)\n")
+    rt.push_str("declare i32 @fclose(i8*)\ndeclare i32 @system(i8*)\ndeclare void @abort()\n")
+    rt.push_str("declare i8* @strstr(i8*, i8*)\ndeclare i32 @strncmp(i8*, i8*, i64)\ndeclare i8* @memchr(i8*, i32, i64)\n")
+    rt.push_str("declare i32 @memcmp(i8*, i8*, i64)\ndeclare i8* @memset(i8*, i32, i64)\n")
+    rt.push_str("declare i32 @access(i8*, i32)\ndeclare i32 @remove(i8*)\ndeclare i32 @mkdir(i8*, i32)\n")
+    rt.push_str("declare i8* @getenv(i8*)\ndeclare i8* @getcwd(i8*, i64)\ndeclare i32 @getpid()\ndeclare void @exit(i32)\n")
+    rt.push_str("declare i32 @clock_gettime(i32, i64*)\ndeclare i64 @time(i64*)\ndeclare i32 @usleep(i32)\n")
+    rt.push_str("declare i32 @isatty(i32)\ndeclare i32 @fflush(i8*)\ndeclare i32 @fputs(i8*, i8*)\n")
+    rt.push_str("declare i32 @regcomp(i8*, i8*, i32)\ndeclare i32 @regexec(i8*, i8*, i64, i8*, i32)\ndeclare void @regfree(i8*)\n")
+    rt.push_str("declare i64 @llvm.fshl.i64(i64, i64, i64)\ndeclare i64 @llvm.fshr.i64(i64, i64, i64)\n")
+    rt.push_str("declare void @llvm.assume(i1)\ndeclare i64 @llvm.expect.i64(i64, i64)\n")
+    rt.push_str("declare i64 @llvm.cttz.i64(i64, i1 immarg)\ndeclare i64 @llvm.ctlz.i64(i64, i1 immarg)\n")
+    rt.push_str("declare i64 @llvm.ctpop.i64(i64)\ndeclare i64 @llvm.bswap.i64(i64)\n\n")
+    0
+}
+
+pub fn emit_runtime_ir_triple(rt: StrBuf, triple: str) -> i64 {
+    let tmp = StrBuf.new()
+    emit_runtime_ir(tmp)
+    let base = tmp.to_str()
+    rt.push_str("target triple = \"")
+    rt.push_str(triple)
+    rt.push_str("\"\n")
+    let n = str.len(base)
+    var i: i64 = 0
+    while i < n && str.byte_at(base, i) != 10 { i += 1 }
+    if i < n { rt.push_str(str.slice(base, i + 1, n)) }
+    0
+}

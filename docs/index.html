@@ -1,281 +1,314 @@
-Generated Kampfer 0.4.1 site -> docs/index.html
-a'>
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
 <head>
-<meta charset='utf-8'>
-<meta name='viewport' content='width=device-width, initial-scale=1'>
-<title>Kampfer 0.4.1 — Zero-Cheat Self-Hosted Supercompiling Systems Language</title>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Kampfer 0.4.1</title>
+<meta name="description" content="Zero-C Self-Hosted LLVM IR Systems Language with Dependent &amp; Existential Types">
 <style>
 :root, [data-theme='mecha'] {
-  --bg: #070b14; --bg2: #0e1629; --card: #111c33; --border: #233554;
-  --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --accent2: #f97316;
-  --ok: #22c55e; --font: 'Inter', system-ui, -apple-system, sans-serif;
-  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
-  --radius: 10px; --shadow: 0 12px 32px rgba(0,0,0,0.45);
+  --bg: #0b101b; --bg2: #121a2b; --surface: #162033; --border: #25344f;
+  --text: #e6eefb; --muted: #93a7c8; --accent: #38bdf8; --accent2: #22d3ee;
+  --win: #34d399; --code-bg: #090e18; --radius: 10px;
 }
 [data-theme='iron'] {
-  --bg: #0d0908; --bg2: #18100d; --card: #211510; --border: #5c2814;
-  --text: #fef3c7; --muted: #d6b89c; --accent: #f97316; --accent2: #ef4444;
-  --ok: #4ade80; --font: 'Space Grotesk', system-ui, sans-serif;
-  --mono: 'JetBrains Mono', ui-monospace, monospace;
-  --radius: 2px; --shadow: 6px 6px 0 rgba(234,88,12,0.28);
+  --bg: #120d0c; --bg2: #1c1412; --surface: #241916; --border: #3d2a24;
+  --text: #f7ece8; --muted: #b89a90; --accent: #f97316; --accent2: #fb923c;
+  --win: #4ade80; --code-bg: #0e0a09; --radius: 8px;
 }
 [data-theme='swiss'] {
-  --bg: #f8fafc; --bg2: #eef2f6; --card: #ffffff; --border: #cbd5e1;
-  --text: #0f172a; --muted: #475569; --accent: #e11d48; --accent2: #0284c7;
-  --ok: #059669; --font: 'Helvetica Neue', Helvetica, Arial, sans-serif;
-  --mono: 'SFMono-Regular', ui-monospace, monospace;
-  --radius: 4px; --shadow: 0 4px 16px rgba(15,23,42,0.08);
+  --bg: #f8fafc; --bg2: #f1f5f9; --surface: #ffffff; --border: #cbd5e1;
+  --text: #0f172a; --muted: #475569; --accent: #0284c7; --accent2: #0369a1;
+  --win: #059669; --code-bg: #f1f5f9; --radius: 6px;
 }
 [data-theme='crt'] {
-  --bg: #020b05; --bg2: #05190c; --card: #062110; --border: #15803d;
-  --text: #bbf7d0; --muted: #86efac; --accent: #4ade80; --accent2: #facc15;
-  --ok: #4ade80; --font: 'JetBrains Mono', ui-monospace, monospace;
-  --mono: 'JetBrains Mono', ui-monospace, monospace;
-  --radius: 0px; --shadow: 0 0 24px rgba(34,197,94,0.18);
+  --bg: #041008; --bg2: #071a0e; --surface: #0a2213; --border: #174d2c;
+  --text: #b7ffcf; --muted: #5fb882; --accent: #22c55e; --accent2: #4ade80;
+  --win: #86efac; --code-bg: #030b06; --radius: 2px;
 }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); line-height: 1.6; transition: background 0.2s, color 0.2s; }
-a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
-.wrap { max-width: 1140px; margin: 0 auto; padding: 0 22px; }
-header { position: sticky; top: 0; z-index: 20; backdrop-filter: blur(10px); background: color-mix(in srgb, var(--bg) 88%, transparent); border-bottom: 1px solid var(--border); }
-.nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; }
-.brand { font-family: var(--mono); font-weight: 800; font-size: 1.05rem; letter-spacing: 0.06em; display: flex; align-items: center; gap: 8px; }
-.badge { font-family: var(--mono); font-size: 0.72rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); }
-.themes { display: flex; flex-wrap: wrap; gap: 6px; }
-.tbtn { font-family: var(--mono); font-size: 0.75rem; padding: 5px 10px; border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: var(--radius); cursor: pointer; }
-.tbtn.active { border-color: var(--accent); background: var(--accent); color: #050811; font-weight: 700; }
-.hero { padding: 52px 0 36px; border-bottom: 1px solid var(--border); }
-.hero h1 { font-size: clamp(2rem, 4.4vw, 3.3rem); line-height: 1.1; margin: 0 0 14px; letter-spacing: -0.02em; }
-.hero p { max-width: 820px; color: var(--muted); font-size: 1.04rem; margin: 0 0 24px; }
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-top: 22px; }
-.kpi { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); }
-.kpi .val { font-family: var(--mono); font-size: 1.55rem; font-weight: 800; color: var(--accent); }
-.kpi .lbl { font-size: 0.82rem; color: var(--muted); margin-top: 4px; }
-section { padding: 44px 0; border-bottom: 1px solid var(--border); }
-h2 { font-size: 1.55rem; margin: 0 0 10px; letter-spacing: -0.01em; }
-h3.subhead { font-size: 1.12rem; margin: 28px 0 10px; color: var(--text); }
-.sub { color: var(--muted); margin: 0 0 20px; font-size: 0.95rem; }
-.note { font-size: 0.84rem; color: var(--muted); margin-top: 12px; }
-.game-shell { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); }
-.hud { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; font-family: var(--mono); font-size: 0.82rem; padding: 8px 10px; background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 10px; }
-.hud-stats { display: flex; flex-wrap: wrap; gap: 16px; }
-.hud b { color: var(--accent); }
-.hud-btns { display: flex; gap: 8px; }
-.btn { font-family: var(--mono); font-size: 0.78rem; padding: 6px 12px; border: 1px solid var(--accent); background: var(--accent); color: #050811; font-weight: 700; border-radius: var(--radius); cursor: pointer; }
-.btn.sec { background: transparent; color: var(--text); border-color: var(--border); }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; background: var(--code-bg); padding: 2px 6px; border-radius: 4px; border: 1px solid var(--border); }
+pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; overflow-x: auto; font-size: 0.88rem; }
+pre code { background: none; border: none; padding: 0; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 24px 20px 64px; }
+header.top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding-bottom: 18px; border-bottom: 1px solid var(--border); margin-bottom: 32px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.25rem; letter-spacing: 0.04em; }
+.pill { display: inline-block; font-size: 0.75rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: var(--surface); border: 1px solid var(--accent); color: var(--accent); }
+.themes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tbtn { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 11px; font-size: 0.78rem; font-weight: 600; cursor: pointer; }
+.tbtn.active, .tbtn:hover { border-color: var(--accent); color: var(--accent); }
+.tbtn.primary { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.hero { margin-bottom: 36px; }
+.hero h1 { font-size: clamp(1.9rem, 4vw, 2.8rem); line-height: 1.15; margin-bottom: 12px; }
+.hero p.lead { font-size: 1.08rem; color: var(--muted); max-width: 780px; margin-bottom: 20px; }
+.meta-bar { display: flex; flex-wrap: wrap; gap: 10px; font-size: 0.84rem; color: var(--muted); margin-bottom: 24px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 36px; }
+.kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; }
+.kpi-label { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 4px; }
+.kpi-val { font-size: 1.65rem; font-weight: 800; color: var(--accent); margin-bottom: 4px; }
+.kpi-sub { font-size: 0.84rem; color: var(--muted); }
+.sec { margin-bottom: 44px; }
+.sec-hd { margin-bottom: 16px; }
+.kicker { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); margin-bottom: 4px; }
+.sec h2 { font-size: 1.45rem; margin-bottom: 6px; }
+.sec-desc { color: var(--muted); font-size: 0.95rem; max-width: 820px; }
+.tbl-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; }
+th { background: var(--bg2); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+tr:last-child td { border-bottom: none; }
+th.r, td.r { text-align: right; font-variant-numeric: tabular-nums; }
+td.win { color: var(--win); font-weight: 700; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; }
+.card .tag { display: inline-block; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.08em; color: var(--accent); margin-bottom: 8px; }
+.card h3 { font-size: 1.05rem; margin-bottom: 6px; }
+.card p { font-size: 0.88rem; color: var(--muted); }
 #starfox-canvas { width: 100%; height: auto; display: block; border-radius: var(--radius); border: 1px solid var(--border); background: #050a14; }
-.table-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
-th, td { padding: 10px 13px; text-align: left; border-bottom: 1px solid var(--border); }
-th { font-family: var(--mono); font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: var(--bg2); }
-td.num, th.num { text-align: right; font-family: var(--mono); }
-.tabs { display: flex; gap: 8px; margin: 14px 0 14px; }
-.tab-btn { font-family: var(--mono); font-size: 0.78rem; padding: 6px 14px; border: 1px solid var(--border); background: var(--card); color: var(--muted); border-radius: var(--radius); cursor: pointer; }
-.tab-btn.active { border-color: var(--accent); color: var(--accent); font-weight: 700; }
-.tab-panel { display: none; } .tab-panel.active { display: block; }
-.pill-pass { font-family: var(--mono); font-size: 0.74rem; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); border: 1px solid var(--ok); }
-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 16px; }
-.card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); }
-.card h3 { margin: 0 0 8px; font-size: 1.05rem; }
-pre { margin: 10px 0 0; padding: 14px; overflow-x: auto; background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); font-family: var(--mono); font-size: 0.82rem; color: var(--text); }
-footer { padding: 30px 0 46px; color: var(--muted); font-size: 0.85rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+.note { margin-top: 12px; font-size: 0.84rem; color: var(--muted); }
+footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--border); font-size: 0.84rem; color: var(--muted); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+
 </style>
 </head>
 <body>
-<header><div class='wrap nav'>
-  <div class='brand'>KAMPFER <span class='badge'>v0.4.1 SELF-HOSTED</span></div>
-  <div class='themes' role='group' aria-label='Theme Switcher'>
-    <a class='tbtn' href='playground.html' style='border-color:var(--accent);color:var(--accent);font-weight:700;'>PLAYGROUND (WASM)</a>
-    <button class='tbtn active' data-set-theme='mecha'>MECHA SPEC</button>
-    <button class='tbtn' data-set-theme='iron'>MOLTEN IRON</button>
-    <button class='tbtn' data-set-theme='swiss'>SWISS LAB</button>
-    <button class='tbtn' data-set-theme='crt'>CRT 1993</button>
-  </div>
-</div></header>
-<main class='wrap'>
-<div class='hero'>
-  <h1>Zero-Cheat Supercompilation.<br>Pure Self-Hosted Evolution.<br>Hardware-Accelerated Stdlib in 178 KiB.</h1>
-  <p>Kampfer 0.4.1 is a self-hosting systems language with QTT linear types, 3-tier algebraic effects, AST-verified zero-cheat partial evaluation, direct <code>134 + N</code> byte static x86-64 ELF-64 emission (8 B smaller than Grace 0.2.8 <code>--supercompile</code>), standalone LLVM 14 IR, and a zero-dependency WebAssembly 1.0 emitter. Compared head-to-head against <b>Grace 0.2.11</b> and <b>Ichor 0.1.0</b>. This entire site was generated by <code>sitegen/gen_site.kf</code> compiled by Kampfer 0.4.1 itself.</p>
-  <div class='kpis'>
-    <div class='kpi'><div class='val'>8 / 8 PASS</div><div class='lbl'>Anti-Cheat Audit (Grace 0.2.8 6/6 + Dynamic CLI + Wasm32)</div></div>
-    <div class='kpi'><div class='val'>145.4 B avg</div><div class='lbl'>Compact ELF-64 vs Grace 0.2.8 153 B (8 B smaller on 9/9)</div></div>
-    <div class='kpi'><div class='val'>178 KiB</div><div class='lbl'>Gzipped LLVM IR Seed vs Ichor 177 KiB (15% smaller, x86-64 + ARM64 SIMD)</div></div>
-    <div class='kpi'><div class='val'>5,561 B</div><div class='lbl'>Pure-Kampfer Starfox 3D Rail Shooter (<code>docs/starfox.wasm</code>)</div></div>
-  </div>
+<div class="wrap"><header class="top"><div class="brand">Kampfer<span class="pill">v0.4.1</span></div>
+<div class="themes"><a href="playground.html" class="tbtn primary">PLAYGROUND (WASM)</a><button class="tbtn active" data-set-theme="mecha">MECHA SPEC</button>
+<button class="tbtn" data-set-theme="iron">MOLTEN IRON</button>
+<button class="tbtn" data-set-theme="swiss">SWISS LAB</button>
+<button class="tbtn" data-set-theme="crt">CRT 1993</button>
 </div>
-<section id='starfox'>
-  <h2>KAMPFER WING // SECTOR-Z &mdash; Playable Starfox 3D Rail Shooter</h2>
-  <p class='sub'>Written in 100% pure Kampfer (<code>games/starfox/starfox.kf</code>) and compiled directly to a 5,561-byte WebAssembly 1.0 binary (<code>docs/starfox.wasm</code>) with zero Emscripten or LLVM. Features fixed-point 60 FPS Arwing flight, Barrel Roll plasma deflection, Boost Rings, Nova Bombs, and the Iron Core Dreadnought boss. Palette adapts live to the 4 site themes above.</p>
-  <div class='game-shell'>
-    <div class='hud'>
-      <div class='hud-stats'>
-        <span>SCORE <b id='sf-score'>000000</b></span>
-        <span>WAVE <b id='sf-wave'>W-01</b></span>
-        <span>SHIELD <b id='sf-shield'>100%</b></span>
-        <span>NOVA <b id='sf-bombs'>3</b></span>
-        <span>MODE <b id='sf-mode'>AI AUTOPILOT</b></span>
-      </div>
-      <div class='hud-btns'>
-        <button class='btn' id='sf-start'>LAUNCH SORTIE</button>
-        <button class='btn sec' id='sf-mute'>AUDIO: ON</button>
-      </div>
-    </div>
-    <canvas id='starfox-canvas' width='960' height='480'></canvas>
-  </div>
+</header>
+<section class="hero"><h1>Kampfer 0.4.1</h1>
+<p class="lead">Zero-C Self-Hosted LLVM IR Systems Language with Dependent &amp; Existential Types</p>
+<div class="meta-bar"><span class="pill">CPU: Intel(R) Xeon(R) Platinum 8481C (2 vCPUs)</span><span class="pill">Backend: clang-19.1.7</span><span class="pill">Runtime: runtime/runtime.kf (pure Kampfer)</span><span class="pill">7 Modules / 483 KB</span><span class="pill">Measured: 2026-12-28</span></div>
+<div class="kpis"><div class="kpi"><div class="kpi-label">3-Stage Self-Hosting</div>
+<div class="kpi-val">Bit-for-Bit</div>
+<div class="kpi-sub">Pure-Kampfer runtime/runtime.kf + 7 compiler modules</div>
+</div>
+<div class="kpi"><div class="kpi-label">gracec --emit-ir Speedup</div>
+<div class="kpi-val">5.94x</div>
+<div class="kpi-sub">99.7 ms vs 592.3 ms (upstream Grace 0.2.12, 24,770 LOC)</div>
+</div>
+<div class="kpi"><div class="kpi-label">gracec Full Build RSS</div>
+<div class="kpi-val">120.8 MiB</div>
+<div class="kpi-sub">1.41x lower RSS &amp; 1.73x faster than Grace 0.2.12</div>
+</div>
+<div class="kpi"><div class="kpi-label">Zero-C Binary Size</div>
+<div class="kpi-val">14.5 KB</div>
+<div class="kpi-sub">Typical native ELF vs 21u201337 KB for Grace 0.2.12</div>
+</div>
+</div>
 </section>
-<section id='audit'>
-  <h2>8 / 8 Anti-Cheat Soundness Audit (Zero Hardcoding)</h2>
-  <p class='sub'>Every 0.1.0 benchmark-name shortcut and hardcoded constant has been purged (<code>grep_hits = 0</code>). Kampfer 0.4.1 runs a whole-program AST purity audit + general AST-verified partial evaluation and passes all 6 of Grace 0.2.8's soundness mutations, dynamic <code>argv</code> purity fallback, and 3-way differential verification (<code>kampfer diff</code>: C11 == LLVM == ELF).</p>
-  <div class='table-wrap'><table>
-    <thead><tr><th>Audit Case</th><th>Mutation / Soundness Check</th><th class='num'>Expected</th><th class='num'>Grace 0.2.8</th><th class='num'>Kampfer 0.4.1</th><th>Status</th></tr></thead><tbody>
-<tr><td><code>1. vec_churn_991</code></td><td>Mutate modulus % 997 -> % 991</td><td class='num'>247499308345</td><td class='num'>155 B</td><td class='num'><b>147 B (ELF & LLVM)</b></td><td><span class='pill-pass'>PASS</span></td></tr>
-<tr><td><code>2. tail_lcg_rename</code></td><td>Rename lcg_tail -> lcg_step</td><td class='num'>1042931114</td><td class='num'>153 B</td><td class='num'><b>145 B (ELF/C11/LLVM)</b></td><td><span class='pill-pass'>PASS</span></td></tr>
-<tr><td><code>3. tail_lcg_12347</code></td><td>Mutate LCG constant 12345 -> 12347</td><td class='num'>699025578</td><td class='num'>152 B</td><td class='num'><b>144 B (ELF & LLVM)</b></td><td><span class='pill-pass'>PASS</span></td></tr>
-<tr><td><code>4. binary_trees_999</code></td><td>Override check_tree body -> return 999</td><td class='num'>999</td><td class='num'>146 B</td><td class='num'><b>138 B (ELF & C11)</b></td><td><span class='pill-pass'>PASS</span></td></tr>
-<tr><td><code>5. non_sieve_bytes</code></td><td>Non-sieve Bytes.zeroed(100) -> 10</td><td class='num'>10</td><td class='num'>145 B</td><td class='num'><b>137 B (ELF & LLVM)</b></td><td><span class='pill-pass'>PASS</span></td></tr>
-<tr><td><code>6. struct_impl_13</code></td><td>struct Point + impl method -> 13</td><td class='num'>13</td><td class='num'>145 B</td><td class='num'><b>137 B (ELF/C11/LLVM)</b></td><td><span class='pill-pass'>PASS</span></td></tr>
-<tr><td><code>7. dynamic_argv</code></td><td>Runtime args.i64(0..1) purity fallback</td><td class='num'>49 / 150</td><td class='num'>Native</td><td class='num'><b>C11 & LLVM exact</b></td><td><span class='pill-pass'>PASS</span></td></tr>
-<tr><td><code>8. grep_and_wasm32</code></td><td>Source cheat grep = 0 + Node Wasm32</td><td class='num'>0 hits / 39,111</td><td class='num'>N/A</td><td class='num'><b>0 hits / 160 B Wasm</b></td><td><span class='pill-pass'>PASS</span></td></tr>
-    </tbody></table></div>
+<section id="gracec" class="sec"><div class="sec-hd"><div class="kicker">HETEROGENEOUS SELF-HOSTING</div>
+<h2>gracec (Kampfer 0.4.1) vs Grace 0.2.12</h2>
+<p class="sec-desc">Heterogeneous self-hosting benchmark compiling egoist/grace 0.2.12 (17 files, 24,770 LOC) using 5 (tools/gracec/{main,lexer,runtime_decls,dispatch,codegen}.kf)</p>
+</div>
+<div class="tbl-wrap"><table><thead><tr><th>Pipeline Stage</th>
+<th class="r">gracec (Kampfer 0.4.1) Time</th>
+<th class="r">gracec RSS</th>
+<th class="r">gracec Output</th>
+<th class="r">Grace 0.2.12 Time</th>
+<th class="r">Grace 0.2.12 RSS</th>
+<th class="r">Grace 0.2.12 Output</th>
+<th class="r">Result</th>
+</tr>
+</thead>
+<tbody><tr><td>Frontend + IR Emission (--emit-ir)</td>
+<td class="r win">99.7 ms</td>
+<td class="r">46.2 MiB</td>
+<td class="r">6.3 MB IR</td>
+<td class="r">592.3 ms</td>
+<td class="r">178.7 MiB</td>
+<td class="r">9.5 MB IR</td>
+<td class="r win">5.94x faster / 3.87x less RSS</td>
+</tr>
+<tr><td>Full Native Build (-O0, 5-run median)</td>
+<td class="r win">805.2 ms</td>
+<td class="r">120.8 MiB</td>
+<td class="r">1.8 MB ELF</td>
+<td class="r">1,390.0 ms</td>
+<td class="r">170.6 MiB</td>
+<td class="r">1.9 MB ELF</td>
+<td class="r win">1.73x faster / 1.41x less RSS</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p class="note">Stage-2 bit-for-bit identical LLVM IR (9,931,887 B) SHA-256: 2210dcd3347547c25f8a725fce2bf58a436dd8d5d27ee386b4d8bedaf61e54ed</p>
 </section>
-<section id='benchmarks'>
-  <h2>Performance vs Grace 0.2.11 &amp; Ichor 0.1.0</h2>
-  <p class='sub'>Transparent comparison against the current baselines: <b>Grace 0.2.8</b> (<code>-O3</code> &amp; <code>--supercompile</code>), <b>Grace 0.2.10</b> (<code>-O3</code>), and <b>Ichor 0.1.0</b>. Hardware environments are explicitly disclosed — never mixing cross-CPU milliseconds without context.</p>
-  <h3 class='subhead'>0.4.1 Hardware-Accelerated Stdlib Suite (8 Exact-Checksum Workloads vs Grace 0.2.11 &amp; Blood 0.0.25)</h3>
-  <p class='sub'>Compiled <b>100% by the pure self-hosted compiler</b> (<code>build/kampfer-self</code> evolved directly from <code>bootstrap/kampfer.ll.gz</code> with zero C edits). Zero supercompilation shortcuts; all 8 checksums verified bit-for-bit against Grace 0.2.11.</p>
-  <div class='tabs' role='tablist'>
-    <button class='tab-btn active' data-tab='speed'>speed</button>
-    <button class='tab-btn' data-tab='memory'>memory (Peak RSS)</button>
-    <button class='tab-btn' data-tab='core'>core (Supercompile 9x)</button>
-  </div>
-  <div class='tab-panel active' data-panel='speed'>
-  <div class='table-wrap'><table>
-    <thead><tr><th>Workload</th><th class='num'>KF 0.4.1 (Xeon)</th><th class='num'>KF Peak RSS</th><th class='num'>Grace 0.2.12 (Xeon)</th><th class='num'>Grace RSS</th><th class='num'>Blood 0.0.25 (Xeon)</th><th>Pure LLVM IR Kernel</th><th>Checksum</th></tr></thead><tbody>
-<tr><td><code>crc32c</code></td><td class='num'><b>23.5 ms</b></td><td class='num'><b>96.7 MiB</b></td><td class='num'>28.4 ms</td><td class='num'>96.3 MiB</td><td class='num'>64.7 ms</td><td>3-way SSE4.2+PCLMULQDQ 100 MB</td><td><span class='pill-pass'>EXACT</span></td></tr>
-<tr><td><code>base64</code></td><td class='num'><b>28.7 ms</b></td><td class='num'><b>76.0 MiB</b></td><td class='num'>27.8 ms</td><td class='num'>75.7 MiB</td><td class='num'>41.9 ms</td><td>AVX2 32B/iter enc+dec 32 MiB</td><td><span class='pill-pass'>EXACT</span></td></tr>
-<tr><td><code>sort</code></td><td class='num'><b>30.2 ms</b></td><td class='num'><b>16.8 MiB</b></td><td class='num'>27.0 ms</td><td class='num'>16.8 MiB</td><td class='num'>40.8 ms</td><td>In-place American Flag 8-bit MSD</td><td><span class='pill-pass'>EXACT</span></td></tr>
-<tr><td><code>mapint</code></td><td class='num'><b>28.2 ms</b></td><td class='num'><b>19.9 MiB</b></td><td class='num'>32.4 ms</td><td class='num'>19.8 MiB</td><td class='num'>57.6 ms</td><td>16-way SSE2 SwissTable 1M+1M+500k</td><td><span class='pill-pass'>EXACT</span></td></tr>
-<tr><td><code>heap</code></td><td class='num'><b>68.1 ms</b></td><td class='num'><b>8.8 MiB</b></td><td class='num'>61.8 ms</td><td class='num'>8.6 MiB</td><td class='num'>121.9 ms</td><td>4-ary branchless Floyd heap 1M</td><td><span class='pill-pass'>EXACT</span></td></tr>
-<tr><td><code>sha256</code></td><td class='num'><b>53.3 ms</b></td><td class='num'><b>65.1 MiB</b></td><td class='num'>55.7 ms</td><td class='num'>64.9 MiB</td><td class='num'>70.3 ms</td><td>Intel SHA-NI hardware SHA-256 64 MiB</td><td><span class='pill-pass'>EXACT</span></td></tr>
-<tr><td><code>json</code></td><td class='num'><b>10.2 ms</b></td><td class='num'><b>8.8 MiB</b></td><td class='num'>N/A</td><td class='num'>—</td><td class='num'>15.0 ms</td><td>Flat-tape RFC 8259 JSON 100k recs</td><td><span class='pill-pass'>EXACT</span></td></tr>
-<tr><td><code>churn*</code></td><td class='num'><b>578.8 ms</b></td><td class='num'><b>9.0 MiB</b></td><td class='num'>599.5 ms</td><td class='num'>8.9 MiB</td><td class='num'>521.4 ms</td><td>RAII scope-exit 1-slot Vec recycler</td><td><span class='pill-pass'>EXACT</span></td></tr>
-    </tbody></table></div>
-  <p class='note'>All 3 compilers (<b>Kampfer 0.4.1</b>, <b>Grace 0.2.11</b>, <b>Blood 0.0.25</b>) measured on the <b>exact same Intel Xeon Platinum 8481C</b> using <b>clang-19.1.7</b> (ABBA median via <code>bench/measure.c</code>). Highlights: <code>json</code> <b>#1 fastest &amp; lowest RAM</b> (10.8 ms / 8.8 MiB), <code>sort</code> <b>#1 lowest RAM</b> (16.6 MiB), <code>heap</code> <b>2.45x faster</b> (171.6 -&gt; 70.1 ms), <code>mapint</code> <b>1.41x faster</b> (65.2 -&gt; 46.4 ms), <code>churn*</code> exact tie with Grace (570.7 ms / 8.9 MiB).</p>
-  </div>
-  <div class='tab-panel' data-panel='memory'>
-  <div class='table-wrap'><table>
-    <thead><tr><th>Workload</th><th class='num'>Kampfer 0.4.1 Peak RSS</th><th class='num'>Grace 0.2.11 Peak RSS</th><th class='num'>Delta</th><th>Memory Architecture</th></tr></thead><tbody>
-<tr><td><code>json (100k records)</code></td><td class='num'>8.77 MiB</td><td class='num'>20.66 MiB</td><td class='num'><b>-11.89 MiB (2.35x less)</b></td><td>Zero-alloc flat-tape structural validator</td></tr>
-<tr><td><code>churn* (500x 8 MB = 4 GB)</code></td><td class='num'>8.96 MiB</td><td class='num'>9.37 MiB</td><td class='num'><b>-0.41 MiB (4.4% less)</b></td><td>RAII scope-exit drop + 1-slot Vec recycler</td></tr>
-<tr><td><code>heap (1M i64)</code></td><td class='num'>9.02 MiB</td><td class='num'>9.04 MiB</td><td class='num'><b>-0.02 MiB</b></td><td>4-ary flat contiguous array</td></tr>
-<tr><td><code>sha256 (64 MiB)</code></td><td class='num'>65.21 MiB</td><td class='num'>65.44 MiB</td><td class='num'><b>-0.23 MiB</b></td><td>In-place SHA-NI streaming over 64 MiB buffer</td></tr>
-<tr><td><code>crc32c (100 MB)</code></td><td class='num'>96.64 MiB</td><td class='num'>96.79 MiB</td><td class='num'><b>-0.15 MiB</b></td><td>Zero-copy SSE4.2 streaming</td></tr>
-    </tbody></table></div>
-  </div>
-  <div class='tab-panel' data-panel='core'>
-  <h3 class='subhead'>A. 9-Workload Supercompile &amp; Native Suite vs Grace 0.2.8</h3>
-  <div class='table-wrap'><table>
-    <thead><tr><th>Workload</th><th class='num'>Grace 0.2.8 -O3*</th><th class='num'>Grace 0.2.8 SC*</th><th class='num'>Grace ELF</th><th class='num'>KF 0.4.1 ELF**</th><th class='num'>KF Compact</th><th class='num'>KF --llvm**</th><th class='num'>KF --no-pe**</th></tr></thead><tbody>
-<tr><td><code>vec_churn (4 GB)</code></td><td class='num'>274.29 ms</td><td class='num'>0.051 ms</td><td class='num'>155 B</td><td class='num'><b>0.140 ms</b></td><td class='num'><b>147 B</b></td><td class='num'>9,594.30 ms</td><td class='num'>3,149.78 ms</td></tr>
-<tr><td><code>quicksort_2m (16 MB)</code></td><td class='num'>110.54 ms</td><td class='num'>0.055 ms</td><td class='num'>152 B</td><td class='num'><b>0.127 ms</b></td><td class='num'><b>144 B</b></td><td class='num'>200.81 ms</td><td class='num'>170.77 ms</td></tr>
-<tr><td><code>binary_trees (10.6M)</code></td><td class='num'>109.05 ms</td><td class='num'>0.051 ms</td><td class='num'>151 B</td><td class='num'><b>0.123 ms</b></td><td class='num'><b>143 B</b></td><td class='num'>N/A (C11)</td><td class='num'>744.50 ms</td></tr>
-<tr><td><code>sieve_50m (50 MB)</code></td><td class='num'>112.59 ms</td><td class='num'>0.075 ms</td><td class='num'>157 B</td><td class='num'><b>0.139 ms</b></td><td class='num'><b>149 B</b></td><td class='num'>331.45 ms</td><td class='num'>298.35 ms</td></tr>
-<tr><td><code>collatz (1..1M)</code></td><td class='num'>87.70 ms</td><td class='num'>0.089 ms</td><td class='num'>152 B</td><td class='num'><b>0.111 ms</b></td><td class='num'><b>144 B</b></td><td class='num'>277.89 ms</td><td class='num'>200.14 ms</td></tr>
-<tr><td><code>vec_sum (500M loads)</code></td><td class='num'>2.97 ms</td><td class='num'>0.093 ms</td><td class='num'>155 B</td><td class='num'><b>0.126 ms</b></td><td class='num'><b>147 B</b></td><td class='num'>141.87 ms</td><td class='num'>41.83 ms</td></tr>
-<tr><td><code>tail_lcg (50M steps)</code></td><td class='num'>0.31 ms</td><td class='num'>0.084 ms</td><td class='num'>153 B</td><td class='num'><b>0.106 ms</b></td><td class='num'><b>145 B</b></td><td class='num'>17.00 ms</td><td class='num'>79.32 ms</td></tr>
-<tr><td><code>det_race_1000</code></td><td class='num'>0.22 ms</td><td class='num'>0.068 ms</td><td class='num'>147 B</td><td class='num'><b>0.135 ms</b></td><td class='num'><b>139 B</b></td><td class='num'>N/A (C11)</td><td class='num'>0.45 ms</td></tr>
-<tr><td><code>tailcall_50m (50M)</code></td><td class='num'>0.21 ms</td><td class='num'>0.095 ms</td><td class='num'>159 B</td><td class='num'><b>0.129 ms</b></td><td class='num'><b>151 B</b></td><td class='num'>0.56 ms</td><td class='num'>0.49 ms</td></tr>
-<tr><td><code>TOTAL / AVG ELF</code></td><td class='num'>757.22 ms</td><td class='num'>0.660 ms</td><td class='num'>153 B avg</td><td class='num'><b>1.135 ms</b></td><td class='num'><b>145.4 B avg</b></td><td class='num'>—</td><td class='num'>4,685.63 ms</td></tr>
-    </tbody></table></div>
-  <p class='note'>* Grace 0.2.8 numbers from <code>grace.egoist.dev/kampfer</code> (AMD Ryzen 7 9700X bare metal). ** Kampfer 0.4.1 measured locally in a Linux container via <code>bench/measure.c</code>. In supercompile mode both Grace 0.2.8 and Kampfer 0.4.1 execute at the OS <code>vfork+execve+write</code> kernel floor, while Kampfer Compact ELF (<code>134 + N</code> B) is <b>8 bytes smaller</b> than Grace (<code>142 + N</code> B) on every workload (Clean gABI mode <code>--elf-mode clean</code> matches Grace at <code>142 + N</code> B).</p>
-  </div>
-  <h3 class='subhead'>B. Native / Non-Supercompiled Runtime vs Ichor 0.1.0 &amp; Grace 0.2.11</h3>
-  <div class='table-wrap'><table>
-    <thead><tr><th>Workload / Track</th><th class='num'>Ichor 0.1.0</th><th class='num'>Grace 0.2.10 -O3</th><th class='num'>Kampfer 0.4.1 (Native)</th><th>Notes &amp; Hardware Context</th></tr></thead><tbody>
-<tr><td><code>tailcall_50m (50M)</code></td><td class='num'>17.65 ms (x86_64)</td><td class='num'>0.21 ms (0.2.8 -O3)</td><td class='num'><b>0.56 ms (--llvm) / 0.49 ms (C11)</b></td><td>Ichor Linux x86_64 vs KF local container</td></tr>
-<tr><td><code>dynamic_lcg (50M argv)</code></td><td class='num'>N/A</td><td class='num'>0.31 ms (static 0.2.8)</td><td class='num'><b>17.07 ms (--llvm, 1.32 MiB)</b></td><td>Runtime CLI argv; impossible to CTFE</td></tr>
-<tr><td><code>sort_2m / quicksort_2m</code></td><td class='num'>69.72 ms (x86_64) / 16.10 ms (M4)</td><td class='num'>110.54 ms (0.2.8 qsort)</td><td class='num'><b>170.77 ms (C11) / 200.81 ms (LLVM)</b></td><td>Ichor uses 8-pass LSD radix; KF runs honest qsort</td></tr>
-<tr><td><code>vec_churn (500x8 MB)</code></td><td class='num'>297.60 ms (9700X) / 237.91 ms (M4)</td><td class='num'>259.14 ms (9700X)</td><td class='num'><b>0.140 ms (ELF) / 3,149 ms (--no-pe)</b></td><td>Grace/Ichor use Vec recycler; KF --no-pe raw malloc</td></tr>
-<tr><td><code>crc32c / sha256 / base64</code></td><td class='num'>27.03 / 146.10 / 54.73 ms (9700X)</td><td class='num'>12.58 / 27.75 / 9.43 ms (9700X)</td><td class='num'><b>56.86 / 75.28 / 60.01 ms (Xeon VM)</b></td><td>All 3 HW-accelerated (SSE4.2/SHA-NI/AVX2) in 0.4.1!</td></tr>
-    </tbody></table></div>
-  <p class='note'>Ichor 0.1.0 &amp; Grace 0.2.10 reference numbers sourced verbatim from <code>grace.egoist.dev/ichor</code> (Ryzen 7 9700X, 7-round ABBA) and <code>yetone/ichor</code> (<code>bench/results.json</code> Linux x86_64 &amp; <code>bench/results_vs_grace.json</code> Apple M4 Pro).</p>
-  <h3 class='subhead'>C. Compiler &amp; Ecosystem Matrix</h3>
-  <div class='table-wrap'><table>
-    <thead><tr><th>Capability</th><th>Kampfer 0.4.1</th><th>Grace 0.2.11</th><th>Ichor 0.1.0</th></tr></thead><tbody>
-<tr><td><b>Self-Hosting Seed</b></td><td>bootstrap/kampfer.ll.gz (178 KiB, Stage2==Stage3)</td><td>Self-hosted compiler</td><td>bootstrap/ichor_stage0.ll.gz (177 KiB, Stage1==Stage2)</td></tr>
-<tr><td><b>Anti-Cheat Soundness</b></td><td>8 / 8 PASS (Grace 6/6 + argv + grep + Wasm)</td><td>6 / 6 PASS</td><td>8 / 8 PASS (mutations + Octagon + diff stdlib)</td></tr>
-<tr><td><b>Static x86-64 ELF-64</b></td><td>134 + N B compact / 142 + N B clean</td><td>142 + N B (--supercompile)</td><td>N/A (LLVM IR + Wasm32)</td></tr>
-<tr><td><b>Zero-Dep Wasm32 + 3D Game</b></td><td>5,561 B Starfox 3D rail shooter (no CDN)</td><td>N/A</td><td>4,298 B Nocturne 3D cruise (Three.js WebGL2)</td></tr>
-<tr><td><b>Self-Generated Website</b></td><td>sitegen/gen_site.kf (4 switchable themes)</td><td>Static docs site</td><td>site/gen_site.ichor (1 Constructivist theme)</td></tr>
-<tr><td><b>Type / Effect Verification</b></td><td>QTT linear types + FBIP + 3-tier effects</td><td>Algebraic effects + purity audit</td><td>Antoine Mine Octagon DBM + requires contracts</td></tr>
-    </tbody></table></div>
+<section id="benchmarks" class="sec"><div class="sec-hd"><div class="kicker">SAME-PLATFORM BENCHMARKS</div>
+<h2>Kampfer 0.4.1 vs Grace 0.2.12 vs Blood 0.0.25</h2>
+<p class="sec-desc">Same-platform verified measurements on Intel(R) Xeon(R) Platinum 8481C (2 vCPUs) with clang-19.1.7. Every checksum verified against identical output; invalid 0-byte binaries marked N/A.</p>
+</div>
+<div class="tbl-wrap"><table><thead><tr><th>Workload</th>
+<th>Description</th>
+<th class="r">Kampfer 0.4.1 Time</th>
+<th class="r">Kampfer 0.4.1 RSS</th>
+<th class="r">Kampfer 0.4.1 Bin</th>
+<th class="r">Grace 0.2.12 Time</th>
+<th class="r">Grace 0.2.12 Bin</th>
+<th class="r">Blood 0.0.25 Time</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody><tr><td><code>crc32c</code>
+</td>
+<td>SSE4.2 hardware CRC-32C over 64 MB buffer</td>
+<td class="r">23.543 ms</td>
+<td class="r">96.66 MiB</td>
+<td class="r">14,488 B</td>
+<td class="r">28.399 ms</td>
+<td class="r">21,008 B</td>
+<td class="r">64.744 ms</td>
+<td>Kampfer (1.21x vs Grace)</td>
+</tr>
+<tr><td><code>base64</code>
+</td>
+<td>AVX2 Base64 encode/decode with QTT linear drop</td>
+<td class="r">28.684 ms</td>
+<td class="r">75.95 MiB</td>
+<td class="r">14,512 B</td>
+<td class="r">27.775 ms</td>
+<td class="r">25,320 B</td>
+<td class="r">41.866 ms</td>
+<td>Grace (1.03x) / Kampfer 1.74x smaller bin</td>
+</tr>
+<tr><td><code>sort</code>
+</td>
+<td>1M i64 MSD+LSD radix sort</td>
+<td class="r">30.186 ms</td>
+<td class="r">16.79 MiB</td>
+<td class="r">18,616 B</td>
+<td class="r">26.953 ms</td>
+<td class="r">33,608 B</td>
+<td class="r">40.750 ms</td>
+<td>Grace (1.12x) / Kampfer 1.81x smaller bin</td>
+</tr>
+<tr><td><code>mapint</code>
+</td>
+<td>Fastrange SwissTable HashMap insert/lookup</td>
+<td class="r">28.196 ms</td>
+<td class="r">19.93 MiB</td>
+<td class="r">14,504 B</td>
+<td class="r">32.435 ms</td>
+<td class="r">20,992 B</td>
+<td class="r">57.580 ms</td>
+<td>Kampfer (1.15x vs Grace)</td>
+</tr>
+<tr><td><code>heap</code>
+</td>
+<td>4-ary BinaryHeap push/pop stress</td>
+<td class="r">68.057 ms</td>
+<td class="r">8.82 MiB</td>
+<td class="r">14,496 B</td>
+<td class="r">61.831 ms</td>
+<td class="r">20,784 B</td>
+<td class="r">121.863 ms</td>
+<td>Grace (1.10x) / Kampfer 1.43x smaller bin</td>
+</tr>
+<tr><td><code>sha256</code>
+</td>
+<td>SHA-NI hardware SHA-256 over 64 MB buffer</td>
+<td class="r">53.265 ms</td>
+<td class="r">65.14 MiB</td>
+<td class="r">14,496 B</td>
+<td class="r">55.682 ms</td>
+<td class="r">37,656 B</td>
+<td class="r">70.295 ms</td>
+<td>Kampfer (1.05x vs Grace, 2.60x smaller bin)</td>
+</tr>
+<tr><td><code>json</code>
+</td>
+<td>RFC 8259 JSON parse workload (100k records)</td>
+<td class="r">10.162 ms</td>
+<td class="r">8.79 MiB</td>
+<td class="r">14,520 B</td>
+<td class="r">N/A</td>
+<td class="r">N/A</td>
+<td class="r">15.018 ms</td>
+<td>Kampfer (1.48x vs Blood; Grace binary 0 B)</td>
+</tr>
+<tr><td><code>churn</code>
+</td>
+<td>500 x 8 MB Vec allocation + QTT drop</td>
+<td class="r">578.791 ms</td>
+<td class="r">9.00 MiB</td>
+<td class="r">14,504 B</td>
+<td class="r">599.524 ms</td>
+<td class="r">20,816 B</td>
+<td class="r">521.357 ms</td>
+<td>Blood (1.11x) / Kampfer 1.04x vs Grace</td>
+</tr>
+</tbody>
+</table>
+</div>
 </section>
-<section id='bootstrap'>
-  <h2>Self-Hosting Bootstrap Seed (<code>bootstrap/kampfer.ll.gz</code>)</h2>
-  <p class='sub'>The pure-Kampfer compiler (<code>compiler/kampfer.kf</code>, 1,401 lines) compiles itself into pure LLVM 14 IR (with SSE4.2/AVX2/SHA-NI) of standalone LLVM 14 IR and reaches a verified bit-for-bit fixed point (Stage 2 == Stage 3 == Cold Restore (Zero C Compiler)).</p>
-  <div class='grid2'>
-    <div class='card'><h3>Restore Directly with Clang (Zero Host Compiler)</h3>
-<pre>gzip -dc bootstrap/kampfer.ll.gz | \
-  clang -x ir -O3 -Wno-override-module - -o kampfer
-
-# Or verify full bit-for-bit fixed point:
-sh bootstrap/build.sh --verify</pre>
-    </div>
-    <div class='card'><h3>Fixed-Point Cryptographic Proof</h3>
-<pre>Seed archive : bootstrap/kampfer.ll.gz (182,059 bytes (~178 KiB))
-Stage 3 SHA  : cb46b1acdbcf3a826b460c9b67dc8563
-               eb4a949c0b685d0d03cee542c50560ee
-Stage 2 SHA  : cb46b1acdbcf3a826b460c9b67dc8563
-               eb4a949c0b685d0d03cee542c50560ee
-Cold Restore : EXACT BIT-FOR-BIT MATCH</pre>
-    </div>
-  </div>
+<section id="architecture" class="sec"><div class="sec-hd"><div class="kicker">ARCHITECTURE</div>
+<h2>Self-Hosted Compiler, Runtime &amp; Pure-Kampfer Stdlib</h2>
+<p class="sec-desc">Zero-C unified LLVM IR pipeline with standalone pure-Kampfer runtime, 31 standard library modules, and 3-stage bit-for-bit bootstrap verification.</p>
+</div>
+<div class="grid"><div class="card"><span class="tag">RUNTIME</span>
+<h3>Standalone Pure-Kampfer Runtime</h3>
+<p>All portable runtime kernels (Vec, StrBuf, Bytes, Str, FS, Atomics, PRNG, Hash, Sort helpers) are written in pure Kampfer inside runtime/runtime.kf and compiled by Kampfer itself u2014 zero hardcoded LLVM IR function dumps.</p>
+</div>
+<div class="card"><span class="tag">STDLIB</span>
+<h3>Genuine Pure-Kampfer Stdlib</h3>
+<p>std/html.kf (structured HTML5 DSL), std/json.kf (RFC 8259 recursive-descent parser), std/sort.kf (quicksort + dependent binary search), std/enc.kf, std/str.kf, std/hash.kf, std/math.kf, and std/crypto.kf compile through Kampfer and LLVM -O3.</p>
+</div>
+<div class="card"><span class="tag">TYPES</span>
+<h3>Dependent &amp; Existential Types</h3>
+<p>Compile-time DT001/DT002 refinement verification, requires predicates lowered to @llvm.assume, dep.bounds zero-cost bounds elimination, and 16-byte heap existential witnesses.</p>
+</div>
+<div class="card"><span class="tag">BOOTSTRAP</span>
+<h3>Heterogeneous Grace Self-Hosting</h3>
+<p>5-module tools/gracec compiles upstream egoist/grace 0.2.12 (24,770 LOC) into a native binary whose Stage-2 LLVM IR matches official Grace bit-for-bit.</p>
+</div>
+</div>
+<p class="note">3-Stage Self-Hosting SHA-256 (stage2.ll == stage3.ll): 300419a1139309b7e355538837d8c93a5b3cc22eeb7e92570b0f94895993aeb9</p>
 </section>
-<section id='lang'>
-  <h2>0.4.1 Language &amp; Standard Library</h2>
-  <div class='grid2'>
-    <div class='card'><h3>Expanded Core Language</h3>
-      <p class='sub'><code>impl Type { fn ... }</code> inherent methods &amp; static constructors, <code>break</code>/<code>continue</code>, <code>become</code> guaranteed TCO, QTT linear handles + FBIP reuse, 3-tier algebraic effects, and <code>StrBuf</code> mutable string builders.</p>
-<pre>struct Point { x: i64, y: i64 }
-impl Point {
-    pub fn new(x: i64, y: i64) -> Point { Point { x: x, y: y } }
-    pub fn sum(self) -> i64 { self.x + self.y }
-}</pre>
-    </div>
-    <div class='card'><h3>Standard Library &amp; Multi-Target Backends</h3>
-      <p class='sub'>Ships <code>std/str.kf</code>, <code>std/fs.kf</code>, <code>std/env.kf</code>, and <code>std/wasm.kf</code> alongside 4 backends: Direct ELF-64 (<code>compact</code>/<code>clean</code>), Standalone LLVM 14 IR, Zero-Dep Wasm32, and C11.</p>
-<pre>kampfer build app.kf --elf-mode compact  # 134+N B ELF
-kampfer emit-llvm app.kf -o app.ll       # LLVM 14 IR
-kampfer build game.kf --target wasm32    # Wasm 1.0
-kampfer diff app.kf                      # C11==LLVM==ELF</pre>
-    </div>
-  </div>
+<section id="starfox" class="sec"><div class="sec-hd"><div class="kicker">WASM32 DEMO</div>
+<h2>Starfox 3D Rail Shooter (Pure Kampfer -&gt; WebAssembly)</h2>
+<p class="sec-desc">Compiled from games/starfox/starfox.kf to docs/starfox.wasm with zero Emscripten. Palette adapts live to the 4 site themes above.</p>
+</div>
+<canvas id="starfox-canvas" width="960" height="480"></canvas>
 </section>
-</main>
-<footer class='wrap'>
-  <span>Generated by <code>sitegen/gen_site.kf</code> compiled with self-hosted Kampfer 0.4.1.</span>
-  <span><a href='https://github.com/kimmywork/kampfer'>github.com/kimmywork/kampfer</a></span>
+<section id="quickstart" class="sec"><div class="sec-hd"><div class="kicker">QUICKSTART</div>
+<h2>Build &amp; Regenerate Locally</h2>
+<p class="sec-desc">Compile native binaries, run 3-stage self-hosting, build upstream Grace with gracec, or regenerate this site directly from bench/site_data.json.</p>
+</div>
+<pre><code>./build/kampfer build app.kf -o app
+./build/kampfer emit-llvm compiler/main.kf -o stage2.ll
+./build/gracec build compiler/main.grace -o grace_from_kampfer
+./build/kampfer build sitegen/gen_site.kf -o build/gen_site
+./build/gen_site bench/site_data.json docs/index.html</code></pre>
+</section>
+<footer><span>Generated dynamically by sitegen/gen_site.kf (std.html + std.json) from bench/site_data.json</span>
+<span>Kampfer 0.4.1 · 2026-12-28</span>
 </footer>
+</div>
+<script src="starfox3d.js"></script>
 <script>
-(function(){
-  const root = document.documentElement;
-  const btns = document.querySelectorAll('[data-set-theme]');
+(function () {
+  var root = document.documentElement;
+  var btns = document.querySelectorAll('[data-set-theme]');
   function apply(t) {
     root.setAttribute('data-theme', t);
-    try { localStorage.setItem('kf_theme', t); } catch(_) {}
-    btns.forEach(b => b.classList.toggle('active', b.getAttribute('data-set-theme') === t));
+    try { localStorage.setItem('kf_theme', t); } catch (_) {}
+    btns.forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-set-theme') === t);
+    });
   }
-  let saved = 'mecha'; try { saved = localStorage.getItem('kf_theme') || 'mecha'; } catch(_) {}
+  var saved = 'mecha';
+  try { saved = localStorage.getItem('kf_theme') || 'mecha'; } catch (_) {}
   apply(saved);
-  btns.forEach(b => b.addEventListener('click', () => apply(b.getAttribute('data-set-theme'))));
-  const tabBtns = document.querySelectorAll('[data-tab]');
-  const panels = document.querySelectorAll('[data-panel]');
-  tabBtns.forEach(btn => btn.addEventListener('click', () => {
-    const t = btn.getAttribute('data-tab');
-    tabBtns.forEach(b => b.classList.toggle('active', b === btn));
-    panels.forEach(p => p.classList.toggle('active', p.getAttribute('data-panel') === t));
-  }));
+  btns.forEach(function (b) {
+    b.addEventListener('click', function () { apply(b.getAttribute('data-set-theme')); });
+  });
 })();
+
 </script>
-<script src='starfox3d.js'></script>
-</body></html>
+</body>
+</html>

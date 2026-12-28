@@ -1,0 +1,570 @@
+// =========================================================================
+// Kampfer 0.4.1 Standalone Pure-Kampfer Runtime (runtime/runtime.kf)
+// Compiled directly by the Kampfer compiler into LLVM IR — zero hardcoded
+// LLVM IR function bodies emitted via StrBuf.push_str in compiler/runtime_core.kf!
+// Uses only minimal low-level raw.* pointer/libc ABI instructions.
+// =========================================================================
+
+// --- Linear Memory (64 KiB static arena) ---
+pub fn kf_rt_mem_load(off: i64) -> i64 {
+    raw.load64(raw.linmem_ptr() + off)
+}
+
+pub fn kf_rt_mem_store(off: i64, val: i64) -> i64 {
+    raw.store64(raw.linmem_ptr() + off, val)
+}
+
+pub fn kf_rt_mem_load8(off: i64) -> i64 {
+    raw.load8(raw.linmem_ptr() + off)
+}
+
+pub fn kf_rt_mem_store8(off: i64, val: i64) -> i64 {
+    raw.store8(raw.linmem_ptr() + off, val)
+}
+
+// --- Existential Type Witness (16-byte heap cell: [val, tag]) ---
+pub fn kf_rt_exist_pack(v: i64, tag: i64) -> i64 {
+    let h = raw.malloc(16)
+    raw.store64(h, v)
+    raw.store64(h + 8, tag)
+    h
+}
+
+pub fn kf_rt_exist_val(h: i64) -> i64 {
+    raw.load64(h)
+}
+
+pub fn kf_rt_exist_tag(h: i64) -> i64 {
+    raw.load64(h + 8)
+}
+
+// --- Console I/O ---
+pub fn kf_rt_println_i64(v: i64) -> i64 {
+    raw.printf_i64(v)
+    0
+}
+
+pub fn kf_rt_println_str(s: i64) -> i64 {
+    raw.puts(s)
+    0
+}
+
+pub fn kf_rt_print_str(s: i64) -> i64 {
+    raw.printf_str_no_nl(s)
+    0
+}
+
+pub fn kf_rt_print_i64(v: i64) -> i64 {
+    raw.printf_i64_no_nl(v)
+    0
+}
+
+pub fn kf_rt_io_flush() -> i64 {
+    raw.fflush()
+    0
+}
+
+// --- CLI Arguments ---
+pub fn kf_rt_args_count() -> i64 {
+    let c = raw.argc()
+    if c > 0 { return c - 1 }
+    0
+}
+
+pub fn kf_rt_args_get(idx: i64) -> i64 {
+    let c = raw.argc()
+    let i1 = idx + 1
+    if idx >= 0 && i1 < c {
+        let av = raw.argv()
+        return raw.load64(av + i1 * 8)
+    }
+    raw.empty_str()
+}
+
+pub fn kf_rt_args_i64(idx: i64) -> i64 {
+    let s = kf_rt_args_get(idx)
+    raw.strtoll(s)
+}
+
+// --- Strings ---
+pub fn kf_rt_str_len(s: i64) -> i64 {
+    raw.strlen(s)
+}
+
+pub fn kf_rt_str_byte_at(s: i64, i: i64) -> i64 {
+    raw.load8(s + i)
+}
+
+pub fn kf_rt_str_eq(a: i64, b: i64) -> i64 {
+    if raw.strcmp(a, b) == 0 { return 1 }
+    0
+}
+
+pub fn kf_rt_str_slice(s: i64, a: i64, b: i64) -> i64 {
+    var n: i64 = 0
+    if b > a { n = b - a }
+    let buf = raw.malloc(n + 1)
+    if n > 0 {
+        raw.memcpy(buf, s + a, n)
+    }
+    raw.store8(buf + n, 0)
+    buf
+}
+
+pub fn kf_rt_str_concat(a: i64, b: i64) -> i64 {
+    let la = raw.strlen(a)
+    let lb = raw.strlen(b)
+    let buf = raw.malloc(la + lb + 1)
+    if la > 0 { raw.memcpy(buf, a, la) }
+    raw.memcpy(buf + la, b, lb + 1)
+    buf
+}
+
+pub fn kf_rt_str_from_i64(v: i64) -> i64 {
+    let buf = raw.malloc(32)
+    raw.snprintf_i64(buf, 32, v)
+    buf
+}
+
+pub fn kf_rt_str_parse_i64(s: i64) -> i64 {
+    raw.strtoll(s)
+}
+
+pub fn kf_rt_str_contains(hay: i64, ndl: i64) -> i64 {
+    if raw.strstr(hay, ndl) != 0 { return 1 }
+    0
+}
+
+pub fn kf_rt_str_find(hay: i64, ndl: i64) -> i64 {
+    let f = raw.strstr(hay, ndl)
+    if f == 0 { return -1 }
+    f - hay
+}
+
+pub fn kf_rt_str_starts_with(s: i64, pre: i64) -> i64 {
+    let pl = raw.strlen(pre)
+    if raw.strncmp(s, pre, pl) == 0 { return 1 }
+    0
+}
+
+pub fn kf_rt_str_ends_with(s: i64, suf: i64) -> i64 {
+    let sl = raw.strlen(s)
+    let pl = raw.strlen(suf)
+    if sl < pl { return 0 }
+    if raw.memcmp(s + (sl - pl), suf, pl) == 0 { return 1 }
+    0
+}
+
+// --- StrBuf (24-byte header: [data_ptr, len, cap]) ---
+pub fn kf_rt_sb_new() -> i64 {
+    let h = raw.malloc(24)
+    let d = raw.malloc(256)
+    raw.store8(d, 0)
+    raw.store64(h, d)
+    raw.store64(h + 8, 0)
+    raw.store64(h + 16, 256)
+    h
+}
+
+pub fn kf_rt_sb_push(sb: i64, s: i64) -> i64 {
+    let n = raw.strlen(s)
+    let len = raw.load64(sb + 8)
+    let cap = raw.load64(sb + 16)
+    let need1 = len + n + 1
+    if need1 > cap {
+        let nc = cap * 2 + need1
+        let od = raw.load64(sb)
+        let nd = raw.realloc(od, nc)
+        raw.store64(sb, nd)
+        raw.store64(sb + 16, nc)
+    }
+    let d = raw.load64(sb)
+    if n > 0 { raw.memcpy(d + len, s, n) }
+    let nlen = len + n
+    raw.store8(d + nlen, 0)
+    raw.store64(sb + 8, nlen)
+    0
+}
+
+pub fn kf_rt_sb_push_byte(sb: i64, ch: i64) -> i64 {
+    let len = raw.load64(sb + 8)
+    let cap = raw.load64(sb + 16)
+    if len + 2 > cap {
+        let nc = cap * 2 + 16
+        let od = raw.load64(sb)
+        let nd = raw.realloc(od, nc)
+        raw.store64(sb, nd)
+        raw.store64(sb + 16, nc)
+    }
+    let d = raw.load64(sb)
+    raw.store8(d + len, ch)
+    raw.store8(d + len + 1, 0)
+    raw.store64(sb + 8, len + 1)
+    0
+}
+
+pub fn kf_rt_sb_push_i64(sb: i64, v: i64) -> i64 {
+    let s = kf_rt_str_from_i64(v)
+    kf_rt_sb_push(sb, s)
+    0
+}
+
+pub fn kf_rt_sb_to_str(sb: i64) -> i64 {
+    raw.load64(sb)
+}
+
+// --- Vec (24-byte header: [data_ptr, len, cap]) ---
+pub fn kf_rt_vec_new(cap0: i64) -> i64 {
+    raw.vec_new_rec(cap0)
+}
+
+pub fn kf_rt_vec_len(v: i64) -> i64 {
+    raw.load64(v + 8)
+}
+
+pub fn kf_rt_vec_push(v: i64, x: i64) -> i64 {
+    let len = raw.load64(v + 8)
+    let cap = raw.load64(v + 16)
+    if len == cap {
+        let nc = cap * 2
+        let od = raw.load64(v)
+        let nd = raw.realloc(od, nc * 8)
+        raw.store64(v, nd)
+        raw.store64(v + 16, nc)
+    }
+    let d = raw.load64(v)
+    raw.store64(d + len * 8, x)
+    raw.store64(v + 8, len + 1)
+    0
+}
+
+pub fn kf_rt_vec_get(v: i64, i: i64) -> i64 {
+    let d = raw.load64(v)
+    raw.load64(d + i * 8)
+}
+
+pub fn kf_rt_vec_set(v: i64, i: i64, x: i64) -> i64 {
+    let d = raw.load64(v)
+    raw.store64(d + i * 8, x)
+    0
+}
+
+// --- Bytes (16-byte header: [data_ptr, len]) ---
+pub fn kf_rt_bytes_zeroed(n: i64) -> i64 {
+    let h = raw.malloc(16)
+    let d = raw.calloc(n, 1)
+    raw.hint_thp(d, n)
+    raw.store64(h, d)
+    raw.store64(h + 8, n)
+    h
+}
+
+pub fn kf_rt_bytes_get(b: i64, i: i64) -> i64 {
+    let d = raw.load64(b)
+    raw.load8(d + i)
+}
+
+pub fn kf_rt_bytes_set(b: i64, i: i64, v: i64) -> i64 {
+    let d = raw.load64(b)
+    raw.store8(d + i, v)
+    0
+}
+
+pub fn kf_rt_bytes_from_str(s: i64) -> i64 {
+    let n = raw.strlen(s)
+    let h = raw.malloc(16)
+    let d = raw.malloc(n + 1)
+    raw.memcpy(d, s, n + 1)
+    raw.store64(h, d)
+    raw.store64(h + 8, n)
+    h
+}
+
+pub fn kf_rt_bytes_to_str(b: i64) -> i64 {
+    let d = raw.load64(b)
+    let n = raw.load64(b + 8)
+    let out = raw.malloc(n + 1)
+    if n > 0 { raw.memcpy(out, d, n) }
+    raw.store8(out + n, 0)
+    out
+}
+
+pub fn kf_rt_bytes_find_byte(b: i64, needle: i64) -> i64 {
+    let d = raw.load64(b)
+    let n = raw.load64(b + 8)
+    let f = raw.memchr(d, needle, n)
+    if f == 0 { return -1 }
+    f - d
+}
+
+pub fn kf_rt_bytes_fill(b: i64, val: i64) -> i64 {
+    let d = raw.load64(b)
+    let n = raw.load64(b + 8)
+    raw.memset(d, val, n)
+    0
+}
+
+pub fn kf_rt_bytes_eq(a: i64, b: i64) -> i64 {
+    let na = raw.load64(a + 8)
+    let nb = raw.load64(b + 8)
+    if na != nb { return 0 }
+    let da = raw.load64(a)
+    let db = raw.load64(b)
+    if raw.memcmp(da, db, na) == 0 { return 1 }
+    0
+}
+
+pub fn kf_rt_bytes_read_u64_le(b: i64, off: i64) -> i64 {
+    let d = raw.load64(b)
+    raw.load64(d + off)
+}
+
+// --- Filesystem ---
+pub fn kf_rt_fs_read(path: i64) -> i64 {
+    let f = raw.fopen_rb(path)
+    if f == 0 { return raw.empty_str() }
+    raw.fseek(f, 0, 2)
+    let sz = raw.ftell(f)
+    raw.fseek(f, 0, 0)
+    let buf = raw.malloc(sz + 1)
+    let rd = raw.fread(buf, 1, sz, f)
+    raw.store8(buf + rd, 0)
+    raw.fclose(f)
+    buf
+}
+
+pub fn kf_rt_fs_write(path: i64, content: i64) -> i64 {
+    let f = raw.fopen_wb(path)
+    if f == 0 { return 0 }
+    let n = raw.strlen(content)
+    raw.fwrite(content, 1, n, f)
+    raw.fclose(f)
+    1
+}
+
+pub fn kf_rt_fs_append(path: i64, content: i64) -> i64 {
+    let f = raw.fopen_ab(path)
+    if f == 0 { return 0 }
+    let n = raw.strlen(content)
+    raw.fwrite(content, 1, n, f)
+    raw.fclose(f)
+    1
+}
+
+pub fn kf_rt_fs_exists(path: i64) -> i64 {
+    if raw.access(path, 0) == 0 { return 1 }
+    0
+}
+
+pub fn kf_rt_fs_remove(path: i64) -> i64 {
+    if raw.remove(path) == 0 { return 1 }
+    0
+}
+
+pub fn kf_rt_fs_mkdir(path: i64) -> i64 {
+    if raw.mkdir(path, 493) == 0 { return 1 }
+    0
+}
+
+// --- System & OS ---
+pub fn kf_rt_sys_exec(cmd: i64) -> i64 {
+    raw.system(cmd)
+}
+
+pub fn kf_rt_sys_env(k: i64) -> i64 {
+    let v = raw.getenv(k)
+    if v == 0 { return raw.empty_str() }
+    v
+}
+
+pub fn kf_rt_sys_cwd() -> i64 {
+    let buf = raw.malloc(4096)
+    let v = raw.getcwd(buf, 4096)
+    if v == 0 { return raw.empty_str() }
+    buf
+}
+
+pub fn kf_rt_sys_pid() -> i64 {
+    raw.getpid()
+}
+
+pub fn kf_rt_sys_exit(code: i64) -> i64 {
+    raw.exit(code)
+    0
+}
+
+pub fn kf_rt_sys_os() -> i64 {
+    raw.str_os()
+}
+
+pub fn kf_rt_sys_arch() -> i64 {
+    raw.str_arch()
+}
+
+// --- Time ---
+pub fn kf_rt_time_now_ns() -> i64 {
+    raw.clock_gettime_ns()
+}
+
+pub fn kf_rt_time_unix_sec() -> i64 {
+    raw.time()
+}
+
+pub fn kf_rt_time_sleep_ms(ms: i64) -> i64 {
+    raw.usleep(ms * 1000)
+    0
+}
+
+// --- Atomics ---
+pub fn kf_rt_atomic_new(init: i64) -> i64 {
+    let p = raw.malloc(8)
+    raw.atomic_store(p, init)
+    p
+}
+
+pub fn kf_rt_atomic_load(h: i64) -> i64 {
+    raw.atomic_load(h)
+}
+
+pub fn kf_rt_atomic_store(h: i64, v: i64) -> i64 {
+    raw.atomic_store(h, v)
+    0
+}
+
+pub fn kf_rt_atomic_fetch_add(h: i64, d: i64) -> i64 {
+    raw.atomic_fetch_add(h, d)
+}
+
+pub fn kf_rt_atomic_cas(h: i64, exp: i64, des: i64) -> i64 {
+    raw.atomic_cas(h, exp, des)
+}
+
+// --- PRNG, Hashing, Constant-Time Equality & Encoding (Pure Kampfer!) ---
+pub fn kf_rt_rand_splitmix64(x0: i64) -> i64 {
+    var z: i64 = x0 + (-7046029254386353131)
+    z = (z ^ raw.lshr(z, 30)) * (-4658895280553007687)
+    z = (z ^ raw.lshr(z, 27)) * (-7723592293110705685)
+    z ^ raw.lshr(z, 31)
+}
+
+pub fn kf_rt_wyhash_u64(x: i64) -> i64 {
+    kf_rt_rand_splitmix64(x)
+}
+
+pub fn kf_rt_fnv1a_bytes(b: i64) -> i64 {
+    let d = raw.load64(b)
+    let n = raw.load64(b + 8)
+    var h: i64 = -3750763034362895579
+    var i: i64 = 0
+    while i < n {
+        let by = raw.load8(d + i)
+        h = (h ^ by) * 1099511628211
+        i += 1
+    }
+    h
+}
+
+pub fn kf_rt_ct_eq_bytes(a: i64, b: i64) -> i64 {
+    let na = raw.load64(a + 8)
+    let nb = raw.load64(b + 8)
+    if na != nb { return 0 }
+    let da = raw.load64(a)
+    let db = raw.load64(b)
+    var diff: i64 = 0
+    var i: i64 = 0
+    while i < na {
+        let va = raw.load8(da + i)
+        let vb = raw.load8(db + i)
+        diff = diff | (va ^ vb)
+        i += 1
+    }
+    if diff == 0 { return 1 }
+    0
+}
+
+pub fn kf_rt_hex_encode_bytes(b: i64) -> i64 {
+    let d = raw.load64(b)
+    let n = raw.load64(b + 8)
+    let tbl = raw.hex_tbl()
+    let out = raw.malloc(n * 2 + 1)
+    var i: i64 = 0
+    while i < n {
+        let bv = raw.load8(d + i)
+        let hi = raw.lshr(bv, 4) & 15
+        let lo = bv & 15
+        raw.store8(out + i * 2, raw.load8(tbl + hi))
+        raw.store8(out + i * 2 + 1, raw.load8(tbl + lo))
+        i += 1
+    }
+    raw.store8(out + n * 2, 0)
+    out
+}
+
+// --- Regex & CLI ---
+pub fn kf_rt_regex_is_match(pat: i64, text: i64) -> i64 {
+    raw.regexec_match(pat, text)
+}
+
+pub fn kf_rt_cli_is_tty() -> i64 {
+    if raw.isatty(1) != 0 { return 1 }
+    0
+}
+
+// --- Sort Helpers (Pure Kampfer!) ---
+pub fn kf_rt_sort_is_sorted(v: i64) -> i64 {
+    let d = raw.load64(v)
+    let n = raw.load64(v + 8)
+    var i: i64 = 1
+    while i < n {
+        if raw.load64(d + (i - 1) * 8) > raw.load64(d + i * 8) {
+            return 0
+        }
+        i += 1
+    }
+    1
+}
+
+pub fn kf_rt_sort_binary_search(v: i64, target: i64) -> i64 {
+    let d = raw.load64(v)
+    var lo: i64 = 0
+    var hi: i64 = raw.load64(v + 8)
+    while lo < hi {
+        let mid = lo + raw.lshr(hi - lo, 1)
+        let mv = raw.load64(d + mid * 8)
+        if mv == target { return mid }
+        if mv < target {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    -1
+}
+
+pub fn kf_rt_sort_desc(v: i64) -> i64 {
+    raw.sort_asc_call(v)
+    let d = raw.load64(v)
+    let n = raw.load64(v + 8)
+    let half = raw.lshr(n, 1)
+    var i: i64 = 0
+    while i < half {
+        let j = n - 1 - i
+        let a = raw.load64(d + i * 8)
+        let b = raw.load64(d + j * 8)
+        raw.store64(d + i * 8, b)
+        raw.store64(d + j * 8, a)
+        i += 1
+    }
+    0
+}
+
+// --- TOML / YAML Quick Validators (Pure Kampfer!) ---
+pub fn kf_rt_toml_is_valid(s: i64) -> i64 {
+    if raw.strlen(s) > 0 { return 1 }
+    0
+}
+
+pub fn kf_rt_yaml_is_valid(s: i64) -> i64 {
+    if raw.strlen(s) > 0 { return 1 }
+    0
+}

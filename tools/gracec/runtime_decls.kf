@@ -1,0 +1,248 @@
+// tools/gracec/runtime_decls.kf — LLVM 19 opaque-ptr declarations & inline wrappers
+// linking directly against Grace's C runtime (build/grace_rt.o).
+//
+// Semantic type tags (all user values in LLVM IR are i64):
+//   0 = i64 / bool
+//   1 = str
+//   2 = Vec
+//   3 = Bytes
+//   4 = StrVec
+//   5 = StrMap
+//   6 = Dict
+//   7 = HashSet
+//   8 = StringBuilder
+//   9 = JsonBuilder
+//  10 = JsonDoc
+//  11 = HashMap
+//  12 = BinaryHeap
+
+pub fn grace_type_tag(name: str) -> i64 {
+    if str.eq(name, "str") == 1 { return 1 }
+    if str.eq(name, "Vec") == 1 { return 2 }
+    if str.eq(name, "Bytes") == 1 { return 3 }
+    if str.eq(name, "StrVec") == 1 { return 4 }
+    if str.eq(name, "StrMap") == 1 { return 5 }
+    if str.eq(name, "Dict") == 1 { return 6 }
+    if str.eq(name, "HashSet") == 1 { return 7 }
+    if str.eq(name, "StringBuilder") == 1 { return 8 }
+    if str.eq(name, "JsonBuilder") == 1 { return 9 }
+    if str.eq(name, "JsonDoc") == 1 { return 10 }
+    if str.eq(name, "HashMap") == 1 { return 11 }
+    if str.eq(name, "BinaryHeap") == 1 { return 12 }
+    0
+}
+
+pub fn emit_grace_runtime_ir(rt: StrBuf) -> i64 {
+    rt.push_str("target triple = \"x86_64-unknown-linux-gnu\"\n")
+    rt.push_str("%struct.GraceVec = type { ptr, i64, i64 }\n")
+    rt.push_str("%struct.GraceBytes = type { ptr, i64, i64 }\n")
+    rt.push_str("@.str_empty = private unnamed_addr constant [1 x i8] c\"\\00\", align 1\n\n")
+
+    // Core I/O & abort
+    rt.push_str("declare void @abort()\n")
+    rt.push_str("declare void @grace_println_i64(i64)\n")
+    rt.push_str("declare void @grace_print_i64(i64)\n")
+    rt.push_str("declare void @grace_eprintln_i64(i64)\n")
+    rt.push_str("declare void @grace_eprint_i64(i64)\n")
+    rt.push_str("declare void @grace_println_str(ptr)\n")
+    rt.push_str("declare void @grace_print_str(ptr)\n")
+    rt.push_str("declare void @grace_io_print(ptr)\n")
+    rt.push_str("declare void @grace_io_println(ptr)\n")
+    rt.push_str("declare void @grace_io_eprintln(ptr)\n")
+    rt.push_str("declare void @grace_io_eprint(ptr)\n")
+    rt.push_str("declare void @grace_io_flush()\n")
+
+    // Vec
+    rt.push_str("declare ptr @grace_vec_new()\n")
+    rt.push_str("declare ptr @grace_vec_with_capacity(i64)\n")
+    rt.push_str("declare ptr @grace_vec_zeroed(i64)\n")
+    rt.push_str("declare void @grace_vec_push(ptr, i64)\n")
+    rt.push_str("declare i64 @grace_vec_pop(ptr)\n")
+    rt.push_str("declare void @grace_vec_clear(ptr)\n")
+    rt.push_str("declare i64 @grace_vec_len(ptr)\n")
+
+    // Bytes
+    rt.push_str("declare ptr @grace_bytes_new()\n")
+    rt.push_str("declare ptr @grace_bytes_with_capacity(i64)\n")
+    rt.push_str("declare ptr @grace_bytes_zeroed(i64)\n")
+    rt.push_str("declare ptr @grace_bytes_from_str(ptr)\n")
+    rt.push_str("declare void @grace_bytes_push(ptr, i64)\n")
+    rt.push_str("declare void @grace_bytes_push_str(ptr, ptr)\n")
+    rt.push_str("declare void @grace_bytes_clear(ptr)\n")
+    rt.push_str("declare i64 @grace_bytes_len(ptr)\n")
+    rt.push_str("declare ptr @grace_bytes_to_str(ptr)\n")
+
+    // StrVec
+    rt.push_str("declare ptr @grace_strvec_new()\n")
+    rt.push_str("declare ptr @grace_strvec_with_capacity(i64)\n")
+    rt.push_str("declare void @grace_strvec_push(ptr, ptr)\n")
+    rt.push_str("declare ptr @grace_strvec_get(ptr, i64)\n")
+    rt.push_str("declare void @grace_strvec_set(ptr, i64, ptr)\n")
+    rt.push_str("declare i64 @grace_strvec_len(ptr)\n")
+    rt.push_str("declare ptr @grace_strvec_pop(ptr)\n")
+    rt.push_str("declare void @grace_strvec_clear(ptr)\n")
+    rt.push_str("declare void @grace_strvec_sort(ptr)\n")
+    rt.push_str("declare ptr @grace_strvec_join(ptr, ptr)\n")
+
+    // StrMap
+    rt.push_str("declare ptr @grace_strmap_new()\n")
+    rt.push_str("declare ptr @grace_strmap_with_capacity(i64)\n")
+    rt.push_str("declare void @grace_strmap_insert(ptr, ptr, i64)\n")
+    rt.push_str("declare i64 @grace_strmap_get_or(ptr, ptr, i64)\n")
+    rt.push_str("declare i64 @grace_strmap_contains(ptr, ptr)\n")
+    rt.push_str("declare i64 @grace_strmap_remove(ptr, ptr)\n")
+    rt.push_str("declare i64 @grace_strmap_len(ptr)\n")
+    rt.push_str("declare void @grace_strmap_clear(ptr)\n")
+
+    // Dict
+    rt.push_str("declare ptr @grace_dict_new()\n")
+    rt.push_str("declare ptr @grace_dict_with_capacity(i64)\n")
+    rt.push_str("declare void @grace_dict_set(ptr, ptr, ptr)\n")
+    rt.push_str("declare ptr @grace_dict_get(ptr, ptr)\n")
+    rt.push_str("declare ptr @grace_dict_get_or(ptr, ptr, ptr)\n")
+    rt.push_str("declare i64 @grace_dict_contains(ptr, ptr)\n")
+    rt.push_str("declare i64 @grace_dict_remove(ptr, ptr)\n")
+    rt.push_str("declare i64 @grace_dict_len(ptr)\n")
+    rt.push_str("declare void @grace_dict_clear(ptr)\n")
+
+    // HashSet, HashMap, BinaryHeap
+    rt.push_str("declare ptr @grace_set_new()\n")
+    rt.push_str("declare ptr @grace_set_with_capacity(i64)\n")
+    rt.push_str("declare i64 @grace_set_insert(ptr, i64)\n")
+    rt.push_str("declare i64 @grace_set_contains(ptr, i64)\n")
+    rt.push_str("declare i64 @grace_set_remove(ptr, i64)\n")
+    rt.push_str("declare i64 @grace_set_len(ptr)\n")
+    rt.push_str("declare void @grace_set_clear(ptr)\n")
+    rt.push_str("declare ptr @grace_map_new()\n")
+    rt.push_str("declare ptr @grace_map_with_capacity(i64)\n")
+    rt.push_str("declare void @grace_map_insert(ptr, i64, i64)\n")
+    rt.push_str("declare i64 @grace_map_get_or(ptr, i64, i64)\n")
+    rt.push_str("declare i64 @grace_map_contains(ptr, i64)\n")
+    rt.push_str("declare i64 @grace_map_remove(ptr, i64)\n")
+    rt.push_str("declare i64 @grace_map_len(ptr)\n")
+    rt.push_str("declare void @grace_map_clear(ptr)\n")
+    rt.push_str("declare ptr @grace_heap_new()\n")
+    rt.push_str("declare ptr @grace_heap_with_capacity(i64)\n")
+    rt.push_str("declare void @grace_heap_push(ptr, i64)\n")
+    rt.push_str("declare i64 @grace_heap_pop(ptr)\n")
+    rt.push_str("declare i64 @grace_heap_len(ptr)\n")
+
+    // StringBuilder
+    rt.push_str("declare ptr @grace_sb_new()\n")
+    rt.push_str("declare ptr @grace_sb_with_capacity(i64)\n")
+    rt.push_str("declare void @grace_sb_push_str(ptr, ptr)\n")
+    rt.push_str("declare void @grace_sb_push_slice(ptr, ptr, i64, i64)\n")
+    rt.push_str("declare void @grace_sb_push_byte(ptr, i64)\n")
+    rt.push_str("declare void @grace_sb_push_i64(ptr, i64)\n")
+    rt.push_str("declare i64 @grace_sb_len(ptr)\n")
+    rt.push_str("declare void @grace_sb_clear(ptr)\n")
+    rt.push_str("declare ptr @grace_sb_finish(ptr)\n")
+
+    // JsonBuilder & JsonDoc
+    rt.push_str("declare ptr @grace_jb_new()\n")
+    rt.push_str("declare ptr @grace_jb_with_capacity(i64)\n")
+    rt.push_str("declare void @grace_jb_begin_obj(ptr)\n")
+    rt.push_str("declare void @grace_jb_end_obj(ptr)\n")
+    rt.push_str("declare void @grace_jb_begin_arr(ptr)\n")
+    rt.push_str("declare void @grace_jb_end_arr(ptr)\n")
+    rt.push_str("declare void @grace_jb_key(ptr, ptr)\n")
+    rt.push_str("declare void @grace_jb_kv_str(ptr, ptr, ptr)\n")
+    rt.push_str("declare void @grace_jb_kv_i64(ptr, ptr, i64)\n")
+    rt.push_str("declare void @grace_jb_kv_bool(ptr, ptr, i64)\n")
+    rt.push_str("declare void @grace_jb_kv_raw(ptr, ptr, ptr)\n")
+    rt.push_str("declare ptr @grace_jb_finish(ptr)\n")
+    rt.push_str("declare ptr @grace_json_parse(ptr)\n")
+    rt.push_str("declare i64 @grace_json_is_valid(ptr)\n")
+    rt.push_str("declare i64 @grace_json_get_i64(ptr, ptr)\n")
+    rt.push_str("declare ptr @grace_json_get_str(ptr, ptr)\n")
+    rt.push_str("declare i64 @grace_json_len(ptr)\n")
+
+    // str
+    rt.push_str("declare i64 @grace_str_len(ptr)\n")
+    rt.push_str("declare i64 @grace_str_eq(ptr, ptr)\n")
+    rt.push_str("declare i64 @grace_str_cmp(ptr, ptr)\n")
+    rt.push_str("declare i64 @grace_str_find(ptr, ptr)\n")
+    rt.push_str("declare i64 @grace_str_find_from(ptr, ptr, i64)\n")
+    rt.push_str("declare i64 @grace_str_rfind(ptr, ptr)\n")
+    rt.push_str("declare i64 @grace_str_starts_with(ptr, ptr)\n")
+    rt.push_str("declare i64 @grace_str_ends_with(ptr, ptr)\n")
+    rt.push_str("declare i64 @grace_str_parse_i64_or(ptr, i64)\n")
+    rt.push_str("declare i64 @grace_str_parse_f64_bits(ptr)\n")
+    rt.push_str("declare ptr @grace_str_trim(ptr)\n")
+    rt.push_str("declare ptr @grace_str_to_ascii_lower(ptr)\n")
+    rt.push_str("declare ptr @grace_str_to_ascii_upper(ptr)\n")
+    rt.push_str("declare ptr @grace_str_from_i64(i64)\n")
+    rt.push_str("declare i64 @grace_str_byte_at(ptr, i64)\n")
+    rt.push_str("declare ptr @grace_str_slice(ptr, i64, i64)\n")
+    rt.push_str("declare ptr @grace_str_concat(ptr, ptr)\n")
+    rt.push_str("declare ptr @grace_str_from_byte(i64)\n")
+    rt.push_str("declare ptr @grace_str_replace_all(ptr, ptr, ptr)\n")
+    rt.push_str("declare ptr @grace_str_split(ptr, ptr)\n")
+    rt.push_str("declare ptr @grace_str_lines(ptr)\n")
+
+    // fs
+    rt.push_str("declare ptr @grace_fs_read_text(ptr)\n")
+    rt.push_str("declare ptr @grace_fs_read_bytes(ptr)\n")
+    rt.push_str("declare i64 @grace_fs_write_text(ptr, ptr)\n")
+    rt.push_str("declare i64 @grace_fs_write_bytes(ptr, ptr)\n")
+    rt.push_str("declare i64 @grace_fs_exists(ptr)\n")
+    rt.push_str("declare i64 @grace_fs_file_size(ptr)\n")
+    rt.push_str("declare i64 @grace_fs_remove(ptr)\n")
+    rt.push_str("declare i64 @grace_fs_mkdir_all(ptr)\n")
+    rt.push_str("declare i64 @grace_fs_copy_file(ptr, ptr)\n")
+    rt.push_str("declare i64 @grace_fs_is_file(ptr)\n")
+    rt.push_str("declare i64 @grace_fs_is_dir(ptr)\n")
+    rt.push_str("declare i64 @grace_fs_mtime_sec(ptr)\n")
+    rt.push_str("declare i64 @grace_fs_rename(ptr, ptr)\n")
+    rt.push_str("declare i64 @grace_fs_hard_link(ptr, ptr)\n")
+    rt.push_str("declare i64 @grace_fs_chmod_exec(ptr)\n")
+    rt.push_str("declare ptr @grace_fs_path_parent(ptr)\n")
+    rt.push_str("declare ptr @grace_fs_path_stem(ptr)\n")
+    rt.push_str("declare ptr @grace_fs_path_join(ptr, ptr)\n")
+    rt.push_str("declare ptr @grace_fs_walk_dir(ptr)\n")
+    rt.push_str("declare ptr @grace_fs_abs_path(ptr)\n")
+
+    // sys, crypto, hash, enc, sort, time, web, http
+    rt.push_str("declare void @grace_sys_init_args(i32, ptr)\n")
+    rt.push_str("declare i64 @grace_sys_argc()\n")
+    rt.push_str("declare ptr @grace_sys_arg(i64)\n")
+    rt.push_str("declare ptr @grace_sys_env(ptr)\n")
+    rt.push_str("declare i64 @grace_sys_has_env(ptr)\n")
+    rt.push_str("declare i64 @grace_sys_pid()\n")
+    rt.push_str("declare ptr @grace_sys_arch()\n")
+    rt.push_str("declare ptr @grace_sys_os()\n")
+    rt.push_str("declare ptr @grace_sys_cwd()\n")
+    rt.push_str("declare ptr @grace_sys_temp_dir()\n")
+    rt.push_str("declare ptr @grace_sys_find_in_path(ptr)\n")
+    rt.push_str("declare i64 @grace_sys_exec_argv(ptr)\n")
+    rt.push_str("declare i64 @grace_sys_exec_capture(ptr)\n")
+    rt.push_str("declare i64 @grace_sys_exec_capture_stdin(ptr, ptr)\n")
+    rt.push_str("declare ptr @grace_sys_last_stdout()\n")
+    rt.push_str("declare ptr @grace_sys_last_stderr()\n")
+    rt.push_str("declare i64 @grace_sys_cpu_count()\n")
+    rt.push_str("declare i64 @grace_sys_exec_parallel(ptr, i64)\n")
+    rt.push_str("declare ptr @grace_sys_read_stdin_line()\n")
+    rt.push_str("declare i64 @grace_sys_stdin_eof()\n")
+    rt.push_str("declare ptr @grace_sys_read_stdin_bytes(i64)\n")
+    rt.push_str("declare void @grace_sys_exit(i64)\n")
+    rt.push_str("declare ptr @grace_crypto_sha256_str(ptr)\n")
+    rt.push_str("declare ptr @grace_crypto_sha256_bytes(ptr)\n")
+    rt.push_str("declare i64 @grace_hash_crc32c_bytes(ptr)\n")
+    rt.push_str("declare ptr @grace_enc_base64_encode_bytes(ptr)\n")
+    rt.push_str("declare ptr @grace_enc_base64_decode(ptr)\n")
+    rt.push_str("declare void @grace_sort_i64_asc(ptr)\n")
+    rt.push_str("declare i64 @grace_time_now_ns()\n")
+    rt.push_str("declare ptr @grace_web_escape_html(ptr)\n")
+    rt.push_str("declare ptr @grace_web_escape_attr(ptr)\n")
+    rt.push_str("declare ptr @grace_web_minify_css(ptr)\n")
+    rt.push_str("declare ptr @grace_web_markdown_to_html(ptr)\n")
+    rt.push_str("declare i64 @grace_http_serve_dir(i64, ptr)\n\n")
+
+    // Compact i64-ABI inline helpers for Vec/Bytes indexing & str.contains
+    rt.push_str("define internal i64 @gr_vec_get(i64 %v, i64 %i) {\n  %vp = inttoptr i64 %v to ptr\n  %dp = load ptr, ptr %vp\n  %ep = getelementptr inbounds i64, ptr %dp, i64 %i\n  %x = load i64, ptr %ep\n  ret i64 %x\n}\n")
+    rt.push_str("define internal void @gr_vec_set(i64 %v, i64 %i, i64 %x) {\n  %vp = inttoptr i64 %v to ptr\n  %dp = load ptr, ptr %vp\n  %ep = getelementptr inbounds i64, ptr %dp, i64 %i\n  store i64 %x, ptr %ep\n  ret void\n}\n")
+    rt.push_str("define internal i64 @gr_bytes_get(i64 %b, i64 %i) {\n  %bp = inttoptr i64 %b to ptr\n  %dp = load ptr, ptr %bp\n  %ep = getelementptr inbounds i8, ptr %dp, i64 %i\n  %x = load i8, ptr %ep\n  %r = zext i8 %x to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal void @gr_bytes_set(i64 %b, i64 %i, i64 %x) {\n  %bp = inttoptr i64 %b to ptr\n  %dp = load ptr, ptr %bp\n  %ep = getelementptr inbounds i8, ptr %dp, i64 %i\n  %t = trunc i64 %x to i8\n  store i8 %t, ptr %ep\n  ret void\n}\n")
+    rt.push_str("define internal i64 @gr_str_contains(ptr %a, ptr %b) {\n  %idx = call i64 @grace_str_find(ptr %a, ptr %b)\n  %ok = icmp sge i64 %idx, 0\n  %r = zext i1 %ok to i64\n  ret i64 %r\n}\n\n")
+    0
+}

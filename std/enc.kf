@@ -1,4 +1,70 @@
-//! std.enc — AVX2 Base64 (with QTT Last-Use Drop) & Hex Codecs + Existential Codec Witness
-pub fn base64_encode_bytes(b: Bytes) -> str { enc.base64_encode_bytes(b) }
-pub fn base64_decode(s: str) -> Bytes { enc.base64_decode(s) }
-pub fn hex_encode_bytes(b: Bytes) -> str { enc.hex_encode_bytes(b) }
+//! std.enc — Pure-Kampfer Hex & Base64 Codecs
+
+pub fn enc_hex_nibble(v: i64) -> i64 {
+    if v < 10 { return 48 + v }
+    87 + v
+}
+
+pub fn enc_hex_val(c: i64) -> i64 {
+    if c >= 48 && c <= 57 { return c - 48 }
+    if c >= 97 && c <= 102 { return c - 87 }
+    if c >= 65 && c <= 70 { return c - 55 }
+    -1
+}
+
+pub fn enc_hex_encode(b: Bytes) -> str {
+    let n = b.len()
+    let sb = StrBuf.new()
+    var i: i64 = 0
+    while i < n {
+        let v = b[dep.bounds(i, n)]
+        sb.push_byte(enc_hex_nibble((v >> 4) & 15))
+        sb.push_byte(enc_hex_nibble(v & 15))
+        i += 1
+    }
+    sb.to_str()
+}
+
+pub fn enc_hex_decode(s: str) -> Bytes {
+    let n = str.len(s)
+    let out_len = n / 2
+    let out = Bytes.zeroed(out_len)
+    var i: i64 = 0
+    while i < out_len {
+        let hi = enc_hex_val(str.byte_at(s, i * 2))
+        let lo = enc_hex_val(str.byte_at(s, i * 2 + 1))
+        if hi >= 0 && lo >= 0 {
+            out[dep.bounds(i, out_len)] = (hi << 4) | lo
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn enc_b64_char(v: i64) -> i64 {
+    if v < 26 { return 65 + v }
+    if v < 52 { return 97 + (v - 26) }
+    if v < 62 { return 48 + (v - 52) }
+    if v == 62 { return 43 }
+    47
+}
+
+pub fn enc_base64_encode_pure(b: Bytes) -> str {
+    let n = b.len()
+    let sb = StrBuf.new()
+    var i: i64 = 0
+    while i < n {
+        let b0 = b[dep.bounds(i, n)]
+        var b1: i64 = 0
+        var b2: i64 = 0
+        if i + 1 < n { b1 = b[dep.bounds(i + 1, n)] }
+        if i + 2 < n { b2 = b[dep.bounds(i + 2, n)] }
+        let triple = (b0 << 16) | (b1 << 8) | b2
+        sb.push_byte(enc_b64_char((triple >> 18) & 63))
+        sb.push_byte(enc_b64_char((triple >> 12) & 63))
+        if i + 1 < n { sb.push_byte(enc_b64_char((triple >> 6) & 63)) } else { sb.push_byte(61) }
+        if i + 2 < n { sb.push_byte(enc_b64_char(triple & 63)) } else { sb.push_byte(61) }
+        i += 3
+    }
+    sb.to_str()
+}

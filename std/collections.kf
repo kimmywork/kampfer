@@ -1,6 +1,6 @@
-//! std.collections — Dependent-Length Vec[N], Fastrange SwissTable HashMap, 4-ary BinaryHeap
-//! Includes Existential Iterator witness helpers (exist.pack(container, tag)).
-pub fn sum_i64(v: Vec) -> i64 {
+//! std.collections — Pure-Kampfer Vec Algorithms & Existential Iterator Witnesses
+
+pub fn collections_sum_i64(v: Vec) -> i64 {
     let n = v.len()
     var i: i64 = 0
     var s: i64 = 0
@@ -11,5 +11,41 @@ pub fn sum_i64(v: Vec) -> i64 {
     s
 }
 
-pub fn iter_vec(v: Vec) -> i64 { exist.pack(v, 1) }
-pub fn iter_bytes(b: Bytes) -> i64 { exist.pack(b, 2) }
+pub fn collections_min_i64(v: Vec) -> i64 {
+    let n = v.len()
+    if n == 0 { return 0 }
+    var m: i64 = v[0]
+    var i: i64 = 1
+    while i < n {
+        let x = v[dep.bounds(i, n)]
+        if x < m { m = x }
+        i += 1
+    }
+    m
+}
+
+pub fn collections_max_i64(v: Vec) -> i64 {
+    let n = v.len()
+    if n == 0 { return 0 }
+    var m: i64 = v[0]
+    var i: i64 = 1
+    while i < n {
+        let x = v[dep.bounds(i, n)]
+        if x > m { m = x }
+        i += 1
+    }
+    m
+}
+
+pub fn collections_contains(v: Vec, target: i64) -> i64 {
+    let n = v.len()
+    var i: i64 = 0
+    while i < n {
+        if v[dep.bounds(i, n)] == target { return 1 }
+        i += 1
+    }
+    0
+}
+
+pub fn collections_iter_vec(v: Vec) -> i64 { exist.pack(v, 1) }
+pub fn collections_iter_bytes(b: Bytes) -> i64 { exist.pack(b, 2) }

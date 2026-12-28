@@ -1,3 +1,28 @@
-//! std.crypto — Hardware SHA-NI SHA-256 & Constant-Time Byte Comparison
-pub fn sha256_bytes(b: Bytes) -> str { crypto.sha256_bytes(b) }
-pub fn ct_eq_bytes(a: Bytes, b: Bytes) -> i64 { crypto.ct_eq_bytes(a, b) }
+//! std.crypto — Pure-Kampfer Constant-Time Utilities & XOR Stream Cipher
+
+pub fn crypto_ct_eq_str(a: str, b: str) -> i64 {
+    let na = str.len(a)
+    let nb = str.len(b)
+    if na != nb { return 0 }
+    var diff: i64 = 0
+    var i: i64 = 0
+    while i < na {
+        diff = diff | (str.byte_at(a, i) ^ str.byte_at(b, i))
+        i += 1
+    }
+    if diff == 0 { return 1 }
+    0
+}
+
+pub fn crypto_xor_bytes(data: Bytes, key: Bytes) -> i64 {
+    let n = data.len()
+    let kn = key.len()
+    if kn == 0 { return 0 }
+    var i: i64 = 0
+    while i < n {
+        let ki = i % kn
+        data[dep.bounds(i, n)] = data[dep.bounds(i, n)] ^ key[dep.bounds(ki, kn)]
+        i += 1
+    }
+    0
+}

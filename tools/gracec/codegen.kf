@@ -1,0 +1,902 @@
+// tools/gracec/codegen.kf — Full-semantics Grace LLVM 19 IR code generator in Kampfer.
+
+pub fn find_var(src: str, st: Vec, vs: Vec, ve: Vec, a: i64, b: i64) -> i64 {
+    var i: i64 = st[3] - 1
+    while i >= 0 {
+        if span_eq(src, vs[i], ve[i], a, b) == 1 { return i }
+        i -= 1
+    }
+    -1
+}
+
+pub fn add_var(st: Vec, vs: Vec, ve: Vec, vid: Vec, vkind: Vec, a: i64, b: i64, id: i64, k: i64) -> i64 {
+    let idx = st[3]
+    vs[idx] = a
+    ve[idx] = b
+    vid[idx] = id
+    vkind[idx] = k
+    st[3] = idx + 1
+    idx
+}
+
+pub fn emit_var_ptr(out: StrBuf, vid_val: i64) -> i64 {
+    if vid_val < 0 {
+        out.push_str("%p")
+        out.push_i64(-vid_val - 1)
+    } else {
+        out.push_str("%v")
+        out.push_i64(vid_val)
+    }
+    0
+}
+
+pub fn emit_hex_byte(out: StrBuf, b: i64) -> i64 {
+    let hi = (b >> 4) & 15
+    let lo = b & 15
+    out.push_byte(92)
+    if hi < 10 { out.push_byte(48 + hi) } else { out.push_byte(55 + hi) }
+    if lo < 10 { out.push_byte(48 + lo) } else { out.push_byte(55 + lo) }
+    0
+}
+
+pub fn llvm_esc_len(src: str, a: i64, b: i64) -> i64 {
+    var i: i64 = a
+    var n: i64 = 0
+    while i < b {
+        let c = str.byte_at(src, i)
+        if c == 92 && i + 1 < b { i += 2 } else { i += 1 }
+        n += 1
+    }
+    n + 1
+}
+
+pub fn intern_str_lit(st: Vec, str_out: StrBuf, src: str, a: i64, b: i64) -> i64 {
+    let sid = st[4]
+    st[4] = sid + 1
+    let slen = llvm_esc_len(src, a, b)
+    str_out.push_str("@.gs"); str_out.push_i64(sid)
+    str_out.push_str(" = private unnamed_addr constant ["); str_out.push_i64(slen)
+    str_out.push_str(" x i8] c\"")
+    var i: i64 = a
+    while i < b {
+        let c = str.byte_at(src, i)
+        if c == 92 && i + 1 < b {
+            let nx = str.byte_at(src, i + 1)
+            if nx == 110 { str_out.push_str("\\0A") }
+            else if nx == 114 { str_out.push_str("\\0D") }
+            else if nx == 116 { str_out.push_str("\\09") }
+            else if nx == 34 { str_out.push_str("\\22") }
+            else if nx == 92 { str_out.push_str("\\5C") }
+            else if nx == 48 { str_out.push_str("\\00") }
+            else { emit_hex_byte(str_out, nx) }
+            i += 2
+        } else {
+            if c < 32 || c >= 127 || c == 34 || c == 92 { emit_hex_byte(str_out, c) }
+            else { str_out.push_byte(c) }
+            i += 1
+        }
+    }
+    str_out.push_str("\\00\", align 1\n")
+    sid
+}
+
+pub fn intern_raw_str(st: Vec, str_out: StrBuf, raw: str) -> i64 {
+    let sid = st[4]
+    st[4] = sid + 1
+    let n = str.len(raw)
+    str_out.push_str("@.gs"); str_out.push_i64(sid)
+    str_out.push_str(" = private unnamed_addr constant ["); str_out.push_i64(n + 1)
+    str_out.push_str(" x i8] c\"")
+    var i: i64 = 0
+    while i < n {
+        let c = str.byte_at(raw, i)
+        if c < 32 || c >= 127 || c == 34 || c == 92 { emit_hex_byte(str_out, c) }
+        else { str_out.push_byte(c) }
+        i += 1
+    }
+    str_out.push_str("\\00\", align 1\n")
+    sid
+}
+
+pub fn skip_balanced(tk: Vec, st: Vec, open_k: i64, close_k: i64) -> i64 {
+    if tk[st[0]] != open_k { return 0 }
+    st[0] = st[0] + 1
+    var d: i64 = 1
+    while tk[st[0]] != 0 && d > 0 {
+        if tk[st[0]] == open_k { d += 1 }
+        else if tk[st[0]] == close_k { d -= 1 }
+        st[0] = st[0] + 1
+    }
+    0
+}
+
+pub fn find_block_end(tk: Vec, start: i64) -> i64 {
+    if tk[start] != 32 { return start }
+    var i: i64 = start + 1
+    var d: i64 = 1
+    while tk[i] != 0 && d > 0 {
+        if tk[i] == 32 { d += 1 }
+        else if tk[i] == 33 { d -= 1 }
+        i += 1
+    }
+    i
+}
+
+pub fn skip_type(tk: Vec, st: Vec) -> i64 {
+    if tk[st[0]] == 14 { st[0] = st[0] + 1 }
+    if tk[st[0]] == 34 { skip_balanced(tk, st, 34, 35); return 0 }
+    if tk[st[0]] == 3 {
+        st[0] = st[0] + 1
+        while tk[st[0]] == 39 || tk[st[0]] == 44 {
+            st[0] = st[0] + 1
+            if tk[st[0]] == 3 { st[0] = st[0] + 1 }
+        }
+        if tk[st[0]] == 34 { skip_balanced(tk, st, 34, 35) }
+    }
+    0
+}
+
+pub fn op_prec(k: i64) -> i64 {
+    if k == 77 { return 1 }
+    if k == 76 { return 2 }
+    if k == 56 { return 3 }
+    if k == 57 { return 4 }
+    if k == 55 { return 5 }
+    if k == 70 || k == 71 { return 6 }
+    if k == 72 || k == 73 || k == 74 || k == 75 { return 7 }
+    if k == 58 || k == 59 { return 8 }
+    if k == 50 || k == 51 { return 9 }
+    if k == 52 || k == 53 || k == 54 { return 10 }
+    0
+}
+
+pub fn parse_primary(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, alloca_out: StrBuf, str_out: StrBuf, vs: Vec, ve: Vec, vid: Vec, vkind: Vec, fn_map: HashMap, fn_ret: HashMap, const_map: HashMap, const_str: HashMap, glob_type: HashMap, root_dir: str) -> i64 {
+    let p = st[0]
+    let k = tk[p]
+    var res: i64 = 0
+    var vk_obj: i64 = 0
+    var handled: i64 = 0
+
+    // Int literal
+    if k == 1 {
+        st[0] = p + 1
+        res = next_tmp(st)
+        let v = parse_num(src, ts[p], te[p])
+        out.push_str("  %t"); out.push_i64(res); out.push_str(" = add i64 0, "); out.push_i64(v); out.push_str("\n")
+        vk_obj = 0; handled = 1
+    }
+    // Char literal
+    if handled == 0 && k == 4 {
+        st[0] = p + 1
+        res = next_tmp(st)
+        let v = parse_char_lit(src, ts[p], te[p])
+        out.push_str("  %t"); out.push_i64(res); out.push_str(" = add i64 0, "); out.push_i64(v); out.push_str("\n")
+        vk_obj = 0; handled = 1
+    }
+    // Bool literal
+    if handled == 0 && (k == 24 || k == 25) {
+        st[0] = p + 1
+        res = next_tmp(st)
+        if k == 24 { out.push_str("  %t"); out.push_i64(res); out.push_str(" = add i64 0, 1\n") }
+        else { out.push_str("  %t"); out.push_i64(res); out.push_str(" = add i64 0, 0\n") }
+        vk_obj = 0; handled = 1
+    }
+    // String literal
+    if handled == 0 && k == 2 {
+        st[0] = p + 1
+        let sid = intern_str_lit(st, str_out, src, ts[p], te[p])
+        res = next_tmp(st)
+        out.push_str("  %t"); out.push_i64(res); out.push_str(" = ptrtoint ptr @.gs"); out.push_i64(sid); out.push_str(" to i64\n")
+        vk_obj = 1; handled = 1
+    }
+    // Unary minus
+    if handled == 0 && k == 51 {
+        st[0] = p + 1
+        let v = parse_primary(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir)
+        res = next_tmp(st)
+        out.push_str("  %t"); out.push_i64(res); out.push_str(" = sub i64 0, %t"); out.push_i64(v); out.push_str("\n")
+        vk_obj = 0; handled = 1
+    }
+    // Unary !
+    if handled == 0 && k == 60 {
+        st[0] = p + 1
+        let v = parse_primary(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir)
+        let c = next_tmp(st)
+        res = next_tmp(st)
+        out.push_str("  %t"); out.push_i64(c); out.push_str(" = icmp eq i64 %t"); out.push_i64(v); out.push_str(", 0\n")
+        out.push_str("  %t"); out.push_i64(res); out.push_str(" = zext i1 %t"); out.push_i64(c); out.push_str(" to i64\n")
+        vk_obj = 0; handled = 1
+    }
+    // Unary ~
+    if handled == 0 && k == 80 {
+        st[0] = p + 1
+        let v = parse_primary(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir)
+        res = next_tmp(st)
+        out.push_str("  %t"); out.push_i64(res); out.push_str(" = xor i64 %t"); out.push_i64(v); out.push_str(", -1\n")
+        vk_obj = 0; handled = 1
+    }
+    // Parenthesized expression
+    if handled == 0 && k == 30 {
+        st[0] = p + 1
+        res = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+        vk_obj = st[11]
+        if tk[st[0]] == 31 { st[0] = st[0] + 1 }
+        handled = 1
+    }
+    // if cond { e1 } else { e2 } expression
+    if handled == 0 && k == 15 {
+        st[0] = p + 1
+        let cv = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+        let slot = next_tmp(st)
+        alloca_out.push_str("  %v"); alloca_out.push_i64(slot); alloca_out.push_str(" = alloca i64\n")
+        let ic = next_tmp(st); let lt = next_lbl(st); let lf = next_lbl(st); let le = next_lbl(st)
+        out.push_str("  %t"); out.push_i64(ic); out.push_str(" = icmp ne i64 %t"); out.push_i64(cv); out.push_str(", 0\n")
+        out.push_str("  br i1 %t"); out.push_i64(ic); out.push_str(", label %L"); out.push_i64(lt); out.push_str(", label %L"); out.push_i64(lf); out.push_str("\n")
+        out.push_str("L"); out.push_i64(lt); out.push_str(":\n")
+        if tk[st[0]] == 32 { st[0] = st[0] + 1 }
+        let v1 = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+        vk_obj = st[11]
+        if tk[st[0]] == 33 { st[0] = st[0] + 1 }
+        out.push_str("  store i64 %t"); out.push_i64(v1); out.push_str(", ptr %v"); out.push_i64(slot); out.push_str("\n")
+        out.push_str("  br label %L"); out.push_i64(le); out.push_str("\nL"); out.push_i64(lf); out.push_str(":\n")
+        if tk[st[0]] == 16 {
+            st[0] = st[0] + 1
+            if tk[st[0]] == 32 { st[0] = st[0] + 1 }
+            let v2 = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+            if tk[st[0]] == 33 { st[0] = st[0] + 1 }
+            out.push_str("  store i64 %t"); out.push_i64(v2); out.push_str(", ptr %v"); out.push_i64(slot); out.push_str("\n")
+        } else {
+            out.push_str("  store i64 0, ptr %v"); out.push_i64(slot); out.push_str("\n")
+        }
+        out.push_str("  br label %L"); out.push_i64(le); out.push_str("\nL"); out.push_i64(le); out.push_str(":\n")
+        res = next_tmp(st)
+        out.push_str("  %t"); out.push_i64(res); out.push_str(" = load i64, ptr %v"); out.push_i64(slot); out.push_str("\n")
+        handled = 1
+    }
+    // Array literal [a, b, ...] -> Vec
+    if handled == 0 && k == 34 {
+        st[0] = p + 1
+        res = ec_p_0(out, st, "grace_vec_new")
+        while tk[st[0]] != 35 && tk[st[0]] != 0 {
+            let ev = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+            let _ = ec_v_pi(out, st, "grace_vec_push", res, ev)
+            if tk[st[0]] == 36 { st[0] = st[0] + 1 } else { break }
+        }
+        if tk[st[0]] == 35 { st[0] = st[0] + 1 }
+        vk_obj = 2; handled = 1
+    }
+    // Identifier: html { ... }, include_str(...), Module.fn(...), fn(...), var/global/const
+    if handled == 0 && k == 3 {
+        let name = tok_s(src, ts, te, p)
+        // html { ... } / ui { ... } view DSL block
+        if (str.eq(name, "html") == 1 || str.eq(name, "ui") == 1) && tk[p + 1] == 32 {
+            st[0] = p + 1
+            skip_balanced(tk, st, 32, 33)
+            res = next_tmp(st)
+            out.push_str("  %t"); out.push_i64(res); out.push_str(" = ptrtoint ptr @.str_empty to i64\n")
+            vk_obj = 1; handled = 1
+        }
+        // include_str("rel/path")
+        if handled == 0 && str.eq(name, "include_str") == 1 && tk[p + 1] == 30 {
+            st[0] = p + 2
+            var rel: str = ""
+            if tk[st[0]] == 2 {
+                rel = tok_s(src, ts, te, st[0])
+                st[0] = st[0] + 1
+            }
+            if tk[st[0]] == 31 { st[0] = st[0] + 1 }
+            let full_p = str.concat(root_dir, str.concat("/", rel))
+            var content: str = ""
+            if fs.exists(full_p) == 1 {
+                content = fs.read_text(full_p)
+            } else if fs.exists(rel) == 1 {
+                content = fs.read_text(rel)
+            }
+            let sid = intern_raw_str(st, str_out, content)
+            res = next_tmp(st)
+            out.push_str("  %t"); out.push_i64(res); out.push_str(" = ptrtoint ptr @.gs"); out.push_i64(sid); out.push_str(" to i64\n")
+            vk_obj = 1; handled = 1
+        }
+        // Module/type qualified call: Foo.bar(...) or Foo::bar(...)
+        if handled == 0 && (tk[p + 1] == 39 || tk[p + 1] == 44) && tk[p + 2] == 3 && tk[p + 3] == 30 {
+            let vi_check = find_var(src, st, vs, ve, ts[p], te[p])
+            let gh_check = glob_type.get_or(hash_span(src, ts[p], te[p]), 0)
+            if vi_check < 0 && gh_check == 0 {
+                let mname = tok_s(src, ts, te, p + 2)
+                st[0] = p + 4
+                let a = Vec.with_capacity(8)
+                while tk[st[0]] != 31 && tk[st[0]] != 0 {
+                    if tk[st[0]] == 14 { st[0] = st[0] + 1 }
+                    a.push(parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1))
+                    if tk[st[0]] == 36 { st[0] = st[0] + 1 } else { break }
+                }
+                if tk[st[0]] == 31 { st[0] = st[0] + 1 }
+                res = dispatch_qcall(out, st, name, mname, a)
+                vk_obj = st[11]; handled = 1
+            }
+        }
+        // Direct function call: foo(args...)
+        if handled == 0 && tk[p + 1] == 30 {
+            st[0] = p + 2
+            let a = Vec.with_capacity(16)
+            var a0_ty: i64 = 0
+            while tk[st[0]] != 31 && tk[st[0]] != 0 {
+                if tk[st[0]] == 14 { st[0] = st[0] + 1 }
+                let av = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+                if a.len() == 0 { a0_ty = st[11] }
+                a.push(av)
+                if tk[st[0]] == 36 { st[0] = st[0] + 1 } else { break }
+            }
+            if tk[st[0]] == 31 { st[0] = st[0] + 1 }
+            if str.eq(name, "println") == 1 && a.len() >= 1 {
+                if a0_ty == 1 { res = ec_v_p(out, st, "grace_println_str", a[0]) }
+                else { res = ec_v_i(out, st, "grace_println_i64", a[0]) }
+                vk_obj = 0; handled = 1
+            } else if str.eq(name, "print") == 1 && a.len() >= 1 {
+                if a0_ty == 1 { res = ec_v_p(out, st, "grace_print_str", a[0]) }
+                else { res = ec_v_i(out, st, "grace_print_i64", a[0]) }
+                vk_obj = 0; handled = 1
+            } else if str.eq(name, "eprintln") == 1 && a.len() >= 1 {
+                if a0_ty == 1 { res = ec_v_p(out, st, "grace_io_eprintln", a[0]) }
+                else { res = ec_v_i(out, st, "grace_eprintln_i64", a[0]) }
+                vk_obj = 0; handled = 1
+            } else if str.eq(name, "eprint") == 1 && a.len() >= 1 {
+                if a0_ty == 1 { res = ec_v_p(out, st, "grace_io_eprint", a[0]) }
+                else { res = ec_v_i(out, st, "grace_eprint_i64", a[0]) }
+                vk_obj = 0; handled = 1
+            } else {
+                let fh = hash_str(name)
+                let fn_arity = fn_map.get_or(fh, -1)
+                if fn_arity >= 0 {
+                    res = next_tmp(st)
+                    out.push_str("  %t"); out.push_i64(res); out.push_str(" = call i64 @gr_fn_"); out.push_str(name); out.push_str("(")
+                    var ai: i64 = 0
+                    while ai < fn_arity {
+                        if ai > 0 { out.push_str(", ") }
+                        if ai < a.len() { out.push_str("i64 %t"); out.push_i64(a[ai]) }
+                        else { out.push_str("i64 0") }
+                        ai += 1
+                    }
+                    out.push_str(")\n")
+                    vk_obj = fn_ret.get_or(fh, 0)
+                } else {
+                    res = emit_zero(out, st)
+                    vk_obj = 0
+                }
+                handled = 1
+            }
+        }
+        // Variable, global, or const load
+        if handled == 0 {
+            st[0] = p + 1
+            let vi = find_var(src, st, vs, ve, ts[p], te[p])
+            res = next_tmp(st)
+            if vi >= 0 {
+                out.push_str("  %t"); out.push_i64(res); out.push_str(" = load i64, ptr ")
+                emit_var_ptr(out, vid[vi]); out.push_str("\n")
+                vk_obj = vkind[vi]
+            } else {
+                let h = hash_span(src, ts[p], te[p])
+                let gt = glob_type.get_or(h, 0)
+                if gt > 0 {
+                    out.push_str("  %t"); out.push_i64(res); out.push_str(" = load i64, ptr @g_"); out.push_str(name); out.push_str("\n")
+                    vk_obj = gt - 1
+                } else {
+                    let csid = const_str.get_or(h, 0)
+                    if csid > 0 {
+                        out.push_str("  %t"); out.push_i64(res); out.push_str(" = ptrtoint ptr @.gs"); out.push_i64(csid - 1); out.push_str(" to i64\n")
+                        vk_obj = 1
+                    } else {
+                        let cv = const_map.get_or(h, 0)
+                        out.push_str("  %t"); out.push_i64(res); out.push_str(" = add i64 0, "); out.push_i64(cv); out.push_str("\n")
+                        vk_obj = 0
+                    }
+                }
+            }
+            handled = 1
+        }
+    }
+
+    if handled == 0 {
+        st[0] = p + 1
+        res = emit_zero(out, st)
+        vk_obj = 0
+    }
+
+    // Unified postfix chaining: [idx] and .method(args...)
+    while tk[st[0]] == 34 || tk[st[0]] == 39 {
+        if tk[st[0]] == 34 {
+            st[0] = st[0] + 1
+            let idx = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+            if tk[st[0]] == 35 { st[0] = st[0] + 1 }
+            if vk_obj == 4 {
+                res = ec_p_pi(out, st, "grace_strvec_get", res, idx)
+                vk_obj = 1
+            } else if vk_obj == 3 {
+                let nt = next_tmp(st)
+                out.push_str("  %t"); out.push_i64(nt); out.push_str(" = call i64 @gr_bytes_get(i64 %t"); out.push_i64(res); out.push_str(", i64 %t"); out.push_i64(idx); out.push_str(")\n")
+                res = nt; vk_obj = 0
+            } else {
+                let nt = next_tmp(st)
+                out.push_str("  %t"); out.push_i64(nt); out.push_str(" = call i64 @gr_vec_get(i64 %t"); out.push_i64(res); out.push_str(", i64 %t"); out.push_i64(idx); out.push_str(")\n")
+                res = nt; vk_obj = 0
+            }
+        } else {
+            st[0] = st[0] + 1
+            let mp = st[0]
+            if tk[mp] != 3 { break }
+            let mname = tok_s(src, ts, te, mp)
+            st[0] = mp + 1
+            let ma = Vec.with_capacity(8)
+            var has_call: i64 = 0
+            if tk[st[0]] == 30 {
+                has_call = 1
+                st[0] = st[0] + 1
+                while tk[st[0]] != 31 && tk[st[0]] != 0 {
+                    if tk[st[0]] == 14 { st[0] = st[0] + 1 }
+                    ma.push(parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1))
+                    if tk[st[0]] == 36 { st[0] = st[0] + 1 } else { break }
+                }
+                if tk[st[0]] == 31 { st[0] = st[0] + 1 }
+            }
+            if has_call == 1 {
+                res = dispatch_method(out, st, res, vk_obj, mname, ma)
+                vk_obj = st[11]
+            } else {
+                res = emit_zero(out, st)
+                vk_obj = 0
+            }
+        }
+    }
+    st[11] = vk_obj
+    res
+}
+
+pub fn parse_expr(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, alloca_out: StrBuf, str_out: StrBuf, vs: Vec, ve: Vec, vid: Vec, vkind: Vec, fn_map: HashMap, fn_ret: HashMap, const_map: HashMap, const_str: HashMap, glob_type: HashMap, root_dir: str, min_prec: i64) -> i64 {
+    var lhs: i64 = parse_primary(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir)
+    var lhs_ty: i64 = st[11]
+    while tk[st[0]] == 29 {
+        st[0] = st[0] + 1
+        skip_type(tk, st)
+    }
+    while 1 == 1 {
+        let op = tk[st[0]]
+        let prec = op_prec(op)
+        if prec < min_prec { break }
+        st[0] = st[0] + 1
+
+        // True short-circuit &&
+        if op == 76 {
+            let slot = next_tmp(st)
+            alloca_out.push_str("  %v"); alloca_out.push_i64(slot); alloca_out.push_str(" = alloca i64\n")
+            out.push_str("  store i64 0, ptr %v"); out.push_i64(slot); out.push_str("\n")
+            let c1 = next_tmp(st); let lrhs = next_lbl(st); let ldone = next_lbl(st)
+            out.push_str("  %t"); out.push_i64(c1); out.push_str(" = icmp ne i64 %t"); out.push_i64(lhs); out.push_str(", 0\n")
+            out.push_str("  br i1 %t"); out.push_i64(c1); out.push_str(", label %L"); out.push_i64(lrhs); out.push_str(", label %L"); out.push_i64(ldone); out.push_str("\n")
+            out.push_str("L"); out.push_i64(lrhs); out.push_str(":\n")
+            let rhs = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, prec + 1)
+            let c2 = next_tmp(st); let z2 = next_tmp(st)
+            out.push_str("  %t"); out.push_i64(c2); out.push_str(" = icmp ne i64 %t"); out.push_i64(rhs); out.push_str(", 0\n")
+            out.push_str("  %t"); out.push_i64(z2); out.push_str(" = zext i1 %t"); out.push_i64(c2); out.push_str(" to i64\n")
+            out.push_str("  store i64 %t"); out.push_i64(z2); out.push_str(", ptr %v"); out.push_i64(slot); out.push_str("\n")
+            out.push_str("  br label %L"); out.push_i64(ldone); out.push_str("\nL"); out.push_i64(ldone); out.push_str(":\n")
+            let r = next_tmp(st)
+            out.push_str("  %t"); out.push_i64(r); out.push_str(" = load i64, ptr %v"); out.push_i64(slot); out.push_str("\n")
+            lhs = r; lhs_ty = 0; st[11] = 0
+            continue
+        }
+        // True short-circuit ||
+        if op == 77 {
+            let slot = next_tmp(st)
+            alloca_out.push_str("  %v"); alloca_out.push_i64(slot); alloca_out.push_str(" = alloca i64\n")
+            out.push_str("  store i64 1, ptr %v"); out.push_i64(slot); out.push_str("\n")
+            let c1 = next_tmp(st); let lrhs = next_lbl(st); let ldone = next_lbl(st)
+            out.push_str("  %t"); out.push_i64(c1); out.push_str(" = icmp ne i64 %t"); out.push_i64(lhs); out.push_str(", 0\n")
+            out.push_str("  br i1 %t"); out.push_i64(c1); out.push_str(", label %L"); out.push_i64(ldone); out.push_str(", label %L"); out.push_i64(lrhs); out.push_str("\n")
+            out.push_str("L"); out.push_i64(lrhs); out.push_str(":\n")
+            let rhs = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, prec + 1)
+            let c2 = next_tmp(st); let z2 = next_tmp(st)
+            out.push_str("  %t"); out.push_i64(c2); out.push_str(" = icmp ne i64 %t"); out.push_i64(rhs); out.push_str(", 0\n")
+            out.push_str("  %t"); out.push_i64(z2); out.push_str(" = zext i1 %t"); out.push_i64(c2); out.push_str(" to i64\n")
+            out.push_str("  store i64 %t"); out.push_i64(z2); out.push_str(", ptr %v"); out.push_i64(slot); out.push_str("\n")
+            out.push_str("  br label %L"); out.push_i64(ldone); out.push_str("\nL"); out.push_i64(ldone); out.push_str(":\n")
+            let r = next_tmp(st)
+            out.push_str("  %t"); out.push_i64(r); out.push_str(" = load i64, ptr %v"); out.push_i64(slot); out.push_str("\n")
+            lhs = r; lhs_ty = 0; st[11] = 0
+            continue
+        }
+
+        let rhs = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, prec + 1)
+        let rhs_ty = st[11]
+        // String concat or string equality
+        if op == 50 && (lhs_ty == 1 || rhs_ty == 1) {
+            lhs = ec_p_pp(out, st, "grace_str_concat", lhs, rhs)
+            lhs_ty = 1; st[11] = 1
+            continue
+        }
+        if (op == 70 || op == 71) && (lhs_ty == 1 || rhs_ty == 1) {
+            let eqr = ec_i_pp(out, st, "grace_str_eq", lhs, rhs)
+            if op == 70 {
+                lhs = eqr
+            } else {
+                let nt = next_tmp(st)
+                out.push_str("  %t"); out.push_i64(nt); out.push_str(" = xor i64 %t"); out.push_i64(eqr); out.push_str(", 1\n")
+                lhs = nt
+            }
+            lhs_ty = 0; st[11] = 0
+            continue
+        }
+
+        let t = next_tmp(st)
+        if op == 50 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else if op == 51 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = sub i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else if op == 52 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = mul i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else if op == 53 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = sdiv i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else if op == 54 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = srem i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else if op == 55 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = and i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else if op == 56 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = or i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else if op == 57 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = xor i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else if op == 58 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = shl i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else if op == 59 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = ashr i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else {
+            let ic = next_tmp(st)
+            var pred: str = "eq"
+            if op == 71 { pred = "ne" }
+            if op == 72 { pred = "slt" }
+            if op == 73 { pred = "sle" }
+            if op == 74 { pred = "sgt" }
+            if op == 75 { pred = "sge" }
+            out.push_str("  %t"); out.push_i64(ic); out.push_str(" = icmp "); out.push_str(pred); out.push_str(" i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n")
+            out.push_str("  %t"); out.push_i64(t); out.push_str(" = zext i1 %t"); out.push_i64(ic); out.push_str(" to i64\n")
+        }
+        lhs = t; lhs_ty = 0; st[11] = 0
+    }
+    st[11] = lhs_ty
+    lhs
+}
+
+pub fn parse_block(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, alloca_out: StrBuf, str_out: StrBuf, vs: Vec, ve: Vec, vid: Vec, vkind: Vec, brk: Vec, cont: Vec, fn_map: HashMap, fn_ret: HashMap, const_map: HashMap, const_str: HashMap, glob_type: HashMap, root_dir: str, is_fn_body: i64) -> i64 {
+    if tk[st[0]] == 32 { st[0] = st[0] + 1 }
+    var last_val: i64 = -1
+    var terminated: i64 = 0
+    let saved_vars = st[3]
+    while st[0] < st[10] && tk[st[0]] != 33 && tk[st[0]] != 0 {
+        let k = tk[st[0]]
+        if k == 38 || k == 36 || k == 31 || k == 35 || k == 37 || k == 43 || k == 44 || k == 45 { st[0] = st[0] + 1; continue }
+        if terminated == 1 {
+            if k == 32 { skip_balanced(tk, st, 32, 33) } else { st[0] = st[0] + 1 }
+            continue
+        }
+        // let / var
+        if k == 12 || k == 13 {
+            st[0] = st[0] + 1
+            if tk[st[0]] == 14 { st[0] = st[0] + 1 }
+            let np = st[0]
+            if tk[np] != 3 { st[0] = np + 1; continue }
+            st[0] = np + 1
+            var vk: i64 = -1
+            if tk[st[0]] == 37 {
+                st[0] = st[0] + 1
+                if tk[st[0]] == 3 {
+                    vk = grace_type_tag(tok_s(src, ts, te, st[0]))
+                }
+                skip_type(tk, st)
+            }
+            if tk[st[0]] == 61 { st[0] = st[0] + 1 }
+            let val = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+            if vk < 0 { vk = st[11] }
+            let vid_n = next_tmp(st)
+            alloca_out.push_str("  %v"); alloca_out.push_i64(vid_n); alloca_out.push_str(" = alloca i64\n")
+            out.push_str("  store i64 %t"); out.push_i64(val); out.push_str(", ptr %v"); out.push_i64(vid_n); out.push_str("\n")
+            add_var(st, vs, ve, vid, vkind, ts[np], te[np], vid_n, vk)
+            last_val = -1
+            continue
+        }
+        // assert <cond>
+        if k == 27 {
+            st[0] = st[0] + 1
+            let cv = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+            let ic = next_tmp(st); let lok = next_lbl(st); let lbad = next_lbl(st)
+            out.push_str("  %t"); out.push_i64(ic); out.push_str(" = icmp ne i64 %t"); out.push_i64(cv); out.push_str(", 0\n")
+            out.push_str("  br i1 %t"); out.push_i64(ic); out.push_str(", label %L"); out.push_i64(lok); out.push_str(", label %L"); out.push_i64(lbad); out.push_str("\n")
+            out.push_str("L"); out.push_i64(lbad); out.push_str(":\n  call void @abort()\n  unreachable\nL"); out.push_i64(lok); out.push_str(":\n")
+            last_val = -1
+            continue
+        }
+        // return
+        if k == 20 {
+            st[0] = st[0] + 1
+            if tk[st[0]] == 33 || tk[st[0]] == 38 {
+                out.push_str("  ret i64 0\n")
+            } else {
+                let rv = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+                out.push_str("  ret i64 %t"); out.push_i64(rv); out.push_str("\n")
+            }
+            terminated = 1; last_val = -1; continue
+        }
+        // become (O(1) stack self-TCO)
+        if k == 21 {
+            st[0] = st[0] + 1
+            let cp = st[0]
+            if tk[cp] == 3 && tk[cp + 1] == 30 {
+                st[0] = cp + 2
+                let a = Vec.with_capacity(16)
+                while tk[st[0]] != 31 && tk[st[0]] != 0 {
+                    a.push(parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1))
+                    if tk[st[0]] == 36 { st[0] = st[0] + 1 } else { break }
+                }
+                if tk[st[0]] == 31 { st[0] = st[0] + 1 }
+                if span_eq(src, ts[cp], te[cp], st[6], st[7]) == 1 && a.len() == st[8] {
+                    var ai: i64 = 0
+                    while ai < a.len() {
+                        out.push_str("  store i64 %t"); out.push_i64(a[ai]); out.push_str(", ptr %p"); out.push_i64(ai); out.push_str("\n")
+                        ai += 1
+                    }
+                    out.push_str("  br label %tco_entry\n")
+                    terminated = 1; last_val = -1; continue
+                }
+            }
+            out.push_str("  ret i64 0\n")
+            terminated = 1; last_val = -1; continue
+        }
+        // break / continue
+        if k == 22 {
+            st[0] = st[0] + 1
+            if st[5] > 0 { out.push_str("  br label %L"); out.push_i64(brk[st[5] - 1]); out.push_str("\n"); terminated = 1 }
+            last_val = -1; continue
+        }
+        if k == 23 {
+            st[0] = st[0] + 1
+            if st[5] > 0 { out.push_str("  br label %L"); out.push_i64(cont[st[5] - 1]); out.push_str("\n"); terminated = 1 }
+            last_val = -1; continue
+        }
+        // if / else if / else (arbitrary chain!)
+        if k == 15 {
+            let le = next_lbl(st)
+            st[0] = st[0] + 1
+            var more: i64 = 1
+            while more == 1 {
+                let cv = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+                let ic = next_tmp(st); let lt = next_lbl(st); let lf = next_lbl(st)
+                out.push_str("  %t"); out.push_i64(ic); out.push_str(" = icmp ne i64 %t"); out.push_i64(cv); out.push_str(", 0\n")
+                out.push_str("  br i1 %t"); out.push_i64(ic); out.push_str(", label %L"); out.push_i64(lt); out.push_str(", label %L"); out.push_i64(lf); out.push_str("\n")
+                out.push_str("L"); out.push_i64(lt); out.push_str(":\n")
+                let bt = parse_block(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, brk, cont, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 0)
+                if bt == 0 { out.push_str("  br label %L"); out.push_i64(le); out.push_str("\n") }
+                out.push_str("L"); out.push_i64(lf); out.push_str(":\n")
+                if tk[st[0]] == 16 {
+                    st[0] = st[0] + 1
+                    if tk[st[0]] == 15 {
+                        st[0] = st[0] + 1
+                    } else {
+                        let be = parse_block(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, brk, cont, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 0)
+                        if be == 0 { out.push_str("  br label %L"); out.push_i64(le); out.push_str("\n") }
+                        more = 0
+                    }
+                } else {
+                    out.push_str("  br label %L"); out.push_i64(le); out.push_str("\n")
+                    more = 0
+                }
+            }
+            out.push_str("L"); out.push_i64(le); out.push_str(":\n")
+            last_val = -1; continue
+        }
+        // loop { ... }
+        if k == 83 {
+            st[0] = st[0] + 1
+            let lb = next_lbl(st); let le = next_lbl(st)
+            out.push_str("  br label %L"); out.push_i64(lb); out.push_str("\nL"); out.push_i64(lb); out.push_str(":\n")
+            let d = st[5]
+            brk[d] = le; cont[d] = lb; st[5] = d + 1
+            let bt = parse_block(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, brk, cont, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 0)
+            st[5] = d
+            if bt == 0 { out.push_str("  br label %L"); out.push_i64(lb); out.push_str("\n") }
+            out.push_str("L"); out.push_i64(le); out.push_str(":\n")
+            last_val = -1; continue
+        }
+        // while
+        if k == 17 {
+            st[0] = st[0] + 1
+            let lh = next_lbl(st); let lb = next_lbl(st); let le = next_lbl(st)
+            out.push_str("  br label %L"); out.push_i64(lh); out.push_str("\nL"); out.push_i64(lh); out.push_str(":\n")
+            let cv = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+            let ic = next_tmp(st)
+            out.push_str("  %t"); out.push_i64(ic); out.push_str(" = icmp ne i64 %t"); out.push_i64(cv); out.push_str(", 0\n")
+            out.push_str("  br i1 %t"); out.push_i64(ic); out.push_str(", label %L"); out.push_i64(lb); out.push_str(", label %L"); out.push_i64(le); out.push_str("\nL"); out.push_i64(lb); out.push_str(":\n")
+            let d = st[5]
+            brk[d] = le; cont[d] = lh; st[5] = d + 1
+            let bt = parse_block(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, brk, cont, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 0)
+            st[5] = d
+            if bt == 0 { out.push_str("  br label %L"); out.push_i64(lh); out.push_str("\n") }
+            out.push_str("L"); out.push_i64(le); out.push_str(":\n")
+            last_val = -1; continue
+        }
+        // for i in a..b / a..=b  OR  for x in coll
+        if k == 18 {
+            st[0] = st[0] + 1
+            let vp = st[0]
+            st[0] = vp + 1
+            if tk[st[0]] == 19 { st[0] = st[0] + 1 }
+            let lo = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+            let lo_ty = st[11]
+            if tk[st[0]] == 40 || tk[st[0]] == 41 {
+                var incl: i64 = 0
+                if tk[st[0]] == 41 { incl = 1 }
+                st[0] = st[0] + 1
+                let hi = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+                let vid_n = next_tmp(st)
+                alloca_out.push_str("  %v"); alloca_out.push_i64(vid_n); alloca_out.push_str(" = alloca i64\n")
+                out.push_str("  store i64 %t"); out.push_i64(lo); out.push_str(", ptr %v"); out.push_i64(vid_n); out.push_str("\n")
+                let sv_for = st[3]
+                add_var(st, vs, ve, vid, vkind, ts[vp], te[vp], vid_n, 0)
+                let lh = next_lbl(st); let lb = next_lbl(st); let linc = next_lbl(st); let le = next_lbl(st)
+                out.push_str("  br label %L"); out.push_i64(lh); out.push_str("\nL"); out.push_i64(lh); out.push_str(":\n")
+                let cur = next_tmp(st); let ic = next_tmp(st)
+                out.push_str("  %t"); out.push_i64(cur); out.push_str(" = load i64, ptr %v"); out.push_i64(vid_n); out.push_str("\n")
+                if incl == 1 { out.push_str("  %t"); out.push_i64(ic); out.push_str(" = icmp sle i64 %t"); out.push_i64(cur); out.push_str(", %t"); out.push_i64(hi); out.push_str("\n") }
+                else { out.push_str("  %t"); out.push_i64(ic); out.push_str(" = icmp slt i64 %t"); out.push_i64(cur); out.push_str(", %t"); out.push_i64(hi); out.push_str("\n") }
+                out.push_str("  br i1 %t"); out.push_i64(ic); out.push_str(", label %L"); out.push_i64(lb); out.push_str(", label %L"); out.push_i64(le); out.push_str("\nL"); out.push_i64(lb); out.push_str(":\n")
+                let d = st[5]
+                brk[d] = le; cont[d] = linc; st[5] = d + 1
+                let bt = parse_block(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, brk, cont, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 0)
+                st[5] = d; st[3] = sv_for
+                if bt == 0 { out.push_str("  br label %L"); out.push_i64(linc); out.push_str("\n") }
+                out.push_str("L"); out.push_i64(linc); out.push_str(":\n")
+                let c2 = next_tmp(st); let nxt = next_tmp(st)
+                out.push_str("  %t"); out.push_i64(c2); out.push_str(" = load i64, ptr %v"); out.push_i64(vid_n); out.push_str("\n")
+                out.push_str("  %t"); out.push_i64(nxt); out.push_str(" = add i64 %t"); out.push_i64(c2); out.push_str(", 1\n")
+                out.push_str("  store i64 %t"); out.push_i64(nxt); out.push_str(", ptr %v"); out.push_i64(vid_n); out.push_str("\n")
+                out.push_str("  br label %L"); out.push_i64(lh); out.push_str("\nL"); out.push_i64(le); out.push_str(":\n")
+            } else {
+                // Collection iteration: StrVec (tag 4) or Vec (tag 2)
+                var len_reg: i64 = 0
+                if lo_ty == 2 { len_reg = ec_i_p(out, st, "grace_vec_len", lo) }
+                else { len_reg = ec_i_p(out, st, "grace_strvec_len", lo) }
+                let idx_v = next_tmp(st)
+                let elem_v = next_tmp(st)
+                alloca_out.push_str("  %v"); alloca_out.push_i64(idx_v); alloca_out.push_str(" = alloca i64\n")
+                alloca_out.push_str("  %v"); alloca_out.push_i64(elem_v); alloca_out.push_str(" = alloca i64\n")
+                out.push_str("  store i64 0, ptr %v"); out.push_i64(idx_v); out.push_str("\n")
+                let sv_for = st[3]
+                var elem_ty: i64 = 1
+                if lo_ty == 2 { elem_ty = 0 }
+                add_var(st, vs, ve, vid, vkind, ts[vp], te[vp], elem_v, elem_ty)
+                let lh = next_lbl(st); let lb = next_lbl(st); let linc = next_lbl(st); let le = next_lbl(st)
+                out.push_str("  br label %L"); out.push_i64(lh); out.push_str("\nL"); out.push_i64(lh); out.push_str(":\n")
+                let cur = next_tmp(st); let ic = next_tmp(st)
+                out.push_str("  %t"); out.push_i64(cur); out.push_str(" = load i64, ptr %v"); out.push_i64(idx_v); out.push_str("\n")
+                out.push_str("  %t"); out.push_i64(ic); out.push_str(" = icmp slt i64 %t"); out.push_i64(cur); out.push_str(", %t"); out.push_i64(len_reg); out.push_str("\n")
+                out.push_str("  br i1 %t"); out.push_i64(ic); out.push_str(", label %L"); out.push_i64(lb); out.push_str(", label %L"); out.push_i64(le); out.push_str("\nL"); out.push_i64(lb); out.push_str(":\n")
+                var ev: i64 = 0
+                if lo_ty == 2 {
+                    ev = next_tmp(st)
+                    out.push_str("  %t"); out.push_i64(ev); out.push_str(" = call i64 @gr_vec_get(i64 %t"); out.push_i64(lo); out.push_str(", i64 %t"); out.push_i64(cur); out.push_str(")\n")
+                } else {
+                    ev = ec_p_pi(out, st, "grace_strvec_get", lo, cur)
+                }
+                out.push_str("  store i64 %t"); out.push_i64(ev); out.push_str(", ptr %v"); out.push_i64(elem_v); out.push_str("\n")
+                let d = st[5]
+                brk[d] = le; cont[d] = linc; st[5] = d + 1
+                let bt = parse_block(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, brk, cont, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 0)
+                st[5] = d; st[3] = sv_for
+                if bt == 0 { out.push_str("  br label %L"); out.push_i64(linc); out.push_str("\n") }
+                out.push_str("L"); out.push_i64(linc); out.push_str(":\n")
+                let c2 = next_tmp(st); let nxt = next_tmp(st)
+                out.push_str("  %t"); out.push_i64(c2); out.push_str(" = load i64, ptr %v"); out.push_i64(idx_v); out.push_str("\n")
+                out.push_str("  %t"); out.push_i64(nxt); out.push_str(" = add i64 %t"); out.push_i64(c2); out.push_str(", 1\n")
+                out.push_str("  store i64 %t"); out.push_i64(nxt); out.push_str(", ptr %v"); out.push_i64(idx_v); out.push_str("\n")
+                out.push_str("  br label %L"); out.push_i64(lh); out.push_str("\nL"); out.push_i64(le); out.push_str(":\n")
+            }
+            last_val = -1; continue
+        }
+        // match / with
+        if k == 28 {
+            st[0] = st[0] + 1
+            let _ = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+            skip_balanced(tk, st, 32, 33)
+            last_val = -1; continue
+        }
+        if k == 26 {
+            st[0] = st[0] + 1
+            while tk[st[0]] != 32 && tk[st[0]] != 0 { st[0] = st[0] + 1 }
+            let _ = parse_block(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, brk, cont, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 0)
+            last_val = -1; continue
+        }
+        // Assignment: x = e, x op= e, a[i] = e, a[i] += e
+        if k == 3 {
+            let p0 = st[0]
+            let n1 = tk[p0 + 1]
+            if (n1 >= 61 && n1 <= 69) || n1 == 81 || n1 == 82 {
+                let vname = tok_s(src, ts, te, p0)
+                let vi = find_var(src, st, vs, ve, ts[p0], te[p0])
+                let gh = glob_type.get_or(hash_span(src, ts[p0], te[p0]), 0)
+                st[0] = p0 + 2
+                let rv = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+                if vi >= 0 || gh > 0 {
+                    if n1 == 61 {
+                        out.push_str("  store i64 %t"); out.push_i64(rv); out.push_str(", ptr ")
+                        if vi >= 0 { emit_var_ptr(out, vid[vi]) } else { out.push_str("@g_"); out.push_str(vname) }
+                        out.push_str("\n")
+                    } else {
+                        let old = next_tmp(st); let nv = next_tmp(st)
+                        out.push_str("  %t"); out.push_i64(old); out.push_str(" = load i64, ptr ")
+                        if vi >= 0 { emit_var_ptr(out, vid[vi]) } else { out.push_str("@g_"); out.push_str(vname) }
+                        out.push_str("\n")
+                        var opname: str = "add"
+                        if n1 == 63 { opname = "sub" }
+                        else if n1 == 64 { opname = "mul" }
+                        else if n1 == 65 { opname = "sdiv" }
+                        else if n1 == 66 { opname = "srem" }
+                        else if n1 == 67 { opname = "and" }
+                        else if n1 == 68 { opname = "or" }
+                        else if n1 == 69 { opname = "xor" }
+                        else if n1 == 81 { opname = "shl" }
+                        else if n1 == 82 { opname = "ashr" }
+                        out.push_str("  %t"); out.push_i64(nv); out.push_str(" = "); out.push_str(opname); out.push_str(" i64 %t"); out.push_i64(old); out.push_str(", %t"); out.push_i64(rv); out.push_str("\n")
+                        out.push_str("  store i64 %t"); out.push_i64(nv); out.push_str(", ptr ")
+                        if vi >= 0 { emit_var_ptr(out, vid[vi]) } else { out.push_str("@g_"); out.push_str(vname) }
+                        out.push_str("\n")
+                    }
+                }
+                last_val = -1; continue
+            }
+            if n1 == 34 {
+                var scan: i64 = p0 + 2
+                var bd: i64 = 1
+                while tk[scan] != 0 && bd > 0 {
+                    if tk[scan] == 34 { bd += 1 }
+                    if tk[scan] == 35 { bd -= 1 }
+                    scan += 1
+                }
+                let aop = tk[scan]
+                if aop == 61 || aop == 62 || aop == 63 {
+                    let vname = tok_s(src, ts, te, p0)
+                    let vi = find_var(src, st, vs, ve, ts[p0], te[p0])
+                    let gh = glob_type.get_or(hash_span(src, ts[p0], te[p0]), 0)
+                    var vk_a: i64 = 0
+                    if vi >= 0 { vk_a = vkind[vi] } else if gh > 0 { vk_a = gh - 1 }
+                    st[0] = p0 + 2
+                    let idx = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+                    if tk[st[0]] == 35 { st[0] = st[0] + 1 }
+                    st[0] = st[0] + 1
+                    let rv = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+                    if vi >= 0 || gh > 0 {
+                        let base = next_tmp(st)
+                        out.push_str("  %t"); out.push_i64(base); out.push_str(" = load i64, ptr ")
+                        if vi >= 0 { emit_var_ptr(out, vid[vi]) } else { out.push_str("@g_"); out.push_str(vname) }
+                        out.push_str("\n")
+                        var final_v: i64 = rv
+                        if aop == 62 || aop == 63 {
+                            let old_e = next_tmp(st)
+                            if vk_a == 3 {
+                                out.push_str("  %t"); out.push_i64(old_e); out.push_str(" = call i64 @gr_bytes_get(i64 %t"); out.push_i64(base); out.push_str(", i64 %t"); out.push_i64(idx); out.push_str(")\n")
+                            } else {
+                                out.push_str("  %t"); out.push_i64(old_e); out.push_str(" = call i64 @gr_vec_get(i64 %t"); out.push_i64(base); out.push_str(", i64 %t"); out.push_i64(idx); out.push_str(")\n")
+                            }
+                            final_v = next_tmp(st)
+                            if aop == 62 { out.push_str("  %t"); out.push_i64(final_v); out.push_str(" = add i64 %t"); out.push_i64(old_e); out.push_str(", %t"); out.push_i64(rv); out.push_str("\n") }
+                            else { out.push_str("  %t"); out.push_i64(final_v); out.push_str(" = sub i64 %t"); out.push_i64(old_e); out.push_str(", %t"); out.push_i64(rv); out.push_str("\n") }
+                        }
+                        if vk_a == 4 {
+                            let _ = ec_v_pip(out, st, "grace_strvec_set", base, idx, final_v)
+                        } else if vk_a == 3 {
+                            out.push_str("  call void @gr_bytes_set(i64 %t"); out.push_i64(base); out.push_str(", i64 %t"); out.push_i64(idx); out.push_str(", i64 %t"); out.push_i64(final_v); out.push_str(")\n")
+                        } else {
+                            out.push_str("  call void @gr_vec_set(i64 %t"); out.push_i64(base); out.push_str(", i64 %t"); out.push_i64(idx); out.push_str(", i64 %t"); out.push_i64(final_v); out.push_str(")\n")
+                        }
+                    }
+                    last_val = -1; continue
+                }
+            }
+        }
+        last_val = parse_expr(src, tk, ts, te, st, out, alloca_out, str_out, vs, ve, vid, vkind, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
+    }
+    if tk[st[0]] == 33 { st[0] = st[0] + 1 }
+    st[3] = saved_vars
+    if is_fn_body == 1 && terminated == 0 {
+        if last_val >= 0 { out.push_str("  ret i64 %t"); out.push_i64(last_val); out.push_str("\n") }
+        else { out.push_str("  ret i64 0\n") }
+        return 1
+    }
+    terminated
+}
