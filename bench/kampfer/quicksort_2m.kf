@@ -1,3 +1,6 @@
+// In-Place Quicksort + Verification on 2,000,000 i64 elements (16 MB working set).
+// Tests branchy random-access reads/writes, recursion, and memory compactness.
+
 pub fn qsort(mut a: Vec[i64], lo0: i64, hi0: i64) {
     var lo: i64 = lo0
     var hi: i64 = hi0
@@ -7,8 +10,12 @@ pub fn qsort(mut a: Vec[i64], lo0: i64, hi0: i64) {
         var i: i64 = lo
         var j: i64 = hi
         while i <= j {
-            while a[i] < pivot { i += 1 }
-            while a[j] > pivot { j -= 1 }
+            while a[i] < pivot {
+                i += 1
+            }
+            while a[j] > pivot {
+                j -= 1
+            }
             if i <= j {
                 let tmp: i64 = a[i]
                 a[i] = a[j]
@@ -18,10 +25,14 @@ pub fn qsort(mut a: Vec[i64], lo0: i64, hi0: i64) {
             }
         }
         if j - lo < hi - i {
-            if lo < j { qsort(mut a, lo, j) }
+            if lo < j {
+                qsort(mut a, lo, j)
+            }
             lo = i
         } else {
-            if i < hi { qsort(mut a, i, hi) }
+            if i < hi {
+                qsort(mut a, i, hi)
+            }
             hi = j
         }
     }
@@ -38,7 +49,9 @@ pub fn main() -> i64 {
     qsort(mut a, 0, n - 1)
     var checksum: i64 = 0
     for i in 0..a.len() {
-        if i > 0 && a[i - 1] > a[i] { return 2 }
+        if i > 0 && a[i - 1] > a[i] {
+            return 2
+        }
         checksum = (checksum * 31 + a[i]) & 2147483647
     }
     println(checksum)

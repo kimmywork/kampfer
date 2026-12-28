@@ -1,3 +1,5 @@
+// bench/grace/collatz.grace — Total Collatz steps for 1..=1_000_000
+
 pub fn collatz_steps(start: i64) -> i64 {
     var n = start
     var steps: i64 = 0

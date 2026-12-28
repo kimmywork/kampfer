@@ -1,0 +1,23 @@
+// std/wasm.kf — Kampfer 0.3.0 Wasm32 Linear Memory & Fixed-Point Math Helpers
+// Used by `--target wasm32` programs (e.g. games/starfox/starfox.kf).
+
+pub fn abs_i64(x: i64) -> i64 {
+    if x < 0 { return -x }
+    x
+}
+
+pub fn clamp_i64(x: i64, lo: i64, hi: i64) -> i64 {
+    if x < lo { return lo }
+    if x > hi { return hi }
+    x
+}
+
+pub fn min_i64(a: i64, b: i64) -> i64 {
+    if a < b { return a }
+    b
+}
+
+pub fn max_i64(a: i64, b: i64) -> i64 {
+    if a > b { return a }
+    b
+}

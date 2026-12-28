@@ -1,0 +1,16 @@
+// Track 3 Dynamic Runtime Benchmark: impossible to constant-fold (reads CLI argv at runtime)
+fn lcg_step(n: i64, state: i64) -> i64 {
+    if n == 0 {
+        return state
+    }
+    let next = (state * 1103515245 + 12345) & 2147483647
+    become lcg_step(n - 1, next)
+}
+
+pub fn main() -> i64 {
+    let iters = args.i64(0)
+    let seed = args.i64(1)
+    let res = lcg_step(iters, seed)
+    println(res)
+    return 0
+}

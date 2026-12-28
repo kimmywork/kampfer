@@ -1,0 +1,1109 @@
+// =========================================================================
+// Kampfer 0.3.0 Self-Hosting Compiler (compiler/kampfer.kf)
+// Written 100% in Kampfer. Compiles Kampfer source -> standalone LLVM 14 IR.
+// Bootstraps to a bit-for-bit Stage 1 == Stage 2 fixed point, archived as
+// bootstrap/kampfer.ll.gz and restorable directly via:
+//   gzip -dc bootstrap/kampfer.ll.gz | clang -x ir -O3 - -o kampfer
+// =========================================================================
+
+// Token kind constants:
+// 0=EOF, 1=INT, 2=STR, 3=IDENT
+// 10=pub, 11=fn, 12=let, 13=var, 14=mut, 15=if, 16=else, 17=while, 18=for, 19=in
+// 20=return, 21=become, 22=break, 23=continue, 24=true, 25=false, 26=with
+// 30=(, 31=), 32={, 33=}, 34=[, 35=], 36=,, 37=:, 38=;, 39=., 40=.., 41=..=, 42=->
+// 50=+, 51=-, 52=*, 53=/, 54=%, 55=&, 56=|, 57=^, 58=<<, 59=>>, 60=!
+// 61==, 62=+=, 63=-=, 64=*=
+// 70===, 71=!=, 72=<, 73=<=, 74=>, 75=>=, 76=&&, 77=||
+
+pub fn is_digit(b: i64) -> i64 {
+    if b >= 48 && b <= 57 { return 1 }
+    0
+}
+
+pub fn is_alpha(b: i64) -> i64 {
+    if (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 { return 1 }
+    0
+}
+
+pub fn kw_kind(s: str) -> i64 {
+    if str.eq(s, "pub") == 1 { return 10 }
+    if str.eq(s, "fn") == 1 { return 11 }
+    if str.eq(s, "let") == 1 { return 12 }
+    if str.eq(s, "var") == 1 { return 13 }
+    if str.eq(s, "mut") == 1 { return 14 }
+    if str.eq(s, "if") == 1 { return 15 }
+    if str.eq(s, "else") == 1 { return 16 }
+    if str.eq(s, "while") == 1 { return 17 }
+    if str.eq(s, "for") == 1 { return 18 }
+    if str.eq(s, "in") == 1 { return 19 }
+    if str.eq(s, "return") == 1 { return 20 }
+    if str.eq(s, "become") == 1 { return 21 }
+    if str.eq(s, "break") == 1 { return 22 }
+    if str.eq(s, "continue") == 1 { return 23 }
+    if str.eq(s, "true") == 1 { return 24 }
+    if str.eq(s, "false") == 1 { return 25 }
+    if str.eq(s, "with") == 1 { return 26 }
+    3
+}
+
+pub fn lex_all(src: str, tk: Vec, ts: Vec, te: Vec) -> i64 {
+    let n = str.len(src)
+    var i: i64 = 0
+    while i < n {
+        let b = str.byte_at(src, i)
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            i += 1
+            continue
+        }
+        if b == 47 && i + 1 < n && str.byte_at(src, i + 1) == 47 {
+            i += 2
+            while i < n && str.byte_at(src, i) != 10 { i += 1 }
+            continue
+        }
+        if is_digit(b) == 1 {
+            let st = i
+            while i < n && (is_digit(str.byte_at(src, i)) == 1 || str.byte_at(src, i) == 95) {
+                i += 1
+            }
+            tk.push(1)
+            ts.push(st)
+            te.push(i)
+            continue
+        }
+        if is_alpha(b) == 1 {
+            let st = i
+            while i < n && (is_alpha(str.byte_at(src, i)) == 1 || is_digit(str.byte_at(src, i)) == 1) {
+                i += 1
+            }
+            let w = str.slice(src, st, i)
+            tk.push(kw_kind(w))
+            ts.push(st)
+            te.push(i)
+            continue
+        }
+        if b == 34 {
+            i += 1
+            let st = i
+            while i < n && str.byte_at(src, i) != 34 {
+                if str.byte_at(src, i) == 92 && i + 1 < n { i += 2 } else { i += 1 }
+            }
+            tk.push(2)
+            ts.push(st)
+            te.push(i)
+            if i < n { i += 1 }
+            continue
+        }
+        let st = i
+        let b2 = 0
+        var nb: i64 = 0
+        if i + 1 < n { nb = str.byte_at(src, i + 1) }
+        if b == 45 && nb == 62 { tk.push(42); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 46 && nb == 46 {
+            if i + 2 < n && str.byte_at(src, i + 2) == 61 {
+                tk.push(41); ts.push(st); te.push(i + 3); i += 3; continue
+            }
+            tk.push(40); ts.push(st); te.push(i + 2); i += 2; continue
+        }
+        if b == 61 && nb == 61 { tk.push(70); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 33 && nb == 61 { tk.push(71); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 60 && nb == 61 { tk.push(73); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 62 && nb == 61 { tk.push(75); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 60 && nb == 60 { tk.push(58); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 62 && nb == 62 { tk.push(59); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 38 && nb == 38 { tk.push(76); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 124 && nb == 124 { tk.push(77); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 43 && nb == 61 { tk.push(62); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 45 && nb == 61 { tk.push(63); ts.push(st); te.push(i + 2); i += 2; continue }
+        if b == 42 && nb == 61 { tk.push(64); ts.push(st); te.push(i + 2); i += 2; continue }
+
+        var k: i64 = 0
+        if b == 40 { k = 30 }
+        if b == 41 { k = 31 }
+        if b == 123 { k = 32 }
+        if b == 125 { k = 33 }
+        if b == 91 { k = 34 }
+        if b == 93 { k = 35 }
+        if b == 44 { k = 36 }
+        if b == 58 { k = 37 }
+        if b == 59 { k = 38 }
+        if b == 46 { k = 39 }
+        if b == 43 { k = 50 }
+        if b == 45 { k = 51 }
+        if b == 42 { k = 52 }
+        if b == 47 { k = 53 }
+        if b == 37 { k = 54 }
+        if b == 38 { k = 55 }
+        if b == 124 { k = 56 }
+        if b == 94 { k = 57 }
+        if b == 33 { k = 60 }
+        if b == 61 { k = 61 }
+        if b == 60 { k = 72 }
+        if b == 62 { k = 74 }
+        tk.push(k)
+        ts.push(st)
+        te.push(i + 1)
+        i += 1
+    }
+    tk.push(0)
+    ts.push(n)
+    te.push(n)
+    tk.len()
+}
+
+// =========================================================================
+// Compiler State Vector Indices:
+//   st[0] = pos
+//   st[1] = tmp_id
+//   st[2] = lbl_id
+//   st[3] = var_count
+//   st[4] = str_count
+//   st[5] = loop_depth
+//   st[6] = cur_fn_s
+//   st[7] = cur_fn_e
+//   st[8] = cur_fn_params
+// =========================================================================
+
+pub fn next_tmp(st: Vec) -> i64 {
+    let t = st[1] + 1
+    st[1] = t
+    t
+}
+
+pub fn next_lbl(st: Vec) -> i64 {
+    let l = st[2] + 1
+    st[2] = l
+    l
+}
+
+pub fn tok_str(src: str, ts: Vec, te: Vec, idx: i64) -> str {
+    str.slice(src, ts[idx], te[idx])
+}
+
+pub fn parse_int_lit(src: str, a: i64, b: i64) -> i64 {
+    var acc: i64 = 0
+    var i: i64 = a
+    while i < b {
+        let ch = str.byte_at(src, i)
+        if ch >= 48 && ch <= 57 {
+            acc = acc * 10 + (ch - 48)
+        }
+        i += 1
+    }
+    acc
+}
+
+pub fn span_eq(src: str, a0: i64, a1: i64, b0: i64, b1: i64) -> i64 {
+    if (a1 - a0) != (b1 - b0) { return 0 }
+    let len = a1 - a0
+    var i: i64 = 0
+    while i < len {
+        if str.byte_at(src, a0 + i) != str.byte_at(src, b0 + i) { return 0 }
+        i += 1
+    }
+    1
+}
+
+pub fn find_var(src: str, st: Vec, vs: Vec, ve: Vec, a: i64, b: i64) -> i64 {
+    var i: i64 = st[3] - 1
+    while i >= 0 {
+        if span_eq(src, vs[i], ve[i], a, b) == 1 { return i }
+        i -= 1
+    }
+    -1
+}
+
+pub fn add_var(st: Vec, vs: Vec, ve: Vec, vid: Vec, vkind: Vec, a: i64, b: i64, id: i64, k: i64) -> i64 {
+    let idx = st[3]
+    vs[idx] = a
+    ve[idx] = b
+    vid[idx] = id
+    vkind[idx] = k
+    st[3] = idx + 1
+    idx
+}
+
+pub fn emit_var_ptr(out: StrBuf, vid_val: i64) -> i64 {
+    if vid_val < 0 {
+        out.push_str("%p")
+        out.push_i64(-vid_val - 1)
+    } else {
+        out.push_str("%v")
+        out.push_i64(vid_val)
+    }
+    0
+}
+
+pub fn llvm_escaped_len(src: str, a: i64, b: i64) -> i64 {
+    var n: i64 = 0
+    var i: i64 = a
+    while i < b {
+        let ch = str.byte_at(src, i)
+        if ch == 92 && i + 1 < b {
+            let nx = str.byte_at(src, i + 1)
+            if nx == 110 || nx == 116 || nx == 114 || nx == 34 || nx == 92 {
+                i += 2
+                n += 1
+                continue
+            }
+        }
+        i += 1
+        n += 1
+    }
+    n + 1
+}
+
+pub fn emit_hex_byte(out: StrBuf, b: i64) -> i64 {
+    let hi = (b >> 4) & 15
+    let lo = b & 15
+    out.push_byte(92)
+    if hi < 10 { out.push_byte(48 + hi) } else { out.push_byte(55 + hi) }
+    if lo < 10 { out.push_byte(48 + lo) } else { out.push_byte(55 + lo) }
+    0
+}
+
+pub fn emit_str_const(str_out: StrBuf, src: str, a: i64, b: i64, sid: i64) -> i64 {
+    let slen = llvm_escaped_len(src, a, b)
+    str_out.push_str("@.str.")
+    str_out.push_i64(sid)
+    str_out.push_str(" = private unnamed_addr constant [")
+    str_out.push_i64(slen)
+    str_out.push_str(" x i8] c\"")
+    var i: i64 = a
+    while i < b {
+        let ch = str.byte_at(src, i)
+        if ch == 92 && i + 1 < b {
+            let nx = str.byte_at(src, i + 1)
+            if nx == 110 { str_out.push_str("\\0A"); i += 2; continue }
+            if nx == 116 { str_out.push_str("\\09"); i += 2; continue }
+            if nx == 114 { str_out.push_str("\\0D"); i += 2; continue }
+            if nx == 34 { str_out.push_str("\\22"); i += 2; continue }
+            if nx == 92 { str_out.push_str("\\5C"); i += 2; continue }
+        }
+        if ch < 32 || ch >= 127 || ch == 34 || ch == 92 {
+            emit_hex_byte(str_out, ch)
+        } else {
+            str_out.push_byte(ch)
+        }
+        i += 1
+    }
+    str_out.push_str("\\00\"\n")
+    slen
+}
+
+pub fn intern_str(st: Vec, str_out: StrBuf, src: str, a: i64, b: i64, ss: Vec, se: Vec, sl: Vec) -> i64 {
+    let cnt = st[4]
+    var i: i64 = 0
+    while i < cnt {
+        if span_eq(src, ss[i], se[i], a, b) == 1 { return i }
+        i += 1
+    }
+    let slen = emit_str_const(str_out, src, a, b, cnt)
+    ss[cnt] = a
+    se[cnt] = b
+    sl[cnt] = slen
+    st[4] = cnt + 1
+    cnt
+}
+
+pub fn skip_type(tk: Vec, st: Vec) -> i64 {
+    if tk[st[0]] == 55 { st[0] = st[0] + 1 }
+    if tk[st[0]] == 14 { st[0] = st[0] + 1 }
+    if tk[st[0]] == 3 { st[0] = st[0] + 1 }
+    if tk[st[0]] == 34 {
+        st[0] = st[0] + 1
+        while tk[st[0]] != 35 && tk[st[0]] != 0 { st[0] = st[0] + 1 }
+        if tk[st[0]] == 35 { st[0] = st[0] + 1 }
+    }
+    0
+}
+
+pub fn op_prec(k: i64) -> i64 {
+    if k == 77 { return 1 }
+    if k == 76 { return 2 }
+    if k == 56 { return 3 }
+    if k == 57 { return 4 }
+    if k == 55 { return 5 }
+    if k == 70 || k == 71 { return 6 }
+    if k == 72 || k == 73 || k == 74 || k == 75 { return 7 }
+    if k == 58 || k == 59 { return 8 }
+    if k == 50 || k == 51 { return 9 }
+    if k == 52 || k == 53 || k == 54 { return 10 }
+    0
+}
+
+pub fn parse_primary(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, str_out: StrBuf, vs: Vec, ve: Vec, vid: Vec, vkind: Vec, ss: Vec, se: Vec, sl: Vec) -> i64 {
+    let p = st[0]
+    let k = tk[p]
+    if k == 1 {
+        let v = parse_int_lit(src, ts[p], te[p])
+        st[0] = p + 1
+        let t = next_tmp(st)
+        out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 0, "); out.push_i64(v); out.push_str("\n")
+        return t
+    }
+    if k == 24 || k == 25 {
+        st[0] = p + 1
+        let t = next_tmp(st)
+        out.push_str("  %t"); out.push_i64(t)
+        if k == 24 { out.push_str(" = add i64 0, 1\n") } else { out.push_str(" = add i64 0, 0\n") }
+        return t
+    }
+    if k == 2 {
+        st[0] = p + 1
+        let sid = intern_str(st, str_out, src, ts[p], te[p], ss, se, sl)
+        let slen = sl[sid]
+        let pt = next_tmp(st)
+        let t = next_tmp(st)
+        out.push_str("  %t"); out.push_i64(pt); out.push_str(" = getelementptr inbounds [")
+        out.push_i64(slen); out.push_str(" x i8], ["); out.push_i64(slen)
+        out.push_str(" x i8]* @.str."); out.push_i64(sid); out.push_str(", i64 0, i64 0\n")
+        out.push_str("  %t"); out.push_i64(t); out.push_str(" = ptrtoint i8* %t"); out.push_i64(pt); out.push_str(" to i64\n")
+        return t
+    }
+    if k == 30 {
+        st[0] = p + 1
+        let t = parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1)
+        if tk[st[0]] == 31 { st[0] = st[0] + 1 }
+        return t
+    }
+    if k == 51 || k == 60 {
+        st[0] = p + 1
+        let x = parse_primary(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl)
+        let t = next_tmp(st)
+        if k == 51 {
+            out.push_str("  %t"); out.push_i64(t); out.push_str(" = sub i64 0, %t"); out.push_i64(x); out.push_str("\n")
+        } else {
+            let c = next_tmp(st)
+            out.push_str("  %t"); out.push_i64(c); out.push_str(" = icmp eq i64 %t"); out.push_i64(x); out.push_str(", 0\n")
+            out.push_str("  %t"); out.push_i64(t); out.push_str(" = zext i1 %t"); out.push_i64(c); out.push_str(" to i64\n")
+        }
+        return t
+    }
+    if k == 3 {
+        let name = tok_str(src, ts, te, p)
+        // Module-qualified static call: Mod.fn(args...)
+        if tk[p + 1] == 39 && tk[p + 2] == 3 && tk[p + 3] == 30 {
+            let mname = tok_str(src, ts, te, p + 2)
+            let is_mod = 0
+            var mod_hit: i64 = 0
+            if str.eq(name, "Vec") == 1 || str.eq(name, "Bytes") == 1 || str.eq(name, "StrBuf") == 1 ||
+               str.eq(name, "args") == 1 || str.eq(name, "str") == 1 || str.eq(name, "fs") == 1 ||
+               str.eq(name, "sys") == 1 {
+                mod_hit = 1
+            }
+            if mod_hit == 1 {
+                st[0] = p + 4
+                let a = Vec.with_capacity(8)
+                while tk[st[0]] != 31 && tk[st[0]] != 0 {
+                    if tk[st[0]] == 14 { st[0] = st[0] + 1 }
+                    a.push(parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1))
+                    if tk[st[0]] == 36 { st[0] = st[0] + 1 } else { break }
+                }
+                if tk[st[0]] == 31 { st[0] = st[0] + 1 }
+                let t = next_tmp(st)
+                if str.eq(name, "Vec") == 1 && str.eq(mname, "new") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_vec_new(i64 16)\n"); return t
+                }
+                if str.eq(name, "Vec") == 1 && str.eq(mname, "with_capacity") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_vec_new(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "Bytes") == 1 && str.eq(mname, "zeroed") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_bytes_zeroed(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "StrBuf") == 1 && str.eq(mname, "new") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_sb_new()\n"); return t
+                }
+                if str.eq(name, "args") == 1 && str.eq(mname, "count") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_args_count()\n"); return t
+                }
+                if str.eq(name, "args") == 1 && str.eq(mname, "get") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_args_get(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "args") == 1 && str.eq(mname, "i64") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_args_i64(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "str") == 1 && str.eq(mname, "len") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_str_len(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "str") == 1 && str.eq(mname, "byte_at") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_str_byte_at(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "str") == 1 && str.eq(mname, "eq") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_str_eq(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "str") == 1 && str.eq(mname, "slice") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_str_slice(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(", i64 %t"); out.push_i64(a[2]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "str") == 1 && str.eq(mname, "concat") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_str_concat(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "str") == 1 && str.eq(mname, "from_i64") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_str_from_i64(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "fs") == 1 && str.eq(mname, "read_file") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_fs_read(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "fs") == 1 && str.eq(mname, "write_file") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_fs_write(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "sys") == 1 && str.eq(mname, "exec") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_sys_exec(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 0, 0\n")
+                return t
+            }
+        }
+        // Direct function call: foo(args...)
+        if tk[p + 1] == 30 {
+            let first_arg_is_str = 0
+            var str_arg: i64 = 0
+            if tk[p + 2] == 2 { str_arg = 1 }
+            st[0] = p + 2
+            let a = Vec.with_capacity(16)
+            while tk[st[0]] != 31 && tk[st[0]] != 0 {
+                if tk[st[0]] == 14 { st[0] = st[0] + 1 }
+                a.push(parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1))
+                if tk[st[0]] == 36 { st[0] = st[0] + 1 } else { break }
+            }
+            if tk[st[0]] == 31 { st[0] = st[0] + 1 }
+            let t = next_tmp(st)
+            if str.eq(name, "println") == 1 {
+                if str_arg == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_println_str(i64 %t"); out.push_i64(a[0]); out.push_str(")\n")
+                } else {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_println_i64(i64 %t"); out.push_i64(a[0]); out.push_str(")\n")
+                }
+                return t
+            }
+            if str.eq(name, "println_str") == 1 {
+                out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_println_str(i64 %t"); out.push_i64(a[0]); out.push_str(")\n")
+                return t
+            }
+            out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_fn_"); out.push_str(name); out.push_str("(")
+            var ai: i64 = 0
+            while ai < a.len() {
+                if ai > 0 { out.push_str(", ") }
+                out.push_str("i64 %t"); out.push_i64(a[ai])
+                ai += 1
+            }
+            out.push_str(")\n")
+            return t
+        }
+        // Variable load (+ postfix .method() or [idx])
+        st[0] = p + 1
+        let vi = find_var(src, st, vs, ve, ts[p], te[p])
+        let cur = next_tmp(st)
+        if vi >= 0 {
+            out.push_str("  %t"); out.push_i64(cur); out.push_str(" = load i64, i64* ")
+            emit_var_ptr(out, vid[vi])
+            out.push_str("\n")
+        } else {
+            out.push_str("  %t"); out.push_i64(cur); out.push_str(" = add i64 0, 0\n")
+        }
+        var res: i64 = cur
+        var is_bytes: i64 = 0
+        if vi >= 0 && vkind[vi] == 2 { is_bytes = 1 }
+        while tk[st[0]] == 34 || tk[st[0]] == 39 {
+            if tk[st[0]] == 34 {
+                st[0] = st[0] + 1
+                let idx = parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1)
+                if tk[st[0]] == 35 { st[0] = st[0] + 1 }
+                let nt = next_tmp(st)
+                if is_bytes == 1 {
+                    out.push_str("  %t"); out.push_i64(nt); out.push_str(" = call i64 @kf_rt_bytes_get(i64 %t"); out.push_i64(res); out.push_str(", i64 %t"); out.push_i64(idx); out.push_str(")\n")
+                } else {
+                    out.push_str("  %t"); out.push_i64(nt); out.push_str(" = call i64 @kf_rt_vec_get(i64 %t"); out.push_i64(res); out.push_str(", i64 %t"); out.push_i64(idx); out.push_str(")\n")
+                }
+                res = nt
+            } else {
+                st[0] = st[0] + 1
+                let mp = st[0]
+                let mname = tok_str(src, ts, te, mp)
+                st[0] = mp + 1
+                let ma = Vec.with_capacity(8)
+                if tk[st[0]] == 30 {
+                    st[0] = st[0] + 1
+                    while tk[st[0]] != 31 && tk[st[0]] != 0 {
+                        ma.push(parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1))
+                        if tk[st[0]] == 36 { st[0] = st[0] + 1 } else { break }
+                    }
+                    if tk[st[0]] == 31 { st[0] = st[0] + 1 }
+                }
+                let nt = next_tmp(st)
+                if str.eq(mname, "len") == 1 {
+                    out.push_str("  %t"); out.push_i64(nt); out.push_str(" = call i64 @kf_rt_vec_len(i64 %t"); out.push_i64(res); out.push_str(")\n")
+                } else if str.eq(mname, "push") == 1 {
+                    out.push_str("  %t"); out.push_i64(nt); out.push_str(" = call i64 @kf_rt_vec_push(i64 %t"); out.push_i64(res); out.push_str(", i64 %t"); out.push_i64(ma[0]); out.push_str(")\n")
+                } else if str.eq(mname, "push_str") == 1 {
+                    out.push_str("  %t"); out.push_i64(nt); out.push_str(" = call i64 @kf_rt_sb_push(i64 %t"); out.push_i64(res); out.push_str(", i64 %t"); out.push_i64(ma[0]); out.push_str(")\n")
+                } else if str.eq(mname, "push_byte") == 1 {
+                    out.push_str("  %t"); out.push_i64(nt); out.push_str(" = call i64 @kf_rt_sb_push_byte(i64 %t"); out.push_i64(res); out.push_str(", i64 %t"); out.push_i64(ma[0]); out.push_str(")\n")
+                } else if str.eq(mname, "push_i64") == 1 {
+                    out.push_str("  %t"); out.push_i64(nt); out.push_str(" = call i64 @kf_rt_sb_push_i64(i64 %t"); out.push_i64(res); out.push_str(", i64 %t"); out.push_i64(ma[0]); out.push_str(")\n")
+                } else if str.eq(mname, "to_str") == 1 {
+                    out.push_str("  %t"); out.push_i64(nt); out.push_str(" = call i64 @kf_rt_sb_to_str(i64 %t"); out.push_i64(res); out.push_str(")\n")
+                } else {
+                    out.push_str("  %t"); out.push_i64(nt); out.push_str(" = add i64 0, 0\n")
+                }
+                res = nt
+            }
+        }
+        return res
+    }
+    st[0] = p + 1
+    let t = next_tmp(st)
+    out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 0, 0\n")
+    t
+}
+
+pub fn parse_expr(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, str_out: StrBuf, vs: Vec, ve: Vec, vid: Vec, vkind: Vec, ss: Vec, se: Vec, sl: Vec, min_prec: i64) -> i64 {
+    var lhs: i64 = parse_primary(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl)
+    while op_prec(tk[st[0]]) >= min_prec {
+        let op = tk[st[0]]
+        let prec = op_prec(op)
+        st[0] = st[0] + 1
+        if op == 76 || op == 77 {
+            let slot = next_tmp(st)
+            let lc = next_tmp(st)
+            let l_rhs = next_lbl(st)
+            let l_done = next_lbl(st)
+            out.push_str("  %t"); out.push_i64(slot); out.push_str(" = alloca i64\n")
+            out.push_str("  %t"); out.push_i64(lc); out.push_str(" = icmp ne i64 %t"); out.push_i64(lhs); out.push_str(", 0\n")
+            if op == 76 {
+                out.push_str("  store i64 0, i64* %t"); out.push_i64(slot); out.push_str("\n")
+                out.push_str("  br i1 %t"); out.push_i64(lc); out.push_str(", label %L"); out.push_i64(l_rhs); out.push_str(", label %L"); out.push_i64(l_done); out.push_str("\n")
+            } else {
+                out.push_str("  store i64 1, i64* %t"); out.push_i64(slot); out.push_str("\n")
+                out.push_str("  br i1 %t"); out.push_i64(lc); out.push_str(", label %L"); out.push_i64(l_done); out.push_str(", label %L"); out.push_i64(l_rhs); out.push_str("\n")
+            }
+            out.push_str("L"); out.push_i64(l_rhs); out.push_str(":\n")
+            let rv = parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, prec + 1)
+            let rc = next_tmp(st)
+            let rz = next_tmp(st)
+            out.push_str("  %t"); out.push_i64(rc); out.push_str(" = icmp ne i64 %t"); out.push_i64(rv); out.push_str(", 0\n")
+            out.push_str("  %t"); out.push_i64(rz); out.push_str(" = zext i1 %t"); out.push_i64(rc); out.push_str(" to i64\n")
+            out.push_str("  store i64 %t"); out.push_i64(rz); out.push_str(", i64* %t"); out.push_i64(slot); out.push_str("\n")
+            out.push_str("  br label %L"); out.push_i64(l_done); out.push_str("\n")
+            out.push_str("L"); out.push_i64(l_done); out.push_str(":\n")
+            let res = next_tmp(st)
+            out.push_str("  %t"); out.push_i64(res); out.push_str(" = load i64, i64* %t"); out.push_i64(slot); out.push_str("\n")
+            lhs = res
+            continue
+        }
+        let rhs = parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, prec + 1)
+        let t = next_tmp(st)
+        if op == 50 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else if op == 51 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = sub i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else if op == 52 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = mul i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else if op == 53 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = sdiv i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else if op == 54 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = srem i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else if op == 55 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = and i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else if op == 56 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = or i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else if op == 57 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = xor i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else if op == 58 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = shl i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else if op == 59 { out.push_str("  %t"); out.push_i64(t); out.push_str(" = ashr i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n") }
+        else {
+            let c = next_tmp(st)
+            out.push_str("  %t"); out.push_i64(c); out.push_str(" = icmp ")
+            if op == 70 { out.push_str("eq") }
+            else if op == 71 { out.push_str("ne") }
+            else if op == 72 { out.push_str("slt") }
+            else if op == 73 { out.push_str("sle") }
+            else if op == 74 { out.push_str("sgt") }
+            else { out.push_str("sge") }
+            out.push_str(" i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n")
+            out.push_str("  %t"); out.push_i64(t); out.push_str(" = zext i1 %t"); out.push_i64(c); out.push_str(" to i64\n")
+        }
+        lhs = t
+    }
+    lhs
+}
+
+pub fn parse_block(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, str_out: StrBuf, vs: Vec, ve: Vec, vid: Vec, vkind: Vec, ss: Vec, se: Vec, sl: Vec, brk: Vec, cont: Vec, is_fn_body: i64) -> i64 {
+    if tk[st[0]] == 32 { st[0] = st[0] + 1 }
+    let saved_vars = st[3]
+    var last_val: i64 = -1
+    while tk[st[0]] != 33 && tk[st[0]] != 0 {
+        let p = st[0]
+        let k = tk[p]
+        if k == 38 { st[0] = p + 1; continue }
+        last_val = -1
+        if k == 12 || k == 13 {
+            st[0] = p + 1
+            if tk[st[0]] == 14 { st[0] = st[0] + 1 }
+            let np = st[0]
+            st[0] = np + 1
+            var vk: i64 = 0
+            if tk[st[0]] == 37 {
+                st[0] = st[0] + 1
+                if tk[st[0]] == 3 && str.eq(tok_str(src, ts, te, st[0]), "Bytes") == 1 { vk = 2 }
+                skip_type(tk, st)
+            }
+            if tk[st[0]] == 61 { st[0] = st[0] + 1 }
+            if tk[st[0]] == 3 && str.eq(tok_str(src, ts, te, st[0]), "Bytes") == 1 { vk = 2 }
+            let val = parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1)
+            let slot = next_tmp(st)
+            out.push_str("  %v"); out.push_i64(slot); out.push_str(" = alloca i64\n")
+            out.push_str("  store i64 %t"); out.push_i64(val); out.push_str(", i64* %v"); out.push_i64(slot); out.push_str("\n")
+            add_var(st, vs, ve, vid, vkind, ts[np], te[np], slot, vk)
+            if tk[st[0]] == 38 { st[0] = st[0] + 1 }
+            continue
+        }
+        if k == 15 {
+            st[0] = p + 1
+            let cv = parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1)
+            let cmp = next_tmp(st)
+            let l_then = next_lbl(st)
+            let l_else = next_lbl(st)
+            let l_end = next_lbl(st)
+            out.push_str("  %t"); out.push_i64(cmp); out.push_str(" = icmp ne i64 %t"); out.push_i64(cv); out.push_str(", 0\n")
+            out.push_str("  br i1 %t"); out.push_i64(cmp); out.push_str(", label %L"); out.push_i64(l_then); out.push_str(", label %L"); out.push_i64(l_else); out.push_str("\n")
+            out.push_str("L"); out.push_i64(l_then); out.push_str(":\n")
+            parse_block(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, brk, cont, 0)
+            out.push_str("  br label %L"); out.push_i64(l_end); out.push_str("\n")
+            out.push_str("L"); out.push_i64(l_else); out.push_str(":\n")
+            if tk[st[0]] == 16 {
+                st[0] = st[0] + 1
+                if tk[st[0]] == 15 {
+                    // else if: parse single if inside synthetic block
+                    let saved2 = st[3]
+                    // recurse via nested if handling:
+                    let cv2 = parse_expr_after_if(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, brk, cont)
+                    st[3] = saved2
+                } else {
+                    parse_block(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, brk, cont, 0)
+                }
+            }
+            out.push_str("  br label %L"); out.push_i64(l_end); out.push_str("\n")
+            out.push_str("L"); out.push_i64(l_end); out.push_str(":\n")
+            continue
+        }
+        if k == 17 {
+            st[0] = p + 1
+            let l_cond = next_lbl(st)
+            let l_body = next_lbl(st)
+            let l_end = next_lbl(st)
+            out.push_str("  br label %L"); out.push_i64(l_cond); out.push_str("\n")
+            out.push_str("L"); out.push_i64(l_cond); out.push_str(":\n")
+            let cv = parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1)
+            let cmp = next_tmp(st)
+            out.push_str("  %t"); out.push_i64(cmp); out.push_str(" = icmp ne i64 %t"); out.push_i64(cv); out.push_str(", 0\n")
+            out.push_str("  br i1 %t"); out.push_i64(cmp); out.push_str(", label %L"); out.push_i64(l_body); out.push_str(", label %L"); out.push_i64(l_end); out.push_str("\n")
+            out.push_str("L"); out.push_i64(l_body); out.push_str(":\n")
+            let ld = st[5]
+            brk[ld] = l_end
+            cont[ld] = l_cond
+            st[5] = ld + 1
+            parse_block(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, brk, cont, 0)
+            st[5] = ld
+            out.push_str("  br label %L"); out.push_i64(l_cond); out.push_str("\n")
+            out.push_str("L"); out.push_i64(l_end); out.push_str(":\n")
+            continue
+        }
+        if k == 18 {
+            st[0] = p + 1
+            let vp = st[0]
+            st[0] = vp + 1
+            if tk[st[0]] == 19 { st[0] = st[0] + 1 }
+            let sv = parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1)
+            var incl: i64 = 0
+            if tk[st[0]] == 41 { incl = 1 }
+            if tk[st[0]] == 40 || tk[st[0]] == 41 { st[0] = st[0] + 1 }
+            let ev = parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1)
+            let slot = next_tmp(st)
+            out.push_str("  %v"); out.push_i64(slot); out.push_str(" = alloca i64\n")
+            out.push_str("  store i64 %t"); out.push_i64(sv); out.push_str(", i64* %v"); out.push_i64(slot); out.push_str("\n")
+            let sv_before = st[3]
+            add_var(st, vs, ve, vid, vkind, ts[vp], te[vp], slot, 0)
+            let l_cond = next_lbl(st)
+            let l_body = next_lbl(st)
+            let l_step = next_lbl(st)
+            let l_end = next_lbl(st)
+            out.push_str("  br label %L"); out.push_i64(l_cond); out.push_str("\n")
+            out.push_str("L"); out.push_i64(l_cond); out.push_str(":\n")
+            let cur = next_tmp(st)
+            let cmp = next_tmp(st)
+            out.push_str("  %t"); out.push_i64(cur); out.push_str(" = load i64, i64* %v"); out.push_i64(slot); out.push_str("\n")
+            out.push_str("  %t"); out.push_i64(cmp); out.push_str(" = icmp ")
+            if incl == 1 { out.push_str("sle") } else { out.push_str("slt") }
+            out.push_str(" i64 %t"); out.push_i64(cur); out.push_str(", %t"); out.push_i64(ev); out.push_str("\n")
+            out.push_str("  br i1 %t"); out.push_i64(cmp); out.push_str(", label %L"); out.push_i64(l_body); out.push_str(", label %L"); out.push_i64(l_end); out.push_str("\n")
+            out.push_str("L"); out.push_i64(l_body); out.push_str(":\n")
+            let ld = st[5]
+            brk[ld] = l_end
+            cont[ld] = l_step
+            st[5] = ld + 1
+            parse_block(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, brk, cont, 0)
+            st[5] = ld
+            out.push_str("  br label %L"); out.push_i64(l_step); out.push_str("\n")
+            out.push_str("L"); out.push_i64(l_step); out.push_str(":\n")
+            let c2 = next_tmp(st)
+            let nx = next_tmp(st)
+            out.push_str("  %t"); out.push_i64(c2); out.push_str(" = load i64, i64* %v"); out.push_i64(slot); out.push_str("\n")
+            out.push_str("  %t"); out.push_i64(nx); out.push_str(" = add i64 %t"); out.push_i64(c2); out.push_str(", 1\n")
+            out.push_str("  store i64 %t"); out.push_i64(nx); out.push_str(", i64* %v"); out.push_i64(slot); out.push_str("\n")
+            out.push_str("  br label %L"); out.push_i64(l_cond); out.push_str("\n")
+            out.push_str("L"); out.push_i64(l_end); out.push_str(":\n")
+            st[3] = sv_before
+            continue
+        }
+        if k == 22 {
+            st[0] = p + 1
+            if tk[st[0]] == 38 { st[0] = st[0] + 1 }
+            let ld = st[5]
+            if ld > 0 {
+                out.push_str("  br label %L"); out.push_i64(brk[ld - 1]); out.push_str("\n")
+                let dead = next_lbl(st)
+                out.push_str("L"); out.push_i64(dead); out.push_str(":\n")
+            }
+            continue
+        }
+        if k == 23 {
+            st[0] = p + 1
+            if tk[st[0]] == 38 { st[0] = st[0] + 1 }
+            let ld = st[5]
+            if ld > 0 {
+                out.push_str("  br label %L"); out.push_i64(cont[ld - 1]); out.push_str("\n")
+                let dead = next_lbl(st)
+                out.push_str("L"); out.push_i64(dead); out.push_str(":\n")
+            }
+            continue
+        }
+        if k == 20 {
+            st[0] = p + 1
+            if tk[st[0]] == 33 || tk[st[0]] == 38 {
+                out.push_str("  ret i64 0\n")
+            } else {
+                let rv = parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1)
+                out.push_str("  ret i64 %t"); out.push_i64(rv); out.push_str("\n")
+            }
+            if tk[st[0]] == 38 { st[0] = st[0] + 1 }
+            let dead = next_lbl(st)
+            out.push_str("L"); out.push_i64(dead); out.push_str(":\n")
+            continue
+        }
+        if k == 21 {
+            st[0] = p + 1
+            let cp = st[0]
+            st[0] = cp + 1
+            if tk[st[0]] == 30 { st[0] = st[0] + 1 }
+            let ba = Vec.with_capacity(16)
+            while tk[st[0]] != 31 && tk[st[0]] != 0 {
+                ba.push(parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1))
+                if tk[st[0]] == 36 { st[0] = st[0] + 1 } else { break }
+            }
+            if tk[st[0]] == 31 { st[0] = st[0] + 1 }
+            if tk[st[0]] == 38 { st[0] = st[0] + 1 }
+            if span_eq(src, ts[cp], te[cp], st[6], st[7]) == 1 {
+                var ai: i64 = 0
+                while ai < ba.len() && ai < st[8] {
+                    out.push_str("  store i64 %t"); out.push_i64(ba[ai]); out.push_str(", i64* %p"); out.push_i64(ai); out.push_str("\n")
+                    ai += 1
+                }
+                out.push_str("  br label %tco_entry\n")
+            } else {
+                let t = next_tmp(st)
+                out.push_str("  %t"); out.push_i64(t); out.push_str(" = musttail call i64 @kf_fn_")
+                out.push_str(tok_str(src, ts, te, cp)); out.push_str("(")
+                var ai: i64 = 0
+                while ai < ba.len() {
+                    if ai > 0 { out.push_str(", ") }
+                    out.push_str("i64 %t"); out.push_i64(ba[ai])
+                    ai += 1
+                }
+                out.push_str(")\n  ret i64 %t"); out.push_i64(t); out.push_str("\n")
+            }
+            let dead = next_lbl(st)
+            out.push_str("L"); out.push_i64(dead); out.push_str(":\n")
+            continue
+        }
+        // Assignment: x = e, x += e, x -= e, x *= e
+        if k == 3 && (tk[p + 1] == 61 || tk[p + 1] == 62 || tk[p + 1] == 63 || tk[p + 1] == 64) {
+            let aop = tk[p + 1]
+            let vi = find_var(src, st, vs, ve, ts[p], te[p])
+            st[0] = p + 2
+            let rhs = parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1)
+            if vi >= 0 {
+                if aop == 61 {
+                    out.push_str("  store i64 %t"); out.push_i64(rhs); out.push_str(", i64* ")
+                    emit_var_ptr(out, vid[vi]); out.push_str("\n")
+                } else {
+                    let cur = next_tmp(st)
+                    let nw = next_tmp(st)
+                    out.push_str("  %t"); out.push_i64(cur); out.push_str(" = load i64, i64* ")
+                    emit_var_ptr(out, vid[vi]); out.push_str("\n")
+                    out.push_str("  %t"); out.push_i64(nw); out.push_str(" = ")
+                    if aop == 62 { out.push_str("add") } else if aop == 63 { out.push_str("sub") } else { out.push_str("mul") }
+                    out.push_str(" i64 %t"); out.push_i64(cur); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n")
+                    out.push_str("  store i64 %t"); out.push_i64(nw); out.push_str(", i64* ")
+                    emit_var_ptr(out, vid[vi]); out.push_str("\n")
+                }
+            }
+            if tk[st[0]] == 38 { st[0] = st[0] + 1 }
+            continue
+        }
+        // Index assignment: a[i] = v
+        if k == 3 && tk[p + 1] == 34 {
+            let save_pos = p
+            let vi = find_var(src, st, vs, ve, ts[p], te[p])
+            // Scan ahead past matching ']' to see if '=' follows
+            var scan: i64 = p + 2
+            var depth: i64 = 1
+            while depth > 0 && tk[scan] != 0 {
+                if tk[scan] == 34 { depth += 1 }
+                if tk[scan] == 35 { depth -= 1 }
+                scan += 1
+            }
+            if tk[scan] == 61 && vi >= 0 {
+                st[0] = p + 2
+                let idx = parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1)
+                if tk[st[0]] == 35 { st[0] = st[0] + 1 }
+                if tk[st[0]] == 61 { st[0] = st[0] + 1 }
+                let val = parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1)
+                let obj = next_tmp(st)
+                let ign = next_tmp(st)
+                out.push_str("  %t"); out.push_i64(obj); out.push_str(" = load i64, i64* ")
+                emit_var_ptr(out, vid[vi]); out.push_str("\n")
+                if vkind[vi] == 2 {
+                    out.push_str("  %t"); out.push_i64(ign); out.push_str(" = call i64 @kf_rt_bytes_set(i64 %t"); out.push_i64(obj); out.push_str(", i64 %t"); out.push_i64(idx); out.push_str(", i64 %t"); out.push_i64(val); out.push_str(")\n")
+                } else {
+                    out.push_str("  %t"); out.push_i64(ign); out.push_str(" = call i64 @kf_rt_vec_set(i64 %t"); out.push_i64(obj); out.push_str(", i64 %t"); out.push_i64(idx); out.push_str(", i64 %t"); out.push_i64(val); out.push_str(")\n")
+                }
+                if tk[st[0]] == 38 { st[0] = st[0] + 1 }
+                continue
+            }
+        }
+        // Expression statement
+        last_val = parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1)
+        if tk[st[0]] == 38 { st[0] = st[0] + 1; last_val = -1 }
+    }
+    if tk[st[0]] == 33 { st[0] = st[0] + 1 }
+    if is_fn_body == 1 {
+        if last_val >= 0 {
+            out.push_str("  ret i64 %t"); out.push_i64(last_val); out.push_str("\n")
+        } else {
+            out.push_str("  ret i64 0\n")
+        }
+    }
+    st[3] = saved_vars
+    0
+}
+
+pub fn parse_expr_after_if(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, str_out: StrBuf, vs: Vec, ve: Vec, vid: Vec, vkind: Vec, ss: Vec, se: Vec, sl: Vec, brk: Vec, cont: Vec) -> i64 {
+    st[0] = st[0] + 1
+    let cv = parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1)
+    let cmp = next_tmp(st)
+    let l_then = next_lbl(st)
+    let l_else = next_lbl(st)
+    let l_end = next_lbl(st)
+    out.push_str("  %t"); out.push_i64(cmp); out.push_str(" = icmp ne i64 %t"); out.push_i64(cv); out.push_str(", 0\n")
+    out.push_str("  br i1 %t"); out.push_i64(cmp); out.push_str(", label %L"); out.push_i64(l_then); out.push_str(", label %L"); out.push_i64(l_else); out.push_str("\n")
+    out.push_str("L"); out.push_i64(l_then); out.push_str(":\n")
+    parse_block(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, brk, cont, 0)
+    out.push_str("  br label %L"); out.push_i64(l_end); out.push_str("\n")
+    out.push_str("L"); out.push_i64(l_else); out.push_str(":\n")
+    if tk[st[0]] == 16 {
+        st[0] = st[0] + 1
+        if tk[st[0]] == 15 {
+            parse_expr_after_if(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, brk, cont)
+        } else {
+            parse_block(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, brk, cont, 0)
+        }
+    }
+    out.push_str("  br label %L"); out.push_i64(l_end); out.push_str("\n")
+    out.push_str("L"); out.push_i64(l_end); out.push_str(":\n")
+    0
+}
+
+pub fn emit_runtime_ir(rt: StrBuf) -> i64 {
+    rt.push_str("target triple = \"x86_64-pc-linux-gnu\"\n\n")
+    rt.push_str("@kf_g_argc = internal global i32 0\n")
+    rt.push_str("@kf_g_argv = internal global i8** null\n")
+    rt.push_str("@.fmt_i64 = private unnamed_addr constant [6 x i8] c\"%lld\\0A\\00\"\n")
+    rt.push_str("@.fmt_i64_no_nl = private unnamed_addr constant [5 x i8] c\"%lld\\00\"\n")
+    rt.push_str("@.mode_rb = private unnamed_addr constant [3 x i8] c\"rb\\00\"\n")
+    rt.push_str("@.mode_wb = private unnamed_addr constant [3 x i8] c\"wb\\00\"\n")
+    rt.push_str("@.empty_s = private unnamed_addr constant [1 x i8] c\"\\00\"\n\n")
+    rt.push_str("declare i32 @printf(i8*, ...)\ndeclare i32 @puts(i8*)\ndeclare i8* @malloc(i64)\n")
+    rt.push_str("declare i8* @calloc(i64, i64)\ndeclare i8* @realloc(i8*, i64)\ndeclare void @free(i8*)\n")
+    rt.push_str("declare i64 @strlen(i8*)\ndeclare i32 @strcmp(i8*, i8*)\ndeclare i8* @memcpy(i8*, i8*, i64)\n")
+    rt.push_str("declare i32 @snprintf(i8*, i64, i8*, ...)\ndeclare i64 @strtoll(i8*, i8**, i32)\n")
+    rt.push_str("declare i8* @fopen(i8*, i8*)\ndeclare i32 @fseek(i8*, i64, i32)\ndeclare i64 @ftell(i8*)\n")
+    rt.push_str("declare i64 @fread(i8*, i64, i64, i8*)\ndeclare i64 @fwrite(i8*, i64, i64, i8*)\n")
+    rt.push_str("declare i32 @fclose(i8*)\ndeclare i32 @system(i8*)\n\n")
+
+    rt.push_str("define internal i64 @kf_rt_println_i64(i64 %v) {\n  %f = getelementptr inbounds [6 x i8], [6 x i8]* @.fmt_i64, i64 0, i64 0\n  call i32 (i8*, ...) @printf(i8* %f, i64 %v)\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_println_str(i64 %s) {\n  %p = inttoptr i64 %s to i8*\n  call i32 @puts(i8* %p)\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_args_count() {\n  %c = load i32, i32* @kf_g_argc\n  %gt = icmp sgt i32 %c, 0\n  %sub = sub i32 %c, 1\n  %sel = select i1 %gt, i32 %sub, i32 0\n  %r = sext i32 %sel to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_args_get(i64 %idx) {\n  %c = load i32, i32* @kf_g_argc\n  %c64 = sext i32 %c to i64\n  %i1 = add i64 %idx, 1\n  %ok1 = icmp sge i64 %idx, 0\n  %ok2 = icmp slt i64 %i1, %c64\n  %ok = and i1 %ok1, %ok2\n  br i1 %ok, label %hit, label %miss\nhit:\n  %av = load i8**, i8*** @kf_g_argv\n  %ep = getelementptr inbounds i8*, i8** %av, i64 %i1\n  %sp = load i8*, i8** %ep\n  %r = ptrtoint i8* %sp to i64\n  ret i64 %r\nmiss:\n  %e = getelementptr inbounds [1 x i8], [1 x i8]* @.empty_s, i64 0, i64 0\n  %er = ptrtoint i8* %e to i64\n  ret i64 %er\n}\n")
+    rt.push_str("define internal i64 @kf_rt_args_i64(i64 %idx) {\n  %s = call i64 @kf_rt_args_get(i64 %idx)\n  %p = inttoptr i64 %s to i8*\n  %v = call i64 @strtoll(i8* %p, i8** null, i32 10)\n  ret i64 %v\n}\n")
+    rt.push_str("define internal i64 @kf_rt_str_len(i64 %s) {\n  %p = inttoptr i64 %s to i8*\n  %n = call i64 @strlen(i8* %p)\n  ret i64 %n\n}\n")
+    rt.push_str("define internal i64 @kf_rt_str_byte_at(i64 %s, i64 %i) {\n  %p = inttoptr i64 %s to i8*\n  %ep = getelementptr inbounds i8, i8* %p, i64 %i\n  %b = load i8, i8* %ep\n  %r = zext i8 %b to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_str_eq(i64 %a, i64 %b) {\n  %pa = inttoptr i64 %a to i8*\n  %pb = inttoptr i64 %b to i8*\n  %c = call i32 @strcmp(i8* %pa, i8* %pb)\n  %eq = icmp eq i32 %c, 0\n  %r = zext i1 %eq to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_str_slice(i64 %s, i64 %a, i64 %b) {\n  %p = inttoptr i64 %s to i8*\n  %gt = icmp sgt i64 %b, %a\n  %diff = sub i64 %b, %a\n  %n = select i1 %gt, i64 %diff, i64 0\n  %n1 = add i64 %n, 1\n  %buf = call i8* @malloc(i64 %n1)\n  %src = getelementptr inbounds i8, i8* %p, i64 %a\n  call i8* @memcpy(i8* %buf, i8* %src, i64 %n)\n  %endp = getelementptr inbounds i8, i8* %buf, i64 %n\n  store i8 0, i8* %endp\n  %r = ptrtoint i8* %buf to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_str_concat(i64 %a, i64 %b) {\n  %pa = inttoptr i64 %a to i8*\n  %pb = inttoptr i64 %b to i8*\n  %la = call i64 @strlen(i8* %pa)\n  %lb = call i64 @strlen(i8* %pb)\n  %tot = add i64 %la, %lb\n  %tot1 = add i64 %tot, 1\n  %buf = call i8* @malloc(i64 %tot1)\n  call i8* @memcpy(i8* %buf, i8* %pa, i64 %la)\n  %dst2 = getelementptr inbounds i8, i8* %buf, i64 %la\n  %lb1 = add i64 %lb, 1\n  call i8* @memcpy(i8* %dst2, i8* %pb, i64 %lb1)\n  %r = ptrtoint i8* %buf to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_str_from_i64(i64 %v) {\n  %buf = call i8* @malloc(i64 32)\n  %f = getelementptr inbounds [5 x i8], [5 x i8]* @.fmt_i64_no_nl, i64 0, i64 0\n  call i32 (i8*, i64, i8*, ...) @snprintf(i8* %buf, i64 32, i8* %f, i64 %v)\n  %r = ptrtoint i8* %buf to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_sb_new() {\n  %h = call i8* @malloc(i64 24)\n  %hp = bitcast i8* %h to i64*\n  %d = call i8* @malloc(i64 256)\n  store i8 0, i8* %d\n  %di = ptrtoint i8* %d to i64\n  store i64 %di, i64* %hp\n  %lp = getelementptr inbounds i64, i64* %hp, i64 1\n  store i64 0, i64* %lp\n  %cp = getelementptr inbounds i64, i64* %hp, i64 2\n  store i64 256, i64* %cp\n  %r = ptrtoint i8* %h to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_sb_push(i64 %sb, i64 %s) {\n  %hp = inttoptr i64 %sb to i64*\n  %sp = inttoptr i64 %s to i8*\n  %n = call i64 @strlen(i8* %sp)\n  %lp = getelementptr inbounds i64, i64* %hp, i64 1\n  %cp = getelementptr inbounds i64, i64* %hp, i64 2\n  %len = load i64, i64* %lp\n  %cap = load i64, i64* %cp\n  %need = add i64 %len, %n\n  %need1 = add i64 %need, 1\n  %grow = icmp sgt i64 %need1, %cap\n  br i1 %grow, label %do_grow, label %do_copy\ndo_grow:\n  %c2 = mul i64 %cap, 2\n  %nc = add i64 %c2, %need1\n  %od = load i64, i64* %hp\n  %odp = inttoptr i64 %od to i8*\n  %ndp = call i8* @realloc(i8* %odp, i64 %nc)\n  %ndi = ptrtoint i8* %ndp to i64\n  store i64 %ndi, i64* %hp\n  store i64 %nc, i64* %cp\n  br label %do_copy\ndo_copy:\n  %di = load i64, i64* %hp\n  %dp = inttoptr i64 %di to i8*\n  %dst = getelementptr inbounds i8, i8* %dp, i64 %len\n  call i8* @memcpy(i8* %dst, i8* %sp, i64 %n)\n  %nlen = add i64 %len, %n\n  %zp = getelementptr inbounds i8, i8* %dp, i64 %nlen\n  store i8 0, i8* %zp\n  store i64 %nlen, i64* %lp\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_sb_push_byte(i64 %sb, i64 %ch) {\n  %buf = alloca [2 x i8]\n  %p0 = getelementptr inbounds [2 x i8], [2 x i8]* %buf, i64 0, i64 0\n  %p1 = getelementptr inbounds [2 x i8], [2 x i8]* %buf, i64 0, i64 1\n  %b = trunc i64 %ch to i8\n  store i8 %b, i8* %p0\n  store i8 0, i8* %p1\n  %si = ptrtoint i8* %p0 to i64\n  call i64 @kf_rt_sb_push(i64 %sb, i64 %si)\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_sb_push_i64(i64 %sb, i64 %v) {\n  %s = call i64 @kf_rt_str_from_i64(i64 %v)\n  call i64 @kf_rt_sb_push(i64 %sb, i64 %s)\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_sb_to_str(i64 %sb) {\n  %hp = inttoptr i64 %sb to i64*\n  %di = load i64, i64* %hp\n  ret i64 %di\n}\n")
+    rt.push_str("define internal i64 @kf_rt_vec_new(i64 %cap0) {\n  %ok = icmp sgt i64 %cap0, 16\n  %cap = select i1 %ok, i64 %cap0, i64 16\n  %h = call i8* @malloc(i64 24)\n  %hp = bitcast i8* %h to i64*\n  %bytes = mul i64 %cap, 8\n  %d = call i8* @malloc(i64 %bytes)\n  %di = ptrtoint i8* %d to i64\n  store i64 %di, i64* %hp\n  %lp = getelementptr inbounds i64, i64* %hp, i64 1\n  store i64 0, i64* %lp\n  %cp = getelementptr inbounds i64, i64* %hp, i64 2\n  store i64 %cap, i64* %cp\n  %r = ptrtoint i8* %h to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_vec_len(i64 %v) {\n  %hp = inttoptr i64 %v to i64*\n  %lp = getelementptr inbounds i64, i64* %hp, i64 1\n  %l = load i64, i64* %lp\n  ret i64 %l\n}\n")
+    rt.push_str("define internal i64 @kf_rt_vec_push(i64 %v, i64 %x) {\n  %hp = inttoptr i64 %v to i64*\n  %lp = getelementptr inbounds i64, i64* %hp, i64 1\n  %cp = getelementptr inbounds i64, i64* %hp, i64 2\n  %len = load i64, i64* %lp\n  %cap = load i64, i64* %cp\n  %full = icmp eq i64 %len, %cap\n  br i1 %full, label %grow, label %ins\ngrow:\n  %nc = mul i64 %cap, 2\n  %nb = mul i64 %nc, 8\n  %od = load i64, i64* %hp\n  %odp = inttoptr i64 %od to i8*\n  %ndp = call i8* @realloc(i8* %odp, i64 %nb)\n  %ndi = ptrtoint i8* %ndp to i64\n  store i64 %ndi, i64* %hp\n  store i64 %nc, i64* %cp\n  br label %ins\nins:\n  %di = load i64, i64* %hp\n  %dp = inttoptr i64 %di to i64*\n  %ep = getelementptr inbounds i64, i64* %dp, i64 %len\n  store i64 %x, i64* %ep\n  %nl = add i64 %len, 1\n  store i64 %nl, i64* %lp\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_vec_get(i64 %v, i64 %i) {\n  %hp = inttoptr i64 %v to i64*\n  %di = load i64, i64* %hp\n  %dp = inttoptr i64 %di to i64*\n  %ep = getelementptr inbounds i64, i64* %dp, i64 %i\n  %x = load i64, i64* %ep\n  ret i64 %x\n}\n")
+    rt.push_str("define internal i64 @kf_rt_vec_set(i64 %v, i64 %i, i64 %x) {\n  %hp = inttoptr i64 %v to i64*\n  %di = load i64, i64* %hp\n  %dp = inttoptr i64 %di to i64*\n  %ep = getelementptr inbounds i64, i64* %dp, i64 %i\n  store i64 %x, i64* %ep\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_bytes_zeroed(i64 %n) {\n  %h = call i8* @malloc(i64 16)\n  %hp = bitcast i8* %h to i64*\n  %d = call i8* @calloc(i64 %n, i64 1)\n  %di = ptrtoint i8* %d to i64\n  store i64 %di, i64* %hp\n  %lp = getelementptr inbounds i64, i64* %hp, i64 1\n  store i64 %n, i64* %lp\n  %r = ptrtoint i8* %h to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_bytes_get(i64 %b, i64 %i) {\n  %hp = inttoptr i64 %b to i64*\n  %di = load i64, i64* %hp\n  %dp = inttoptr i64 %di to i8*\n  %ep = getelementptr inbounds i8, i8* %dp, i64 %i\n  %v = load i8, i8* %ep\n  %r = zext i8 %v to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_bytes_set(i64 %b, i64 %i, i64 %v) {\n  %hp = inttoptr i64 %b to i64*\n  %di = load i64, i64* %hp\n  %dp = inttoptr i64 %di to i8*\n  %ep = getelementptr inbounds i8, i8* %dp, i64 %i\n  %t = trunc i64 %v to i8\n  store i8 %t, i8* %ep\n  ret i64 0\n}\n")
+    rt.push_str("define internal i64 @kf_rt_fs_read(i64 %path) {\n  %pp = inttoptr i64 %path to i8*\n  %m = getelementptr inbounds [3 x i8], [3 x i8]* @.mode_rb, i64 0, i64 0\n  %f = call i8* @fopen(i8* %pp, i8* %m)\n  %isnull = icmp eq i8* %f, null\n  br i1 %isnull, label %fail, label %ok\nfail:\n  %e = getelementptr inbounds [1 x i8], [1 x i8]* @.empty_s, i64 0, i64 0\n  %er = ptrtoint i8* %e to i64\n  ret i64 %er\nok:\n  call i32 @fseek(i8* %f, i64 0, i32 2)\n  %sz = call i64 @ftell(i8* %f)\n  call i32 @fseek(i8* %f, i64 0, i32 0)\n  %sz1 = add i64 %sz, 1\n  %buf = call i8* @malloc(i64 %sz1)\n  %rd = call i64 @fread(i8* %buf, i64 1, i64 %sz, i8* %f)\n  %zp = getelementptr inbounds i8, i8* %buf, i64 %rd\n  store i8 0, i8* %zp\n  call i32 @fclose(i8* %f)\n  %r = ptrtoint i8* %buf to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_fs_write(i64 %path, i64 %content) {\n  %pp = inttoptr i64 %path to i8*\n  %cp = inttoptr i64 %content to i8*\n  %m = getelementptr inbounds [3 x i8], [3 x i8]* @.mode_wb, i64 0, i64 0\n  %f = call i8* @fopen(i8* %pp, i8* %m)\n  %isnull = icmp eq i8* %f, null\n  br i1 %isnull, label %fail, label %ok\nfail:\n  ret i64 0\nok:\n  %n = call i64 @strlen(i8* %cp)\n  call i64 @fwrite(i8* %cp, i64 1, i64 %n, i8* %f)\n  call i32 @fclose(i8* %f)\n  ret i64 1\n}\n")
+    rt.push_str("define internal i64 @kf_rt_sys_exec(i64 %cmd) {\n  %p = inttoptr i64 %cmd to i8*\n  %rc = call i32 @system(i8* %p)\n  %r = sext i32 %rc to i64\n  ret i64 %r\n}\n\n")
+    0
+}
+
+pub fn compile_to_llvm(src: str) -> str {
+    let tk = Vec.with_capacity(4096)
+    let ts = Vec.with_capacity(4096)
+    let te = Vec.with_capacity(4096)
+    lex_all(src, tk, ts, te)
+
+    let st = Vec.with_capacity(16)
+    var i: i64 = 0
+    while i < 16 { st.push(0); i += 1 }
+
+    let vs = Vec.with_capacity(256)
+    let ve = Vec.with_capacity(256)
+    let vid = Vec.with_capacity(256)
+    let vkind = Vec.with_capacity(256)
+    i = 0
+    while i < 256 { vs.push(0); ve.push(0); vid.push(0); vkind.push(0); i += 1 }
+
+    let ss = Vec.with_capacity(2048)
+    let se = Vec.with_capacity(2048)
+    let sl = Vec.with_capacity(2048)
+    i = 0
+    while i < 2048 { ss.push(0); se.push(0); sl.push(0); i += 1 }
+
+    let brk = Vec.with_capacity(64)
+    let cont = Vec.with_capacity(64)
+    i = 0
+    while i < 64 { brk.push(0); cont.push(0); i += 1 }
+
+    let fn_out = StrBuf.new()
+    let str_out = StrBuf.new()
+
+    while tk[st[0]] != 0 {
+        if tk[st[0]] == 10 { st[0] = st[0] + 1 }
+        if tk[st[0]] == 11 {
+            st[0] = st[0] + 1
+            let fnp = st[0]
+            let fname = tok_str(src, ts, te, fnp)
+            st[0] = fnp + 1
+            if tk[st[0]] == 30 { st[0] = st[0] + 1 }
+            st[1] = 0
+            st[2] = 0
+            st[3] = 0
+            st[5] = 0
+            st[6] = ts[fnp]
+            st[7] = te[fnp]
+            var pc: i64 = 0
+            while tk[st[0]] != 31 && tk[st[0]] != 0 {
+                if tk[st[0]] == 14 { st[0] = st[0] + 1 }
+                let pp = st[0]
+                st[0] = pp + 1
+                var pk: i64 = 0
+                if tk[st[0]] == 37 {
+                    st[0] = st[0] + 1
+                    if tk[st[0]] == 3 && str.eq(tok_str(src, ts, te, st[0]), "Bytes") == 1 { pk = 2 }
+                    skip_type(tk, st)
+                }
+                add_var(st, vs, ve, vid, vkind, ts[pp], te[pp], -pc - 1, pk)
+                pc += 1
+                if tk[st[0]] == 36 { st[0] = st[0] + 1 } else { break }
+            }
+            if tk[st[0]] == 31 { st[0] = st[0] + 1 }
+            st[8] = pc
+            if tk[st[0]] == 42 { st[0] = st[0] + 1; skip_type(tk, st) }
+            if tk[st[0]] == 26 {
+                st[0] = st[0] + 1
+                while tk[st[0]] != 32 && tk[st[0]] != 0 { st[0] = st[0] + 1 }
+            }
+            fn_out.push_str("define i64 @kf_fn_"); fn_out.push_str(fname); fn_out.push_str("(")
+            var pi: i64 = 0
+            while pi < pc {
+                if pi > 0 { fn_out.push_str(", ") }
+                fn_out.push_str("i64 %arg"); fn_out.push_i64(pi)
+                pi += 1
+            }
+            fn_out.push_str(") {\nentry:\n")
+            pi = 0
+            while pi < pc {
+                fn_out.push_str("  %p"); fn_out.push_i64(pi); fn_out.push_str(" = alloca i64\n")
+                fn_out.push_str("  store i64 %arg"); fn_out.push_i64(pi); fn_out.push_str(", i64* %p"); fn_out.push_i64(pi); fn_out.push_str("\n")
+                pi += 1
+            }
+            fn_out.push_str("  br label %tco_entry\ntco_entry:\n")
+            parse_block(src, tk, ts, te, st, fn_out, str_out, vs, ve, vid, vkind, ss, se, sl, brk, cont, 1)
+            fn_out.push_str("}\n\n")
+            continue
+        }
+        st[0] = st[0] + 1
+    }
+
+    let full = StrBuf.new()
+    emit_runtime_ir(full)
+    full.push_str(str_out.to_str())
+    full.push_str("\n")
+    full.push_str(fn_out.to_str())
+    full.push_str("define i32 @main(i32 %argc, i8** %argv) {\n")
+    full.push_str("  store i32 %argc, i32* @kf_g_argc\n")
+    full.push_str("  store i8** %argv, i8*** @kf_g_argv\n")
+    full.push_str("  %rc = call i64 @kf_fn_main()\n")
+    full.push_str("  %rc8 = and i64 %rc, 255\n")
+    full.push_str("  %r32 = trunc i64 %rc8 to i32\n")
+    full.push_str("  ret i32 %r32\n}\n")
+    full.to_str()
+}
+
+pub fn main() -> i64 {
+    let argc = args.count()
+    if argc < 1 {
+        println_str("kampfer 0.3.0 (self-hosted LLVM IR compiler)")
+        return 0
+    }
+    let cmd = args.get(0)
+    if str.eq(cmd, "--version") == 1 || str.eq(cmd, "version") == 1 {
+        println_str("kampfer 0.3.0 (self-hosted LLVM IR compiler, stage-verified)")
+        return 0
+    }
+    if str.eq(cmd, "emit-llvm") == 1 && argc >= 2 {
+        let in_path = args.get(1)
+        var out_path: str = "out.ll"
+        if argc >= 4 && str.eq(args.get(2), "-o") == 1 {
+            out_path = args.get(3)
+        }
+        let src = fs.read_file(in_path)
+        let ir = compile_to_llvm(src)
+        fs.write_file(out_path, ir)
+        return 0
+    }
+    if str.eq(cmd, "build") == 1 && argc >= 2 {
+        let in_path = args.get(1)
+        var out_path: str = "a.out"
+        if argc >= 4 && str.eq(args.get(2), "-o") == 1 {
+            out_path = args.get(3)
+        }
+        let src = fs.read_file(in_path)
+        let ir = compile_to_llvm(src)
+        let tmp_ll = str.concat(out_path, ".tmp.ll")
+        fs.write_file(tmp_ll, ir)
+        let c1 = str.concat("clang -x ir -O3 -Wno-override-module -o ", out_path)
+        let c2 = str.concat(c1, " ")
+        let c3 = str.concat(c2, tmp_ll)
+        let rc = sys.exec(c3)
+        return rc
+    }
+    println_str("usage: kampfer [emit-llvm|build|--version] <file.kf> [-o <out>]")
+    1
+}

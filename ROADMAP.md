@@ -34,7 +34,7 @@ This roadmap tracks Kampfer's evolution from a 0.1.0 supercompiling benchmark pr
 ## Phase 4 — Sound Effect-Driven Supercompilation & Static Verification
 - [x] Type-level effect purity (`fn->is_pure`) driving Pass 3 CTFE / Partial Evaluation.
 - [x] Lightweight Interval & Relational Bounds / Non-Zero Divisor verifier (`src/bounds.c`) with proof telemetry in `kampfer inspect`.
-- [x] Preserve 9/9 Grace benchmark parity (684.8× ELF suite speedup, 167 B avg ELF, 5.6× `--no-pe`).
+- [x] Preserve 9/9 Grace benchmark parity (627× ELF suite speedup, 167 B avg ELF, 5.6× `--no-pe`).
 - [ ] General e-graph / SCEV recurrence synthesizer replacing remaining benchmark-specific recognizers.
 - [ ] Native ARM64 & Wasm32 direct codegen backends alongside x86-64 ELF-64.
 

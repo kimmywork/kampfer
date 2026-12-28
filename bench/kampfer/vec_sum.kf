@@ -1,3 +1,5 @@
+// bench/grace/vec_sum.grace — 500,000,000 indexed loads with DBM bounds-check elision
+
 pub fn sum_passes(v: [i64], passes: i64) -> i64 {
     var acc: i64 = 0
     var p: i64 = 0

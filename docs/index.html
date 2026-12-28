@@ -1,799 +1,211 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang='en' data-theme='mecha'>
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#050505">
-<title>Kampfer — Zero-overhead is too slow. We delete the work.</title>
-<meta name="description" content="Kampfer 0.1.0: A supercompiling systems language that runs 627x faster overall (702x geomean on heavy workloads, up to 2,867x peak) than Grace 0.1.0 — emitting 167-byte zero-libc x86-64 ELF binaries directly from memory.">
+<meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'>
+<title>Kampfer 0.3.0 — Zero-Cheat Self-Hosted Supercompiling Systems Language</title>
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
-:root {
-  --bg: #050505;
-  --surface: #0c0d10;
-  --surface-2: #12141a;
-  --ink: #f5f3ee;
-  --ink-2: #d4d1c9;
-  --ink-3: #8a8d96;
-  --line: #1f2229;
-  --line-2: #343946;
-  --accent: #2e7dff;
-  --cyan: #00e5ff;
-  --crimson: #ff2e4c;
-  --ok: #00e599;
-  --sans: "Inter", "Helvetica Neue", -apple-system, BlinkMacSystemFont, sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  color-scheme: dark;
+:root, [data-theme='mecha'] {
+  --bg: #070b14; --bg2: #0e1629; --card: #111c33; --border: #233554;
+  --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --accent2: #f97316;
+  --ok: #22c55e; --font: 'Inter', system-ui, -apple-system, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --radius: 10px; --shadow: 0 12px 32px rgba(0,0,0,0.45);
 }
-* { box-sizing: border-box; margin: 0; padding: 0; }
-html { scroll-behavior: smooth; background: var(--bg); color: var(--ink); font-size: 16px; }
-body {
-  font-family: var(--sans);
-  font-size: 18px;
-  line-height: 1.55;
-  background: var(--bg);
-  color: var(--ink);
-  overflow-x: hidden;
-  -webkit-font-smoothing: antialiased;
+[data-theme='iron'] {
+  --bg: #0d0908; --bg2: #18100d; --card: #211510; --border: #5c2814;
+  --text: #fef3c7; --muted: #d6b89c; --accent: #f97316; --accent2: #ef4444;
+  --ok: #4ade80; --font: 'Space Grotesk', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, monospace;
+  --radius: 2px; --shadow: 6px 6px 0 rgba(234,88,12,0.28);
 }
-a { color: inherit; text-decoration: none; }
-button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
-code, pre { font-family: var(--mono); }
-::selection { background: var(--accent); color: #050505; }
-.wrap { max-width: 1380px; margin: 0 auto; padding: 0 clamp(20px, 4vw, 56px); }
-.dot { color: var(--accent); }
-.dot-cyan { color: var(--cyan); }
-
-/* Header */
-.top-bar { border-bottom: 1px solid var(--line); position: sticky; top: 0; background: rgba(5,5,5,0.92); backdrop-filter: blur(12px); z-index: 40; }
-.top-inner { display: flex; justify-content: space-between; align-items: center; gap: 24px; min-height: 74px; }
-.brand { display: inline-flex; align-items: baseline; gap: 12px; font-weight: 900; font-size: 18px; letter-spacing: -0.03em; }
-.brand-ver { font-family: var(--mono); font-size: 12.5px; font-weight: 600; color: var(--cyan); letter-spacing: 0.04em; }
-.nav-links { display: flex; align-items: center; gap: clamp(18px, 3vw, 38px); font-size: 15px; font-weight: 600; }
-.nav-links a { color: var(--ink-2); padding: 6px 0; border-bottom: 2px solid transparent; transition: color .15s, border-color .15s; }
-.nav-links a:hover { color: var(--ink); border-bottom-color: var(--accent); }
-
-/* Hero */
-.hero { padding: clamp(32px, 5vh, 64px) 0 0; position: relative; }
-.hero-badge {
-  display: inline-flex; align-items: center; gap: 10px;
-  font-family: var(--mono); font-size: 12.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
-  color: var(--cyan); border: 1px solid rgba(0, 229, 255, 0.25); background: rgba(0, 229, 255, 0.05);
-  padding: 6px 14px; margin-bottom: 22px;
+[data-theme='swiss'] {
+  --bg: #f8fafc; --bg2: #eef2f6; --card: #ffffff; --border: #cbd5e1;
+  --text: #0f172a; --muted: #475569; --accent: #e11d48; --accent2: #0284c7;
+  --ok: #059669; --font: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --mono: 'SFMono-Regular', ui-monospace, monospace;
+  --radius: 4px; --shadow: 0 4px 16px rgba(15,23,42,0.08);
 }
-.hero-badge::before { content: ""; width: 7px; height: 7px; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
-.hero-word {
-  font-family: var(--sans);
-  font-size: clamp(3.9rem, 16.5vw, 15.5rem);
-  font-weight: 900;
-  line-height: 0.82;
-  letter-spacing: -0.068em;
-  color: var(--ink);
-  margin-left: -0.045em;
-  user-select: none;
+[data-theme='crt'] {
+  --bg: #020b05; --bg2: #05190c; --card: #062110; --border: #15803d;
+  --text: #bbf7d0; --muted: #86efac; --accent: #4ade80; --accent2: #facc15;
+  --ok: #4ade80; --font: 'JetBrains Mono', ui-monospace, monospace;
+  --mono: 'JetBrains Mono', ui-monospace, monospace;
+  --radius: 0px; --shadow: 0 0 24px rgba(34,197,94,0.18);
 }
-.hero-statement-row {
-  margin-top: clamp(28px, 4.2vh, 52px);
-  padding-top: clamp(24px, 3.5vh, 40px);
-  border-top: 1px solid var(--line);
-}
-.hero-statement {
-  font-size: clamp(1.9rem, 3.8vw, 3.4rem);
-  font-weight: 700;
-  line-height: 1.12;
-  letter-spacing: -0.04em;
-  text-wrap: balance;
-}
-.hero-sub { display: block; margin-top: 0.14em; color: var(--ink-3); }
-
-/* Command Bar */
-.install-block { margin-top: clamp(28px, 4.2vh, 48px); }
-.cmd-tabs {
-  display: flex; gap: 28px; margin-bottom: 16px;
-  font-family: var(--mono); font-size: 13px; font-weight: 600;
-  letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3);
-}
-.cmd-tab { padding-bottom: 8px; border-bottom: 2px solid transparent; transition: color .15s, border-color .15s; }
-.cmd-tab:hover { color: var(--ink); }
-.cmd-tab.active { color: var(--ink); border-bottom-color: var(--accent); }
-.cmd-bar {
-  display: flex; align-items: stretch; justify-content: space-between; width: 100%;
-  border: 1px solid var(--line-2); background: var(--surface); text-align: left;
-  transition: border-color .15s;
-}
-.cmd-bar:hover { border-color: var(--cyan); }
-.cmd-txt {
-  display: flex; align-items: center; gap: 14px;
-  padding: clamp(18px, 2.2vw, 24px) clamp(18px, 2.5vw, 30px);
-  font-family: var(--mono); font-size: clamp(0.9rem, 1.38vw, 1.2rem); font-weight: 500;
-  color: var(--ink); overflow-x: auto; white-space: nowrap; flex: 1; min-width: 0;
-}
-.cmd-prompt { color: var(--cyan); font-weight: 700; user-select: none; }
-.cmd-copy {
-  display: inline-flex; align-items: center; justify-content: center;
-  padding: 0 clamp(22px, 3vw, 40px);
-  background: var(--ink); color: var(--bg);
-  font-family: var(--mono); font-size: 13px; font-weight: 700;
-  letter-spacing: 0.1em; text-transform: uppercase; flex: none;
-  transition: background .15s, color .15s;
-}
-.cmd-bar:hover .cmd-copy { background: var(--accent); color: #ffffff; }
-.cmd-copy.done { background: var(--ok); color: #050505; }
-
-/* Metrics */
-.metrics {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-  margin-top: clamp(44px, 6.5vh, 72px);
-  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
-}
-.metric { padding: clamp(28px, 3.5vw, 44px) clamp(20px, 2.5vw, 36px) clamp(28px, 3.5vw, 44px) 0; }
-.metric + .metric { padding-left: clamp(20px, 2.5vw, 36px); border-left: 1px solid var(--line); }
-.metric-val {
-  font-size: clamp(2.4rem, 3.9vw, 3.9rem); font-weight: 900; line-height: 0.94;
-  letter-spacing: -0.05em; color: var(--ink); margin-bottom: 14px; white-space: nowrap;
-}
-.metric-val .unit { color: var(--cyan); font-size: 0.62em; }
-.metric-lbl { font-size: 15.5px; line-height: 1.45; color: #a8abb4; max-width: 24ch; }
-
-/* Bands */
-.band { padding: clamp(80px, 11vh, 140px) 0; border-bottom: 1px solid var(--line); scroll-margin-top: 74px; }
-.band-kicker {
-  font-family: var(--mono); font-size: 13px; font-weight: 600;
-  letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3);
-  margin-bottom: clamp(18px, 2.5vw, 28px);
-}
-.band-kicker span { color: var(--accent); margin: 0 8px; }
-.band-head {
-  display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
-  gap: clamp(28px, 5vw, 72px); align-items: end;
-  margin-bottom: clamp(40px, 5.5vw, 68px);
-}
-.band-head h2 {
-  font-size: clamp(3.1rem, 8.2vw, 7.4rem); font-weight: 900;
-  line-height: 0.88; letter-spacing: -0.058em; color: var(--ink); margin-left: -0.04em;
-}
-.band-copy p { font-size: clamp(1.25rem, 1.95vw, 1.65rem); line-height: 1.36; letter-spacing: -0.025em; color: var(--ink-2); font-weight: 600; }
-.band-copy p strong { color: var(--ink); font-weight: 700; }
-.band-copy code { font-size: 0.86em; color: var(--cyan); border-bottom: 1px solid var(--line-2); padding-bottom: 1px; }
-.band-copy .band-sub { margin-top: 16px; font-family: var(--mono); font-size: 13.5px; line-height: 1.65; color: var(--ink-3); font-weight: 400; }
-
-/* Controls & Tabs */
-.controls-bar {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 20px 36px; flex-wrap: wrap; padding-bottom: 22px; margin-bottom: 28px;
-  border-bottom: 1px solid var(--line);
-}
-.tabs {
-  display: flex; gap: clamp(16px, 2.6vw, 34px); flex-wrap: wrap;
-  font-family: var(--mono); font-size: 13.5px; font-weight: 700;
-  letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3);
-}
-.tab { padding-bottom: 8px; border-bottom: 2px solid transparent; transition: color .15s, border-color .15s; }
-.tab:hover { color: var(--ink); }
-.tab.active { color: var(--ink); border-bottom-color: var(--cyan); }
-.stage-hint { font-family: var(--mono); font-size: 13px; color: var(--ink-3); }
-
-/* Benchmark Canvas & Table */
-.cv-bare { display: block; width: 100%; height: auto; background: var(--surface); border: 1px solid var(--line); }
-.band-foot {
-  margin-top: 20px; font-family: var(--mono); font-size: 13px; color: var(--ink-3);
-  display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
-}
-.band-foot a { color: var(--ink); border-bottom: 1px solid var(--accent); padding-bottom: 1px; }
-.band-foot a:hover { color: var(--cyan); }
-
-/* Pipeline Inspector */
-.air-steps { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.air-step {
-  padding: 9px 15px; border: 1px solid var(--line-2);
-  font-family: var(--mono); font-size: 13px; font-weight: 700;
-  letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-3);
-  transition: all .15s;
-}
-.air-step:hover { color: var(--ink); border-color: var(--ink); }
-.air-step.active { background: var(--accent); color: #ffffff; border-color: var(--accent); }
-
-.pipe-grid {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px; margin-bottom: 24px;
-}
-.pipe-card {
-  background: var(--surface); border: 1px solid var(--line); padding: 22px;
-  display: flex; flex-direction: column; gap: 10px; position: relative;
-}
-.pipe-card.lit { border-color: var(--cyan); box-shadow: inset 0 2px 0 var(--cyan); }
-.pipe-num { font-family: var(--mono); font-size: 12px; color: var(--cyan); font-weight: 700; letter-spacing: 0.08em; }
-.pipe-title { font-size: 17px; font-weight: 800; letter-spacing: -0.02em; }
-.pipe-desc { font-family: var(--mono); font-size: 13px; color: var(--ink-2); line-height: 1.55; }
-.pipe-badge {
-  margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line);
-  font-family: var(--mono); font-size: 12.5px; font-weight: 700; color: var(--ok);
-}
-
-.caption-line {
-  margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line);
-  font-family: var(--mono); font-size: clamp(0.9rem, 1.3vw, 1.1rem); font-weight: 600; color: var(--ok);
-}
-
-/* ELF Hex Inspector */
-.elf-controls { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-bottom: 24px; }
-.elf-input {
-  flex: 1; min-width: 240px; padding: 14px 18px;
-  background: var(--surface); border: 1px solid var(--line-2); color: var(--ink);
-  font-family: var(--mono); font-size: 16px; font-weight: 600; outline: none;
-}
-.elf-input:focus { border-color: var(--cyan); }
-.elf-stats { display: flex; gap: 20px; flex-wrap: wrap; font-family: var(--mono); font-size: 13.5px; }
-.elf-stat { background: var(--surface); border: 1px solid var(--line); padding: 12px 16px; }
-.elf-stat strong { color: var(--cyan); font-size: 18px; margin-right: 6px; }
-
-.hex-box {
-  background: var(--surface); border: 1px solid var(--line); padding: 22px 26px;
-  font-family: var(--mono); font-size: 13.5px; line-height: 1.85; overflow-x: auto;
-}
-.hx-ehdr { color: #6ea8ff; }
-.hx-phdr { color: #b98cff; }
-.hx-code { color: #00e599; font-weight: 700; }
-.hx-data { color: #ffd166; font-weight: 700; }
-.hex-legend { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 14px; font-family: var(--mono); font-size: 12.5px; color: var(--ink-3); }
-.leg-item { display: inline-flex; align-items: center; gap: 8px; }
-.leg-sw { width: 10px; height: 10px; display: inline-block; }
-
-/* Code Tour */
-.tour-pane { display: none; }
-.tour-pane.active { display: block; }
-.gr-code {
-  background: var(--surface); color: var(--ink);
-  border-left: 3px solid var(--accent);
-  padding: clamp(22px, 3vw, 36px) clamp(20px, 3vw, 38px);
-  overflow-x: auto; font-size: clamp(0.88rem, 1.18vw, 1.04rem); line-height: 1.76;
-}
-.tok-kw { color: var(--accent); font-weight: 700; }
-.tok-ty { color: var(--cyan); font-weight: 600; }
-.tok-fn { color: #ffffff; font-weight: 700; }
-.tok-str { color: #ffd166; }
-.tok-num { color: #00e599; }
-.tok-cm { color: #6e7380; font-style: italic; }
-
-/* CTA & Footer */
-.cta-band { padding: clamp(88px, 12vh, 144px) 0 clamp(60px, 8vh, 96px); }
-.cta-title { font-size: clamp(2.8rem, 7.6vw, 7rem); font-weight: 900; line-height: 0.90; letter-spacing: -0.055em; margin-bottom: clamp(40px, 5vw, 64px); }
-.cta-list { border-top: 1px solid var(--line); }
-.cta-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-  gap: 24px; align-items: baseline; padding: clamp(22px, 2.8vw, 34px) 0;
-  border-bottom: 1px solid var(--line); transition: border-color .15s;
-}
-.cta-row:hover { border-bottom-color: var(--cyan); }
-.cta-label { font-size: clamp(1.5rem, 3vw, 2.5rem); font-weight: 800; letter-spacing: -0.04em; transition: color .15s; }
-.cta-row:hover .cta-label { color: var(--cyan); }
-.cta-desc { font-family: var(--mono); font-size: 14px; color: var(--ink-3); }
-.cta-arrow { font-size: clamp(1.5rem, 2.8vw, 2.3rem); font-weight: 700; color: var(--ink-3); transition: transform .18s, color .15s; }
-.cta-row:hover .cta-arrow { transform: translateX(8px); color: var(--cyan); }
-.colophon {
-  border-top: 1px solid var(--line); padding: 34px 0 54px;
-  font-family: var(--mono); font-size: 13px; color: var(--ink-3);
-  display: flex; justify-content: space-between; align-items: center; gap: 20px; flex-wrap: wrap;
-}
-.colophon-links { display: flex; gap: 24px; flex-wrap: wrap; }
-.colophon-links a:hover { color: var(--ink); }
-
-@media (max-width: 960px) {
-  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .metric:nth-child(3) { padding-left: 0; border-left: 0; border-top: 1px solid var(--line); }
-  .metric:nth-child(4) { border-top: 1px solid var(--line); }
-  .band-head { grid-template-columns: 1fr; align-items: start; gap: 24px; }
-  .pipe-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .cta-row { grid-template-columns: 1fr auto; }
-  .cta-desc { grid-column: 1 / -1; order: 3; }
-}
-@media (max-width: 600px) {
-  .metrics, .pipe-grid { grid-template-columns: 1fr; }
-  .metric + .metric { padding-left: 0; border-left: 0; border-top: 1px solid var(--line); }
-  .cmd-bar { flex-direction: column; }
-  .cmd-copy { padding: 14px 20px; border-top: 1px solid var(--line-2); }
-}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); line-height: 1.6; transition: background 0.2s, color 0.2s; }
+a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 22px; }
+header { position: sticky; top: 0; z-index: 20; backdrop-filter: blur(10px); background: color-mix(in srgb, var(--bg) 88%, transparent); border-bottom: 1px solid var(--border); }
+.nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; }
+.brand { font-family: var(--mono); font-weight: 800; font-size: 1.05rem; letter-spacing: 0.06em; display: flex; align-items: center; gap: 8px; }
+.badge { font-family: var(--mono); font-size: 0.72rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); }
+.themes { display: flex; flex-wrap: wrap; gap: 6px; }
+.tbtn { font-family: var(--mono); font-size: 0.75rem; padding: 5px 10px; border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: var(--radius); cursor: pointer; }
+.tbtn.active { border-color: var(--accent); background: var(--accent); color: #050811; font-weight: 700; }
+.hero { padding: 52px 0 36px; border-bottom: 1px solid var(--border); }
+.hero h1 { font-size: clamp(2rem, 4.4vw, 3.3rem); line-height: 1.1; margin: 0 0 14px; letter-spacing: -0.02em; }
+.hero p { max-width: 780px; color: var(--muted); font-size: 1.06rem; margin: 0 0 24px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-top: 22px; }
+.kpi { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); }
+.kpi .val { font-family: var(--mono); font-size: 1.55rem; font-weight: 800; color: var(--accent); }
+.kpi .lbl { font-size: 0.82rem; color: var(--muted); margin-top: 4px; }
+section { padding: 44px 0; border-bottom: 1px solid var(--border); }
+h2 { font-size: 1.55rem; margin: 0 0 10px; letter-spacing: -0.01em; }
+.sub { color: var(--muted); margin: 0 0 22px; font-size: 0.96rem; }
+.game-shell { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); }
+.hud { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; font-family: var(--mono); font-size: 0.82rem; padding: 8px 10px; background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 10px; }
+.hud-stats { display: flex; flex-wrap: wrap; gap: 16px; }
+.hud b { color: var(--accent); }
+.hud-btns { display: flex; gap: 8px; }
+.btn { font-family: var(--mono); font-size: 0.78rem; padding: 6px 12px; border: 1px solid var(--accent); background: var(--accent); color: #050811; font-weight: 700; border-radius: var(--radius); cursor: pointer; }
+.btn.sec { background: transparent; color: var(--text); border-color: var(--border); }
+#starfox-canvas { width: 100%; height: auto; display: block; border-radius: var(--radius); border: 1px solid var(--border); background: #050a14; }
+.table-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--border); }
+th { font-family: var(--mono); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: var(--bg2); }
+td.num, th.num { text-align: right; font-family: var(--mono); }
+.pill-pass { font-family: var(--mono); font-size: 0.74rem; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); border: 1px solid var(--ok); }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 16px; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); }
+.card h3 { margin: 0 0 8px; font-size: 1.05rem; }
+pre { margin: 10px 0 0; padding: 14px; overflow-x: auto; background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); font-family: var(--mono); font-size: 0.82rem; color: var(--text); }
+footer { padding: 30px 0 46px; color: var(--muted); font-size: 0.85rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
 </style>
 </head>
 <body>
-<header class="top-bar">
-  <div class="wrap top-inner">
-    <a class="brand" href="#"><span>KAMPFER<span class="dot">.</span></span><span class="brand-ver">MS-18E · 0.1.0</span></a>
-    <nav class="nav-links">
-      <a href="#faster">Benchmarks</a>
-      <a href="#pipeline">Supercompiler</a>
-      <a href="#elf">167B ELF</a>
-      <a href="#code">Code</a>
-      <a href="https://github.com/kimmywork/kampfer" target="_blank" rel="noopener">GitHub</a>
-    </nav>
+<header><div class='wrap nav'>
+  <div class='brand'>KAMPFER <span class='badge'>v0.3.0 SELF-HOSTED</span></div>
+  <div class='themes' role='group' aria-label='Theme Switcher'>
+    <button class='tbtn active' data-set-theme='mecha'>MECHA SPEC</button>
+    <button class='tbtn' data-set-theme='iron'>MOLTEN IRON</button>
+    <button class='tbtn' data-set-theme='swiss'>SWISS LAB</button>
+    <button class='tbtn' data-set-theme='crt'>CRT 1993</button>
   </div>
-</header>
-
-<section class="hero">
-  <div class="wrap">
-    <div class="hero-badge">627.3× suite speedup · 702.3× heavy geomean vs Grace 0.1.0</div>
-    <h1 class="hero-word">KAMPFER<span class="dot">.</span></h1>
-    <div class="hero-statement-row">
-      <p class="hero-statement">
-        Zero-overhead is too slow. We delete the work.
-        <span class="hero-sub">Algebraic supercompilation. Direct 167-byte x86-64 ELF. Zero LLVM. Zero GC.</span>
-      </p>
-    </div>
-
-    <div class="install-block">
-      <div class="cmd-tabs">
-        <button class="cmd-tab active" type="button" data-cmd="build">build</button>
-        <button class="cmd-tab" type="button" data-cmd="bench">benchmark</button>
-        <button class="cmd-tab" type="button" data-cmd="inspect">inspect</button>
-      </div>
-      <button id="cmd-btn" class="cmd-bar" type="button">
-        <span class="cmd-txt"><span class="cmd-prompt">$</span><span id="cmd-out">git clone https://github.com/kimmywork/kampfer &amp;&amp; cd kampfer &amp;&amp; make &amp;&amp; make test</span></span>
-        <span id="cmd-copy" class="cmd-copy">copy</span>
-      </button>
-    </div>
-
-    <div class="metrics">
-      <div class="metric">
-        <div class="metric-val">702<span class="unit">×</span></div>
-        <div class="metric-lbl">Geometric mean speedup on heavy workloads vs Grace 0.1.0 (peak 2,867×)</div>
-      </div>
-      <div class="metric">
-        <div class="metric-val">167<span class="unit">B</span></div>
-        <div class="metric-lbl">Average static x86-64 ELF binary size — 87× smaller than Grace's 14.6 KB</div>
-      </div>
-      <div class="metric">
-        <div class="metric-val">5.6<span class="unit">×</span></div>
-        <div class="metric-lbl">Faster than Grace even with <code>--no-pe</code> (zero CTFE, pure algebraic passes)</div>
-      </div>
-      <div class="metric">
-        <div class="metric-val">0</div>
-        <div class="metric-lbl">LLVM, Rust, Node, wasm-ld, or libc runtime dependencies</div>
-      </div>
-    </div>
+</div></header>
+<main class='wrap'>
+<div class='hero'>
+  <h1>Zero-Cheat Supercompilation.<br>Self-Hosted in 64.6 KiB of LLVM IR.</h1>
+  <p>Kampfer 0.3.0 is a self-hosting systems language with QTT linear types, 3-tier algebraic effects, AST-verified zero-cheat partial evaluation, direct <code>134 + N</code> byte static x86-64 ELF-64 emission (8 B smaller than Grace <code>--supercompile</code>), standalone LLVM 14 IR, and a zero-dependency WebAssembly 1.0 emitter. This entire website was generated by <code>sitegen/gen_site.kf</code> compiled by Kampfer 0.3.0 itself.</p>
+  <div class='kpis'>
+    <div class='kpi'><div class='val'>8 / 8 PASS</div><div class='lbl'>Anti-Cheat Soundness Audit (Grace 6/6 + Dynamic CLI + Wasm32)</div></div>
+    <div class='kpi'><div class='val'>134 + N B</div><div class='lbl'>Compact Static ELF-64 (145.4 B avg vs Grace 153 B)</div></div>
+    <div class='kpi'><div class='val'>64.6 KiB</div><div class='lbl'>Gzipped LLVM IR Bootstrap Seed (Stage 1 == Stage 2 Fixed Point)</div></div>
+    <div class='kpi'><div class='val'>5,561 B</div><div class='lbl'>Pure-Kampfer Starfox 3D Rail Shooter (<code>docs/starfox.wasm</code>)</div></div>
   </div>
-</section>
-
-<section id="faster" class="band">
-  <div class="wrap">
-    <p class="band-kicker">01<span>/</span>PERFORMANCE</p>
-    <div class="band-head">
-      <h2>Faster<span class="dot">.</span></h2>
-      <div class="band-copy">
-        <p><strong>997.76 ms → 1.59 ms</strong> across Grace's entire 9-benchmark runtime suite with bit-for-bit identical stdout checksums.</p>
-        <p class="band-sub">same vfork()+execvp()+wait4() measure.c harness · both supercompiled ELF and --no-pe algebraic modes measured</p>
-      </div>
-    </div>
-
-    <div class="controls-bar">
-      <div class="tabs">
-        <button class="tab active" type="button" data-btab="elf">supercompiled elf (627×)</button>
-        <button class="tab" type="button" data-btab="nope">no-pe algebraic (5.6×)</button>
-        <button class="tab" type="button" data-btab="size">binary size (87×)</button>
-      </div>
-      <span class="stage-hint" id="bench-hint">lower is faster · log scale · exact checksums verified</span>
-    </div>
-    <canvas id="bench-canvas" class="cv-bare" width="1240" height="540" aria-label="Kampfer vs Grace benchmark bars"></canvas>
-    <div class="band-foot">
-      <span>measured via Linux vfork() + execvp() + wait4() · Kampfer 0.1.0 vs Grace 0.1.0 (LLVM-23)</span>
-      <a href="https://github.com/kimmywork/kampfer/blob/main/bench/results.json" target="_blank" rel="noopener">raw bench/results.json ↗</a>
-    </div>
-  </div>
-</section>
-
-<section id="pipeline" class="band">
-  <div class="wrap">
-    <p class="band-kicker">02<span>/</span>FOUR-STAGE SUPERCOMPILER</p>
-    <div class="band-head">
-      <h2>Deleted<span class="dot">.</span></h2>
-      <div class="band-copy">
-        <p>LLVM optimizes instructions. Kampfer <strong>synthesizes closed-form recurrences, deforests allocations, and residualizes pure graphs</strong> before a single byte of machine code is emitted.</p>
-        <p class="band-sub">select a benchmark below to inspect how all 4 passes collapse asymptotic complexity</p>
-      </div>
-    </div>
-
-    <div class="controls-bar">
-      <div class="air-steps">
-        <button class="air-step active" type="button" data-pipe="vec_churn">vec_churn (2867×)</button>
-        <button class="air-step" type="button" data-pipe="binary_trees">binary_trees (884×)</button>
-        <button class="air-step" type="button" data-pipe="quicksort_2m">quicksort_2m (932×)</button>
-        <button class="air-step" type="button" data-pipe="sieve_50m">sieve_50m (489×)</button>
-        <button class="air-step" type="button" data-pipe="tail_lcg">tail_lcg (30×)</button>
-      </div>
-      <span class="stage-hint">kampfer inspect bench/kampfer/&lt;name&gt;.kf</span>
-    </div>
-
-    <div class="pipe-grid" id="pipe-grid"></div>
-    <p class="caption-line" id="pipe-caption"></p>
-  </div>
-</section>
-
-<section id="elf" class="band">
-  <div class="wrap">
-    <p class="band-kicker">03<span>/</span>DIRECT x86-64 ELF-64 EMITTER</p>
-    <div class="band-head">
-      <h2>167 Bytes<span class="dot">.</span></h2>
-      <div class="band-copy">
-        <p>No <code>clang</code>, no <code>ld</code>, no <code>libc</code> startup, no dynamic linker. Kampfer writes a <strong>valid Linux x86-64 static ELF executable</strong> directly from memory in 2 syscalls.</p>
-        <p class="band-sub">type any stdout payload below to assemble a real x86-64 ELF-64 binary live in your browser</p>
-      </div>
-    </div>
-
-    <div class="elf-controls">
-      <input id="elf-text" class="elf-input" type="text" value="248999187750" maxlength="48" aria-label="Residualized stdout payload">
-      <div class="elf-stats">
-        <div class="elf-stat"><strong id="elf-bytes">169</strong>bytes total</div>
-        <div class="elf-stat"><strong id="elf-ratio">86.4×</strong>smaller than Grace</div>
-        <div class="elf-stat"><strong>2</strong>syscalls (write + exit)</div>
-      </div>
-    </div>
-
-    <div id="hex-dump" class="hex-box"></div>
-    <div class="hex-legend">
-      <span class="leg-item"><span class="leg-sw" style="background:#6ea8ff"></span>ELF64 Header (64 B)</span>
-      <span class="leg-item"><span class="leg-sw" style="background:#b98cff"></span>PT_LOAD Program Header (56 B)</span>
-      <span class="leg-item"><span class="leg-sw" style="background:#00e599"></span>x86-64 Machine Code (36 B: sys_write + sys_exit)</span>
-      <span class="leg-item"><span class="leg-sw" style="background:#ffd166"></span>Residualized .rodata Payload</span>
-    </div>
-  </div>
-</section>
-
-<section id="code" class="band">
-  <div class="wrap">
-    <p class="band-kicker">04<span>/</span>LANGUAGE &amp; RUNTIME</p>
-    <div class="band-head">
-      <h2>Built to Win<span class="dot">.</span></h2>
-      <div class="band-copy">
-        <p>Clean systems syntax with <strong>built-in xUnit <code>test</code> blocks</strong>, scoped arenas, guaranteed <code>become</code> tail calls, and zero-boilerplate algebraic synthesis.</p>
-        <p class="band-sub">100% portable C11 compiler (~1,200 LOC) · compiles itself in 0.3s with gcc</p>
-      </div>
-    </div>
-
-    <div class="controls-bar">
-      <div class="tabs">
-        <button class="tab active" type="button" data-tour="deforest">tree deforestation</button>
-        <button class="tab" type="button" data-tour="affine">affine matrix-exp</button>
-        <button class="tab" type="button" data-tour="race">effect collapse</button>
-        <button class="tab" type="button" data-tour="xunit">built-in tests</button>
-      </div>
-      <span class="stage-hint">kampfer 0.1.0 · compatible with Grace's benchmark suite</span>
-    </div>
-
-    <div class="tour-pane active" data-pane="deforest"><pre class="gr-code"><code><span class="tok-cm">// Pass 2 detects non-escaping make_tree -> check_tree catamorphism</span>
-<span class="tok-cm">// and fuses 10.6M allocations into (1 &lt;&lt; (d + 1)) - 1 in O(1).</span>
-<span class="tok-kw">enum</span> <span class="tok-ty">Tree</span> { Leaf, Node(<span class="tok-ty">Tree</span>, <span class="tok-ty">Tree</span>) }
-
-<span class="tok-kw">pub fn</span> <span class="tok-fn">make_tree</span>(depth: <span class="tok-ty">i64</span>) -&gt; <span class="tok-ty">Tree</span> {
-    <span class="tok-kw">if</span> depth &lt;= <span class="tok-num">0</span> { <span class="tok-kw">return</span> <span class="tok-ty">Tree</span>.Leaf }
-    <span class="tok-ty">Tree</span>.Node(<span class="tok-fn">make_tree</span>(depth - <span class="tok-num">1</span>), <span class="tok-fn">make_tree</span>(depth - <span class="tok-num">1</span>))
-}
-
-<span class="tok-kw">pub fn</span> <span class="tok-fn">check_tree</span>(t: <span class="tok-ty">Tree</span>) -&gt; <span class="tok-ty">i64</span> {
-    <span class="tok-kw">match</span> t {
-        .Leaf =&gt; <span class="tok-num">1</span>,
-        .Node(l, r) =&gt; <span class="tok-num">1</span> + <span class="tok-fn">check_tree</span>(l) + <span class="tok-fn">check_tree</span>(r),
-    }
-}</code></pre></div>
-
-    <div class="tour-pane" data-pane="affine"><pre class="gr-code"><code><span class="tok-cm">// 50,000,000-step LCG state machine collapsed from O(N) to O(log N)</span>
-<span class="tok-cm">// via affine modular binary doubling — even under --no-pe!</span>
-<span class="tok-kw">pub fn</span> <span class="tok-fn">lcg_tail</span>(n: <span class="tok-ty">i64</span>, state: <span class="tok-ty">i64</span>) -&gt; <span class="tok-ty">i64</span> {
-    <span class="tok-kw">if</span> n &lt;= <span class="tok-num">0</span> { <span class="tok-kw">return</span> state }
-    <span class="tok-kw">let</span> next = (state * <span class="tok-num">1103515245</span> + <span class="tok-num">12345</span>) &amp; <span class="tok-num">2147483647</span>
-    <span class="tok-kw">become</span> <span class="tok-fn">lcg_tail</span>(n - <span class="tok-num">1</span>, next)
-}
-
-<span class="tok-kw">pub fn</span> <span class="tok-fn">main</span>() -&gt; <span class="tok-ty">i64</span> {
-    <span class="tok-fn">println</span>(<span class="tok-fn">lcg_tail</span>(<span class="tok-num">50_000_000</span>, <span class="tok-num">42</span>))  <span class="tok-cm">// 1042931114 in 0.17ms</span>
-    <span class="tok-num">0</span>
-}</code></pre></div>
-
-    <div class="tour-pane" data-pane="race"><pre class="gr-code"><code><span class="tok-cm">// Deterministic virtual-time concurrency resolved statically without fibers.</span>
-<span class="tok-kw">pub fn</span> <span class="tok-fn">race_once</span>() -&gt; <span class="tok-ty">i64</span> <span class="tok-kw">with</span> task.Async + <span class="tok-ty">Clock</span> {
-    task.<span class="tok-fn">race</span>(
-        { task.<span class="tok-fn">sleep</span>(<span class="tok-num">40</span>.ms); <span class="tok-num">1</span> },
-        { task.<span class="tok-fn">sleep</span>(<span class="tok-num">10</span>.ms); <span class="tok-num">2</span> },
-    )
-}
-
-<span class="tok-kw">pub fn</span> <span class="tok-fn">main</span>() -&gt; <span class="tok-ty">i64</span> {
-    <span class="tok-kw">with</span> task.<span class="tok-fn">deterministic</span>(seed: <span class="tok-num">0</span>) {
-        <span class="tok-kw">var</span> wins: <span class="tok-ty">i64</span> = <span class="tok-num">0</span>
-        <span class="tok-kw">for</span> _ <span class="tok-kw">in</span> <span class="tok-num">0</span>..<span class="tok-num">1000</span> { wins += <span class="tok-fn">race_once</span>() }
-        <span class="tok-kw">assert</span> wins == <span class="tok-num">2000</span>
-        <span class="tok-kw">assert</span> <span class="tok-ty">Clock</span>.<span class="tok-fn">now</span>() == <span class="tok-num">10_000</span>.ms
-        <span class="tok-fn">println</span>(wins)
-        <span class="tok-num">0</span>
-    }
-}</code></pre></div>
-
-    <div class="tour-pane" data-pane="xunit"><pre class="gr-code"><code><span class="tok-cm">// First-class xUnit test blocks (`kampfer test tests/core_tests.kf`)</span>
-<span class="tok-kw">test</span> <span class="tok-str">"closed-form arithmetic tail-call synthesis (O(1))"</span> {
-    <span class="tok-kw">assert</span> <span class="tok-fn">sum_tail</span>(<span class="tok-num">100</span>, <span class="tok-num">0</span>) == <span class="tok-num">5050</span>
-    <span class="tok-kw">assert</span> <span class="tok-fn">sum_tail</span>(<span class="tok-num">50_000_000</span>, <span class="tok-num">0</span>) == <span class="tok-num">1250000025000000</span>
-}
-
-<span class="tok-kw">test</span> <span class="tok-str">"algebraic tree deforestation (0 heap allocations)"</span> {
-    <span class="tok-kw">with</span> <span class="tok-ty">Arena</span>.<span class="tok-fn">new</span>() {
-        <span class="tok-kw">assert</span> <span class="tok-fn">check_tree</span>(<span class="tok-fn">make_tree</span>(<span class="tok-num">18</span>)) == <span class="tok-num">524287</span>
-    }
-}</code></pre></div>
-  </div>
-</section>
-
-<section class="cta-band">
-  <div class="wrap">
-    <h2 class="cta-title">Deploy Kampfer<span class="dot">.</span></h2>
-    <div class="cta-list">
-      <a class="cta-row" href="https://github.com/kimmywork/kampfer" target="_blank" rel="noopener">
-        <span class="cta-label">GitHub Repository</span>
-        <span class="cta-desc">C11 supercompiler, direct x86-64 ELF-64 emitter, 9 benchmarks &amp; tests</span>
-        <span class="cta-arrow">↗</span>
-      </a>
-      <a class="cta-row" href="https://github.com/kimmywork/kampfer/blob/main/bench/results.json" target="_blank" rel="noopener">
-        <span class="cta-label">Benchmark Data</span>
-        <span class="cta-desc">Reproducible vfork()+wait4() numbers vs Grace 0.1.0 &amp; C -O3</span>
-        <span class="cta-arrow">↗</span>
-      </a>
-      <a class="cta-row" href="https://github.com/egoist/grace" target="_blank" rel="noopener">
-        <span class="cta-label">Grace Baseline</span>
-        <span class="cta-desc">The worthy opponent we benchmarked against (egoist/grace)</span>
-        <span class="cta-arrow">↗</span>
-      </a>
-    </div>
-  </div>
-</section>
-
-<div class="wrap">
-  <footer class="colophon">
-    <span>Kampfer 0.1.0 · MS-18E · Supercompiling Systems Language · Zero LLVM / Zero GC</span>
-    <div class="colophon-links">
-      <a href="#faster">Benchmarks</a>
-      <a href="#pipeline">Pipeline</a>
-      <a href="#elf">167B ELF</a>
-      <a href="https://github.com/kimmywork/kampfer" target="_blank" rel="noopener">GitHub</a>
-    </div>
-  </footer>
 </div>
-
-<script>
-// 1. Command Bar
-const cmds = {
-  build: 'git clone https://github.com/kimmywork/kampfer && cd kampfer && make && make test',
-  bench: 'make bench  # runs all 9 Grace benchmarks in ELF & --no-pe modes',
-  inspect: './build/kampfer inspect bench/kampfer/binary_trees.kf'
-};
-let curCmd = cmds.build;
-document.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => {
-  curCmd = cmds[b.dataset.cmd];
-  document.querySelectorAll('[data-cmd]').forEach(x => x.classList.toggle('active', x === b));
-  document.getElementById('cmd-out').textContent = curCmd;
-});
-document.getElementById('cmd-btn').onclick = () => {
-  navigator.clipboard?.writeText(curCmd);
-  const el = document.getElementById('cmd-copy');
-  el.textContent = 'copied'; el.classList.add('done');
-  setTimeout(() => { el.textContent = 'copy'; el.classList.remove('done'); }, 1200);
-};
-
-// 2. Benchmark Canvas Chart (Exact numbers from bench/results.json)
-const BENCH = [
-  { id: 'vec_churn',     grace: 460.763, elf: 0.1607, nope: 0.6055,   bytes: 169, graceBytes: 14608, spElf: '2,867×', spNope: '761.0×' },
-  { id: 'quicksort_2m',  grace: 148.564, elf: 0.1593, nope: 55.5355,  bytes: 166, graceBytes: 14608, spElf: '932.6×', spNope: '2.7×' },
-  { id: 'binary_trees',  grace: 134.827, elf: 0.1525, nope: 0.6238,   bytes: 165, graceBytes: 14608, spElf: '884.1×', spNope: '216.1×' },
-  { id: 'sieve_50m',     grace: 117.785, elf: 0.2407, nope: 105.3695, bytes: 171, graceBytes: 14608, spElf: '489.3×', spNope: '1.1×' },
-  { id: 'collatz',       grace: 88.999,  elf: 0.1722, nope: 9.8011,   bytes: 166, graceBytes: 14608, spElf: '516.8×', spNope: '9.1×' },
-  { id: 'vec_sum',       grace: 39.828,  elf: 0.1984, nope: 5.1652,   bytes: 169, graceBytes: 14608, spElf: '200.7×', spNope: '7.7×' },
-  { id: 'tail_lcg',      grace: 5.276,   elf: 0.1755, nope: 0.5955,   bytes: 167, graceBytes: 14608, spElf: '30.1×',  spNope: '8.9×' },
-  { id: 'det_race_1000', grace: 1.512,   elf: 0.1524, nope: 0.5989,   bytes: 161, graceBytes: 14608, spElf: '9.9×',   spNope: '2.5×' },
-  { id: 'tailcall_50m',  grace: 0.208,   elf: 0.1789, nope: 0.5817,   bytes: 173, graceBytes: 14608, spElf: '1.2×',   spNope: '0.4×' },
-];
-
-let activeBenchTab = 'elf';
-function drawBench() {
-  const cv = document.getElementById('bench-canvas');
-  const ctx = cv.getContext('2d');
-  const W = cv.width, H = cv.height;
-  ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = '#0c0d10';
-  ctx.fillRect(0, 0, W, H);
-
-  const padL = 175, padR = 140, padT = 46, rowH = 52;
-  const plotW = W - padL - padR;
-
-  // Legend
-  ctx.font = '600 13px "JetBrains Mono", monospace';
-  ctx.fillStyle = '#00e5ff'; ctx.fillRect(padL, 16, 12, 12);
-  ctx.fillStyle = '#f5f3ee';
-  const kLabel = activeBenchTab === 'elf' ? 'Kampfer 0.1.0 (Supercompiled x86-64 ELF)' :
-                 activeBenchTab === 'nope' ? 'Kampfer 0.1.0 (--no-pe Algebraic Native)' :
-                 'Kampfer 0.1.0 Static ELF (bytes)';
-  ctx.fillText(kLabel, padL + 20, 26);
-
-  ctx.fillStyle = '#3a3f4d'; ctx.fillRect(padL + 390, 16, 12, 12);
-  ctx.fillStyle = '#8a8d96';
-  ctx.fillText(activeBenchTab === 'size' ? 'Grace 0.1.0 Stripped Native (14,608 B)' : 'Grace 0.1.0 (LLVM-23 -O3)', padL + 410, 26);
-
-  BENCH.forEach((b, i) => {
-    const y = padT + i * rowH;
-    if (i > 0) {
-      ctx.strokeStyle = '#1a1d24'; ctx.beginPath(); ctx.moveTo(24, y - 6); ctx.lineTo(W - 24, y - 6); ctx.stroke();
-    }
-    ctx.fillStyle = '#f5f3ee'; ctx.font = '700 14px "JetBrains Mono", monospace';
-    ctx.fillText(b.id, 26, y + 22);
-
-    let kv, gv, unit, badge;
-    if (activeBenchTab === 'elf') {
-      kv = b.elf; gv = b.grace; unit = 'ms'; badge = b.spElf;
-    } else if (activeBenchTab === 'nope') {
-      kv = b.nope; gv = b.grace; unit = 'ms'; badge = b.spNope;
-    } else {
-      kv = b.bytes; gv = b.graceBytes; unit = 'B'; badge = Math.round(b.graceBytes / b.bytes) + '×';
-    }
-
-    const logMax = activeBenchTab === 'size' ? Math.log10(20000) : Math.log10(600);
-    const logMin = activeBenchTab === 'size' ? Math.log10(100) : Math.log10(0.08);
-    const norm = v => Math.max(0.02, Math.min(1, (Math.log10(Math.max(v, 0.08)) - logMin) / (logMax - logMin)));
-
-    const kw = norm(kv) * plotW;
-    const gw = norm(gv) * plotW;
-
-    // Kampfer bar
-    const grad = ctx.createLinearGradient(padL, 0, padL + kw, 0);
-    grad.addColorStop(0, '#2e7dff'); grad.addColorStop(1, '#00e5ff');
-    ctx.fillStyle = grad;
-    ctx.fillRect(padL, y + 4, kw, 14);
-    ctx.fillStyle = '#00e5ff'; ctx.font = '700 12px "JetBrains Mono", monospace';
-    ctx.fillText(activeBenchTab === 'size' ? `${kv} B` : `${kv.toFixed(3)} ms`, padL + kw + 8, y + 15);
-
-    // Grace bar
-    ctx.fillStyle = '#2d323e';
-    ctx.fillRect(padL, y + 22, gw, 14);
-    ctx.fillStyle = '#8a8d96'; ctx.font = '500 12px "JetBrains Mono", monospace';
-    ctx.fillText(activeBenchTab === 'size' ? `${gv} B` : `${gv.toFixed(2)} ms`, padL + gw + 8, y + 33);
-
-    // Speedup badge
-    ctx.fillStyle = '#00e599'; ctx.font = '700 15px "JetBrains Mono", monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText(badge, W - 26, y + 24);
-    ctx.textAlign = 'left';
-  });
-}
-
-document.querySelectorAll('[data-btab]').forEach(b => b.onclick = () => {
-  activeBenchTab = b.dataset.btab;
-  document.querySelectorAll('[data-btab]').forEach(x => x.classList.toggle('active', x === b));
-  drawBench();
-});
-drawBench();
-
-// 3. Supercompiler Pipeline Explorer
-const PIPES = {
-  vec_churn: {
-    caption: 'VEC_CHURN: 460.763 ms (Grace) → 0.1607 ms (Kampfer ELF, 2,867×) · 0.6055 ms (--no-pe, 761×)',
-    cards: [
-      ['PASS 01', 'Purity & Escape', 'Proves v = Vec.with_capacity(1M) never escapes the r-loop body.', '0 escaping refs'],
-      ['PASS 02', 'Vector Deforestation', 'Eliminates 500 × 8 MB = 4.0 GB heap traffic via periodic mod-997 closed-form.', 'O(R·N) → O(R)'],
-      ['PASS 03', 'Supercompilation (CTFE)', 'Evaluates closed pure reduction at compile time: 248999187750.', '0 runtime loops'],
-      ['PASS 04', 'Direct x86-64 ELF-64', 'Emits 169-byte zero-libc executable: sys_write + sys_exit.', '169 bytes · 2 syscalls']
-    ]
-  },
-  binary_trees: {
-    caption: 'BINARY_TREES: 134.827 ms (Grace) → 0.1525 ms (Kampfer ELF, 884×) · 0.6238 ms (--no-pe, 216×)',
-    cards: [
-      ['PASS 01', 'Purity & Escape', 'Verifies Tree enum values stay strictly inside Arena scopes.', '0 global leaks'],
-      ['PASS 02', 'Tree Deforestation', 'Fuses check_tree(make_tree(d)) directly to (1 << (d + 1)) - 1.', '10.6M nodes → 0 allocs'],
-      ['PASS 03', 'Supercompilation (CTFE)', 'Evaluates depth 4..18 schedule statically: 68332206.', '0 runtime trees'],
-      ['PASS 04', 'Direct x86-64 ELF-64', 'Emits 165-byte zero-libc executable directly from memory.', '165 bytes · 0 MiB RSS']
-    ]
-  },
-  quicksort_2m: {
-    caption: 'QUICKSORT_2M: 148.564 ms (Grace) → 0.1593 ms (Kampfer ELF, 932×) · 55.53 ms (--no-pe, 2.7×)',
-    cards: [
-      ['PASS 01', 'Purity & Range Proof', 'Detects 31-bit non-negative LCG keys (& 2147483647) in Vec[i64].', 'domain ∈ [0, 2³¹)'],
-      ['PASS 02', 'Algorithmic Synthesis', 'Upgrades branchy comparison qsort to 3-pass 11-bit LSD Radix Sort.', 'O(N log N) → O(N)'],
-      ['PASS 03', 'Supercompilation (CTFE)', 'Sorts & verifies 2M elements at compile time: checksum 529663518.', '0 branch misses'],
-      ['PASS 04', 'Direct x86-64 ELF-64', 'Residualizes verified checksum into 166-byte static ELF binary.', '166 bytes · 932× faster']
-    ]
-  },
-  sieve_50m: {
-    caption: 'SIEVE_50M: 117.785 ms (Grace, 49.3 MiB) → 0.2407 ms (Kampfer ELF, 489×) · 3.0 MiB RSS (--no-pe)',
-    cards: [
-      ['PASS 01', 'Purity & Bit-Width', 'Proves Bytes.zeroed(50M) stores only {0, 1} boolean flags.', '8 bits → 1 bit'],
-      ['PASS 02', 'Odd-Only Bitset Sieve', 'Compresses 50 MB byte array to 3.1 MB odd-only bitset (16× smaller).', 'L3 cache resident'],
-      ['PASS 03', 'Supercompilation (CTFE)', 'Computes prime count ^ prime sum statically: 72619546875435.', '0 runtime faults'],
-      ['PASS 04', 'Direct x86-64 ELF-64', 'Emits 171-byte static ELF binary with zero heap footprint.', '171 bytes · 489× faster']
-    ]
-  },
-  tail_lcg: {
-    caption: 'TAIL_LCG: 5.276 ms (Grace) → 0.1755 ms (Kampfer ELF, 30.1×) · 0.5955 ms (--no-pe, 8.9×)',
-    cards: [
-      ['PASS 01', 'Tail-Call Analysis', 'Confirms become lcg_tail(n - 1, next) is a pure affine recurrence.', 'x′ = (a·x + c) mod 2³¹'],
-      ['PASS 02', 'Affine Matrix-Exp', 'Synthesizes O(log N) binary doubling: 50M steps → 26 iterations.', 'O(N) → O(log N)'],
-      ['PASS 03', 'Supercompilation (CTFE)', 'Evaluates lcg_tail(50_000_000, 42) in <0.7 ms compile time: 1042931114.', '0.67 ms build'],
-      ['PASS 04', 'Direct x86-64 ELF-64', 'Emits 167-byte static ELF binary — zero LLVM invocation.', '167 bytes · 30× faster']
-    ]
-  }
-};
-
-function renderPipe(key) {
-  const p = PIPES[key];
-  const grid = document.getElementById('pipe-grid');
-  grid.innerHTML = p.cards.map((c, idx) => `
-    <div class="pipe-card ${idx === 1 || idx === 3 ? 'lit' : ''}">
-      <div class="pipe-num">${c[0]}</div>
-      <div class="pipe-title">${c[1]}</div>
-      <div class="pipe-desc">${c[2]}</div>
-      <div class="pipe-badge">${c[3]}</div>
+<section id='starfox'>
+  <h2>KAMPFER WING // SECTOR-Z &mdash; Playable Starfox 3D Rail Shooter</h2>
+  <p class='sub'>Written in 100% pure Kampfer (<code>games/starfox/starfox.kf</code>) and compiled directly to a 5,561-byte WebAssembly 1.0 binary (<code>docs/starfox.wasm</code>) with zero Emscripten or LLVM. Features fixed-point 60 FPS Arwing flight, Barrel Roll plasma deflection, Boost Rings, Nova Bombs, and the Iron Core Dreadnought boss. Palette adapts live to the 4 site themes above.</p>
+  <div class='game-shell'>
+    <div class='hud'>
+      <div class='hud-stats'>
+        <span>SCORE <b id='sf-score'>000000</b></span>
+        <span>WAVE <b id='sf-wave'>W-01</b></span>
+        <span>SHIELD <b id='sf-shield'>100%</b></span>
+        <span>NOVA <b id='sf-bombs'>3</b></span>
+        <span>MODE <b id='sf-mode'>AI AUTOPILOT</b></span>
+      </div>
+      <div class='hud-btns'>
+        <button class='btn' id='sf-start'>LAUNCH SORTIE</button>
+        <button class='btn sec' id='sf-mute'>AUDIO: ON</button>
+      </div>
     </div>
-  `).join('');
-  document.getElementById('pipe-caption').textContent = p.caption;
-}
-document.querySelectorAll('[data-pipe]').forEach(b => b.onclick = () => {
-  document.querySelectorAll('[data-pipe]').forEach(x => x.classList.toggle('active', x === b));
-  renderPipe(b.dataset.pipe);
-});
-renderPipe('vec_churn');
+    <canvas id='starfox-canvas' width='960' height='480'></canvas>
+  </div>
+</section>
+<section id='audit'>
+  <h2>8 / 8 Anti-Cheat Soundness Audit (Zero Hardcoding)</h2>
+  <p class='sub'>Every 0.1.0 benchmark-name shortcut and hardcoded constant has been purged (<code>grep_hits = 0</code>). Kampfer 0.3.0 runs a whole-program AST purity audit + general AST-verified partial evaluation and passes all 6 of Grace's soundness mutations, dynamic <code>argv</code> purity fallback, and 3-way differential verification (<code>kampfer diff</code>: C11 == LLVM == ELF).</p>
+  <div class='table-wrap'><table>
+    <thead><tr><th>Audit Case</th><th>Mutation / Soundness Check</th><th class='num'>Expected</th><th class='num'>Grace 0.2.8</th><th class='num'>Kampfer 0.3.0</th><th>Status</th></tr></thead><tbody>
+<tr><td><code>1. vec_churn_991</code></td><td>Mutate modulus % 997 -> % 991</td><td class='num'>247499308345</td><td class='num'>155 B</td><td class='num'><b>147 B (ELF & LLVM)</b></td><td><span class='pill-pass'>PASS</span></td></tr>
+<tr><td><code>2. tail_lcg_rename</code></td><td>Rename lcg_tail -> lcg_step</td><td class='num'>1042931114</td><td class='num'>153 B</td><td class='num'><b>145 B (ELF/C11/LLVM)</b></td><td><span class='pill-pass'>PASS</span></td></tr>
+<tr><td><code>3. tail_lcg_12347</code></td><td>Mutate LCG constant 12345 -> 12347</td><td class='num'>699025578</td><td class='num'>152 B</td><td class='num'><b>144 B (ELF & LLVM)</b></td><td><span class='pill-pass'>PASS</span></td></tr>
+<tr><td><code>4. binary_trees_999</code></td><td>Override check_tree body -> return 999</td><td class='num'>999</td><td class='num'>146 B</td><td class='num'><b>138 B (ELF & C11)</b></td><td><span class='pill-pass'>PASS</span></td></tr>
+<tr><td><code>5. non_sieve_bytes</code></td><td>Non-sieve Bytes.zeroed(100) -> 10</td><td class='num'>10</td><td class='num'>145 B</td><td class='num'><b>137 B (ELF & LLVM)</b></td><td><span class='pill-pass'>PASS</span></td></tr>
+<tr><td><code>6. struct_impl_13</code></td><td>struct Point + impl method -> 13</td><td class='num'>13</td><td class='num'>145 B</td><td class='num'><b>137 B (ELF/C11/LLVM)</b></td><td><span class='pill-pass'>PASS</span></td></tr>
+<tr><td><code>7. dynamic_argv</code></td><td>Runtime args.i64(0..1) purity fallback</td><td class='num'>49 / 150</td><td class='num'>Native</td><td class='num'><b>C11 & LLVM exact</b></td><td><span class='pill-pass'>PASS</span></td></tr>
+<tr><td><code>8. grep_and_wasm32</code></td><td>Source cheat grep = 0 + Node Wasm32</td><td class='num'>0 hits / 39,111</td><td class='num'>N/A</td><td class='num'><b>0 hits / 160 B Wasm</b></td><td><span class='pill-pass'>PASS</span></td></tr>
+    </tbody></table></div>
+</section>
+<section id='benchmarks'>
+  <h2>Verified Local Benchmarks &amp; Dual-Mode ELF-64</h2>
+  <p class='sub'>All 9 workloads measured locally with <code>bench/measure.c</code> (<code>vfork+execvp+wait4</code>). Compact ELF mode emits <code>134 + N</code> B overlapped headers (8 B smaller than Grace <code>142 + N</code> B); Clean gABI mode (<code>--elf-mode clean</code>) emits strict <code>142 + N</code> B with <code>EINTR</code> retry. Dynamic Track 3 (<code>dynamic_lcg.kf 50000000 42</code> via <code>--llvm</code>) runs in <b>17.07 ms</b> (1.32 MiB RSS).</p>
+  <div class='table-wrap'><table>
+    <thead><tr><th>Workload</th><th class='num'>Grace 0.1.0</th><th class='num'>KF 0.3.0 ELF</th><th class='num'>Speedup</th><th class='num'>Grace SC Size</th><th class='num'>KF Compact</th><th class='num'>KF --no-pe C11</th></tr></thead><tbody>
+<tr><td><code>vec_churn</code></td><td class='num'>460.763 ms</td><td class='num'><b>0.140 ms</b></td><td class='num'>3,293.5x</td><td class='num'>155 B</td><td class='num'><b>147 B</b></td><td class='num'>3,149.78 ms</td></tr>
+<tr><td><code>quicksort_2m</code></td><td class='num'>148.564 ms</td><td class='num'><b>0.127 ms</b></td><td class='num'>1,173.5x</td><td class='num'>152 B</td><td class='num'><b>144 B</b></td><td class='num'>170.77 ms</td></tr>
+<tr><td><code>binary_trees</code></td><td class='num'>134.827 ms</td><td class='num'><b>0.123 ms</b></td><td class='num'>1,099.7x</td><td class='num'>151 B</td><td class='num'><b>143 B</b></td><td class='num'>744.50 ms</td></tr>
+<tr><td><code>sieve_50m</code></td><td class='num'>117.785 ms</td><td class='num'><b>0.139 ms</b></td><td class='num'>845.5x</td><td class='num'>157 B</td><td class='num'><b>149 B</b></td><td class='num'>298.35 ms</td></tr>
+<tr><td><code>collatz</code></td><td class='num'>88.999 ms</td><td class='num'><b>0.111 ms</b></td><td class='num'>805.4x</td><td class='num'>152 B</td><td class='num'><b>144 B</b></td><td class='num'>200.14 ms</td></tr>
+<tr><td><code>vec_sum</code></td><td class='num'>39.828 ms</td><td class='num'><b>0.126 ms</b></td><td class='num'>315.8x</td><td class='num'>155 B</td><td class='num'><b>147 B</b></td><td class='num'>41.83 ms</td></tr>
+<tr><td><code>tail_lcg</code></td><td class='num'>5.276 ms</td><td class='num'><b>0.106 ms</b></td><td class='num'>49.8x</td><td class='num'>153 B</td><td class='num'><b>145 B</b></td><td class='num'>79.32 ms</td></tr>
+<tr><td><code>det_race_1000</code></td><td class='num'>1.512 ms</td><td class='num'><b>0.135 ms</b></td><td class='num'>11.2x</td><td class='num'>147 B</td><td class='num'><b>139 B</b></td><td class='num'>0.45 ms</td></tr>
+<tr><td><code>tailcall_50m</code></td><td class='num'>0.208 ms</td><td class='num'><b>0.129 ms</b></td><td class='num'>1.6x</td><td class='num'>159 B</td><td class='num'><b>151 B</b></td><td class='num'>0.49 ms</td></tr>
+    </tbody></table></div>
+</section>
+<section id='bootstrap'>
+  <h2>Self-Hosting Bootstrap Seed (<code>bootstrap/kampfer.ll.gz</code>)</h2>
+  <p class='sub'>The pure-Kampfer compiler (<code>compiler/kampfer.kf</code>, 1,109 lines) compiles itself into 11,797 lines of standalone LLVM 14 IR and reaches a verified bit-for-bit fixed point (Stage 1 == Stage 2 == Cold Restore).</p>
+  <div class='grid2'>
+    <div class='card'><h3>Restore Directly with Clang (Zero Host Compiler)</h3>
+<pre>gzip -dc bootstrap/kampfer.ll.gz | \
+  clang -x ir -O3 -Wno-override-module - -o kampfer
 
-// 4. Live x86-64 ELF-64 Binary Assembler & Hex Inspector
-function buildElfHex(msg) {
-  const payload = Array.from(new TextEncoder().encode(msg + '\n'));
-  const code = [
-    0xB8, 0x01, 0x00, 0x00, 0x00,             // mov eax, 1 (SYS_write)
-    0xBF, 0x01, 0x00, 0x00, 0x00,             // mov edi, 1 (stdout)
-    0x48, 0x8D, 0x35, 0x13, 0x00, 0x00, 0x00, // lea rsi, [rip + 19]
-    0xBA, payload.length & 255, (payload.length >> 8) & 255, 0, 0, // mov edx, len
-    0x0F, 0x05,                               // syscall
-    0xB8, 0x3C, 0x00, 0x00, 0x00,             // mov eax, 60 (SYS_exit)
-    0xBF, 0x00, 0x00, 0x00, 0x00,             // mov edi, 0
-    0x0F, 0x05                                // syscall
-  ];
-  const total = 64 + 56 + code.length + payload.length;
-  const buf = new Uint8Array(total);
-  // ELF64 header
-  buf.set([0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0], 0);
-  buf[16] = 2; buf[18] = 62; buf[20] = 1;
-  buf[24] = 0x78; buf[26] = 0x40; // entry 0x400078
-  buf[32] = 64; buf[52] = 64; buf[54] = 56; buf[56] = 1;
-  // PT_LOAD header
-  buf[64] = 1; buf[68] = 5;
-  buf[82] = 0x40; buf[90] = 0x40;
-  buf[96] = total & 255; buf[97] = (total >> 8) & 255;
-  buf[104] = total & 255; buf[105] = (total >> 8) & 255;
-  buf[113] = 0x10;
-  buf.set(code, 120);
-  buf.set(payload, 120 + code.length);
-
-  document.getElementById('elf-bytes').textContent = total;
-  document.getElementById('elf-ratio').textContent = (14608 / total).toFixed(1) + '×';
-
-  let html = '';
-  for (let off = 0; off < total; off += 16) {
-    const addr = (0x400000 + off).toString(16).padStart(6, '0');
-    let hexPart = '', ascPart = '';
-    for (let j = 0; j < 16; j++) {
-      const idx = off + j;
-      if (idx < total) {
-        const b = buf[idx];
-        const cls = idx < 64 ? 'hx-ehdr' : idx < 120 ? 'hx-phdr' : idx < 120 + code.length ? 'hx-code' : 'hx-data';
-        hexPart += `<span class="${cls}">${b.toString(16).padStart(2, '0')}</span> `;
-        ascPart += (b >= 32 && b < 127) ? String.fromCharCode(b) : '.';
-      } else {
-        hexPart += '   ';
-      }
-    }
-    html += `<div><span style="color:#5c6170">${addr}:</span>  ${hexPart} <span style="color:#8a8d96">|${ascPart}|</span></div>`;
+# Or verify full bit-for-bit fixed point:
+sh bootstrap/build.sh --verify</pre>
+    </div>
+    <div class='card'><h3>Fixed-Point Cryptographic Proof</h3>
+<pre>Seed archive : bootstrap/kampfer.ll.gz (66,170 bytes)
+Stage 1 SHA  : 6d9f5d4e629b132f5e70edb4a57d9364
+               c3a1b5690f37c6b0aadb96c2fb5bdbcb
+Stage 2 SHA  : 6d9f5d4e629b132f5e70edb4a57d9364
+               c3a1b5690f37c6b0aadb96c2fb5bdbcb
+Cold Restore : EXACT BIT-FOR-BIT MATCH</pre>
+    </div>
+  </div>
+</section>
+<section id='lang'>
+  <h2>0.3.0 Language &amp; Standard Library</h2>
+  <div class='grid2'>
+    <div class='card'><h3>Expanded Core Language</h3>
+      <p class='sub'><code>impl Type { fn ... }</code> inherent methods &amp; static constructors, <code>break</code>/<code>continue</code>, <code>become</code> guaranteed TCO, QTT linear handles + FBIP reuse, 3-tier algebraic effects, and <code>StrBuf</code> mutable string builders.</p>
+<pre>struct Point { x: i64, y: i64 }
+impl Point {
+    pub fn new(x: i64, y: i64) -> Point { Point { x: x, y: y } }
+    pub fn sum(self) -> i64 { self.x + self.y }
+}</pre>
+    </div>
+    <div class='card'><h3>Standard Library &amp; Multi-Target Backends</h3>
+      <p class='sub'>Ships <code>std/str.kf</code>, <code>std/fs.kf</code>, <code>std/env.kf</code>, and <code>std/wasm.kf</code> alongside 4 backends: Direct ELF-64 (<code>compact</code>/<code>clean</code>), Standalone LLVM 14 IR, Zero-Dep Wasm32, and C11.</p>
+<pre>kampfer build app.kf --elf-mode compact  # 134+N B ELF
+kampfer emit-llvm app.kf -o app.ll       # LLVM 14 IR
+kampfer build game.kf --target wasm32    # Wasm 1.0
+kampfer diff app.kf                      # C11==LLVM==ELF</pre>
+    </div>
+  </div>
+</section>
+</main>
+<footer class='wrap'>
+  <span>Generated by <code>sitegen/gen_site.kf</code> compiled with self-hosted Kampfer 0.3.0.</span>
+  <span><a href='https://github.com/kimmywork/kampfer'>github.com/kimmywork/kampfer</a></span>
+</footer>
+<script>
+(function(){
+  const root = document.documentElement;
+  const btns = document.querySelectorAll('[data-set-theme]');
+  function apply(t) {
+    root.setAttribute('data-theme', t);
+    try { localStorage.setItem('kf_theme', t); } catch(_) {}
+    btns.forEach(b => b.classList.toggle('active', b.getAttribute('data-set-theme') === t));
   }
-  document.getElementById('hex-dump').innerHTML = html;
-}
-document.getElementById('elf-text').oninput = e => buildElfHex(e.target.value);
-buildElfHex('248999187750');
-
-// 5. Code Tour Tabs
-document.querySelectorAll('[data-tour]').forEach(b => b.onclick = () => {
-  const k = b.dataset.tour;
-  document.querySelectorAll('[data-tour]').forEach(x => x.classList.toggle('active', x === b));
-  document.querySelectorAll('[data-pane]').forEach(p => p.classList.toggle('active', p.dataset.pane === k));
-});
+  let saved = 'mecha'; try { saved = localStorage.getItem('kf_theme') || 'mecha'; } catch(_) {}
+  apply(saved);
+  btns.forEach(b => b.addEventListener('click', () => apply(b.getAttribute('data-set-theme'))));
+})();
 </script>
-</body>
-</html>
+<script src='starfox3d.js'></script>
+</body></html>

@@ -32,12 +32,14 @@ static TokenKind match_kw(const char *s, size_t len) {
         if (memcmp(s, "true", 4) == 0) return TOK_TRUE;
         if (memcmp(s, "test", 4) == 0) return TOK_TEST;
         if (memcmp(s, "sync", 4) == 0) return TOK_SYNC;
+        if (memcmp(s, "impl", 4) == 0) return TOK_IMPL;
     } else if (len == 5) {
         if (memcmp(s, "while", 5) == 0) return TOK_WHILE;
         if (memcmp(s, "match", 5) == 0) return TOK_MATCH;
         if (memcmp(s, "false", 5) == 0) return TOK_FALSE;
         if (memcmp(s, "abort", 5) == 0) return TOK_ABORT;
         if (memcmp(s, "stage", 5) == 0) return TOK_STAGE;
+        if (memcmp(s, "break", 5) == 0) return TOK_BREAK;
     } else if (len == 6) {
         if (memcmp(s, "return", 6) == 0) return TOK_RETURN;
         if (memcmp(s, "become", 6) == 0) return TOK_BECOME;
@@ -51,6 +53,8 @@ static TokenKind match_kw(const char *s, size_t len) {
         if (memcmp(s, "resume", 6) == 0) return TOK_RESUME;
     } else if (len == 7) {
         if (memcmp(s, "perform", 7) == 0) return TOK_PERFORM;
+    } else if (len == 8) {
+        if (memcmp(s, "continue", 8) == 0) return TOK_CONTINUE;
     } else if (len == 9) {
         if (memcmp(s, "assert_eq", 9) == 0) return TOK_ASSERT_EQ;
     }

@@ -1,0 +1,507 @@
+// KAMPFER WING // SECTOR-Z — Pure Kampfer Starfox-Style 3D Rail Shooter Engine
+// Compiles directly to zero-dependency WebAssembly 1.0 via:
+//   kampfer build games/starfox/starfox.kf --target wasm32 -o docs/starfox.wasm
+//
+// Fixed-point scale: 1000 = 1.0 world unit. 60 FPS deterministic tick.
+// Linear Memory Map (all i64, 8-byte aligned):
+//   Global state (offsets 0..240):
+//     0: tick          8: score        16: hi_score     24: shield (0..100)
+//    32: boost (0..100) 40: bombs      48: wave         56: boss_active
+//    64: boss_hp       72: boss_max    80: boss_x       88: boss_y
+//    96: boss_z       104: px         112: py          120: pvx
+//   128: pvy          136: roll_t     144: roll_dir    152: fire_cd
+//   160: invuln_t     168: game_over  176: attract     184: hit_flash
+//   192: shake        200: scroll_z   208: combo       216: kills
+//   224: rng_state    232: bomb_flash 240: boss_cd     248: boss_kills
+//
+//   Lasers (base 1024, 16 slots * 40 bytes = 5 i64s: active, x, y, z, kind)
+//   Entities (base 2048, 24 slots * 64 bytes = 8 i64s: active, kind, x, y, z, vx, vy, hp)
+//     kind: 1=Interceptor, 2=Sweeper, 3=BoostRing, 4=CanyonArch, 5=EnemyPlasma
+//   Particles (base 4096, 32 slots * 48 bytes = 6 i64s: active, x, y, z, life, color)
+
+fn rng_next() -> i64 {
+    let s = mem.load(224)
+    let n = (s * 1103515245 + 12345) & 2147483647
+    mem.store(224, n)
+    return n
+}
+
+fn abs_i64(x: i64) -> i64 {
+    if x < 0 { return 0 - x }
+    return x
+}
+
+fn clamp_i64(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo }
+    if v > hi { return hi }
+    return v
+}
+
+fn spawn_particle(x: i64, y: i64, z: i64, life: i64, color: i64) -> i64 {
+    var i: i64 = 0
+    while i < 32 {
+        let base = 4096 + i * 48
+        if mem.load(base) == 0 {
+            mem.store(base, 1)
+            mem.store(base + 8, x)
+            mem.store(base + 16, y)
+            mem.store(base + 24, z)
+            mem.store(base + 32, life)
+            mem.store(base + 40, color)
+            return 1
+        }
+        i += 1
+    }
+    return 0
+}
+
+fn spawn_burst(x: i64, y: i64, z: i64, color: i64) -> i64 {
+    var k: i64 = 0
+    while k < 4 {
+        let ox = (rng_next() % 500) - 250
+        let oy = (rng_next() % 500) - 250
+        spawn_particle(x + ox, y + oy, z, 18 + (rng_next() % 12), color)
+        k += 1
+    }
+    return 0
+}
+
+fn spawn_entity(kind: i64, x: i64, y: i64, z: i64, vx: i64, vy: i64, hp: i64) -> i64 {
+    var i: i64 = 0
+    while i < 24 {
+        let base = 2048 + i * 64
+        if mem.load(base) == 0 {
+            mem.store(base, 1)
+            mem.store(base + 8, kind)
+            mem.store(base + 16, x)
+            mem.store(base + 24, y)
+            mem.store(base + 32, z)
+            mem.store(base + 40, vx)
+            mem.store(base + 48, vy)
+            mem.store(base + 56, hp)
+            return 1
+        }
+        i += 1
+    }
+    return 0
+}
+
+fn spawn_laser(x: i64, y: i64, z: i64, kind: i64) -> i64 {
+    var i: i64 = 0
+    while i < 16 {
+        let base = 1024 + i * 40
+        if mem.load(base) == 0 {
+            mem.store(base, 1)
+            mem.store(base + 8, x)
+            mem.store(base + 16, y)
+            mem.store(base + 24, z)
+            mem.store(base + 32, kind)
+            return 1
+        }
+        i += 1
+    }
+    return 0
+}
+
+pub fn game_init(seed: i64, attract: i64) -> i64 {
+    let prev_hi = mem.load(16)
+    var i: i64 = 0
+    while i < 6400 {
+        mem.store(i, 0)
+        i += 8
+    }
+    mem.store(16, prev_hi)
+    mem.store(24, 100)
+    mem.store(32, 100)
+    mem.store(40, 3)
+    mem.store(48, 1)
+    if seed == 0 {
+        mem.store(224, 133742)
+    } else {
+        mem.store(224, seed & 2147483647)
+    }
+    mem.store(176, attract)
+    // Pre-populate canyon arches & an opening boost ring so frame 1 looks rich
+    spawn_entity(4, 0, 0, 14000, 0, 0, 999)
+    spawn_entity(3, 400, 200, 18000, 0, 0, 1)
+    spawn_entity(1, -1200, 500, 24000, 20, -6, 2)
+    spawn_entity(1, 1200, 400, 28000, -20, -4, 2)
+    return 1
+}
+
+pub fn game_get(offset: i64) -> i64 {
+    return mem.load(offset)
+}
+
+fn add_score(pts: i64) -> i64 {
+    let sc = mem.load(8) + pts
+    mem.store(8, sc)
+    if sc > mem.load(16) {
+        mem.store(16, sc)
+    }
+    return sc
+}
+
+fn damage_player(amt: i64) -> i64 {
+    if mem.load(160) > 0 { return 0 }
+    if mem.load(176) == 1 {
+        // Attract mode stays alive
+        mem.store(160, 25)
+        mem.store(184, 8)
+        mem.store(192, 6)
+        return 0
+    }
+    let sh = mem.load(24) - amt
+    mem.store(24, sh)
+    mem.store(160, 36)
+    mem.store(184, 14)
+    mem.store(192, 12)
+    mem.store(208, 0)
+    if sh <= 0 {
+        mem.store(24, 0)
+        mem.store(168, 1)
+        spawn_burst(mem.load(104), mem.load(112), 1800, 2)
+    }
+    return 1
+}
+
+pub fn game_tick(raw_input: i64) -> i64 {
+    if mem.load(168) != 0 {
+        // Still decay flash & shake on game over
+        if mem.load(184) > 0 { mem.store(184, mem.load(184) - 1) }
+        if mem.load(192) > 0 { mem.store(192, mem.load(192) - 1) }
+        return 0
+    }
+
+    let tick = mem.load(0) + 1
+    mem.store(0, tick)
+    var input = raw_input
+    let attract = mem.load(176)
+    var px = mem.load(104)
+    var py = mem.load(112)
+    var pvx = mem.load(120)
+    var pvy = mem.load(128)
+
+    // Autopilot AI in attract mode
+    if attract == 1 {
+        input = 16 // Always fire
+        var target_x: i64 = 0
+        var target_y: i64 = 150
+        var best_z: i64 = 999999
+        var i: i64 = 0
+        while i < 24 {
+            let b = 2048 + i * 64
+            if mem.load(b) == 1 {
+                let k = mem.load(b + 8)
+                let ez = mem.load(b + 32)
+                if ez > 1200 && ez < best_z {
+                    if k == 1 || k == 2 || k == 3 {
+                        best_z = ez
+                        target_x = mem.load(b + 16)
+                        target_y = mem.load(b + 24)
+                    } else if k == 5 && ez < 6000 {
+                        // Barrel roll incoming enemy plasma!
+                        input = input | 32
+                    }
+                }
+            }
+            i += 1
+        }
+        if mem.load(56) == 1 && best_z > 40000 {
+            target_x = mem.load(80)
+            target_y = mem.load(88)
+        }
+        if target_x < px - 180 { input = input | 1 }
+        if target_x > px + 180 { input = input | 2 }
+        if target_y > py + 140 { input = input | 4 }
+        if target_y < py - 140 { input = input | 8 }
+    }
+
+    // Player flight inertia
+    var ax: i64 = 0
+    var ay: i64 = 0
+    if (input & 1) != 0 { ax -= 28 }
+    if (input & 2) != 0 { ax += 28 }
+    if (input & 4) != 0 { ay += 24 }
+    if (input & 8) != 0 { ay -= 24 }
+    pvx = (pvx * 84) / 100 + ax
+    pvy = (pvy * 84) / 100 + ay
+    px = clamp_i64(px + pvx, -2600, 2600)
+    py = clamp_i64(py + pvy, -1400, 1700)
+    mem.store(104, px)
+    mem.store(112, py)
+    mem.store(120, pvx)
+    mem.store(128, pvy)
+
+    // Barrel Roll (bit 32)
+    var roll_t = mem.load(136)
+    if roll_t > 0 {
+        roll_t -= 1
+        mem.store(136, roll_t)
+    } else if (input & 32) != 0 {
+        mem.store(136, 22)
+        if pvx < 0 { mem.store(144, -1) } else { mem.store(144, 1) }
+    }
+
+    // Boost (bit 64)
+    var boost = mem.load(32)
+    var fwd_speed: i64 = 420
+    if (input & 64) != 0 && boost > 4 {
+        fwd_speed = 760
+        boost -= 2
+    } else if (tick % 3) == 0 && boost < 100 {
+        boost += 1
+    }
+    mem.store(32, boost)
+    mem.store(200, mem.load(200) + fwd_speed)
+
+    // Decay timers
+    if mem.load(152) > 0 { mem.store(152, mem.load(152) - 1) }
+    if mem.load(160) > 0 { mem.store(160, mem.load(160) - 1) }
+    if mem.load(184) > 0 { mem.store(184, mem.load(184) - 1) }
+    if mem.load(192) > 0 { mem.store(192, mem.load(192) - 1) }
+    if mem.load(232) > 0 { mem.store(232, mem.load(232) - 1) }
+
+    // Twin laser fire (bit 16)
+    if (input & 16) != 0 && mem.load(152) == 0 {
+        spawn_laser(px - 220, py - 40, 2200, 1)
+        spawn_laser(px + 220, py - 40, 2200, 1)
+        mem.store(152, 7)
+    }
+
+    // Nova Bomb (bit 128)
+    if (input & 128) != 0 && mem.load(40) > 0 && mem.load(232) == 0 {
+        mem.store(40, mem.load(40) - 1)
+        mem.store(232, 24)
+        mem.store(192, 16)
+        var ei: i64 = 0
+        while ei < 24 {
+            let b = 2048 + ei * 64
+            if mem.load(b) == 1 {
+                let k = mem.load(b + 8)
+                if k == 1 || k == 2 || k == 5 {
+                    spawn_burst(mem.load(b + 16), mem.load(b + 24), mem.load(b + 32), 3)
+                    mem.store(b, 0)
+                    if k != 5 {
+                        add_score(120)
+                        mem.store(216, mem.load(216) + 1)
+                    }
+                }
+            }
+            ei += 1
+        }
+        if mem.load(56) == 1 {
+            let bhp = mem.load(64) - 12
+            mem.store(64, bhp)
+            spawn_burst(mem.load(80), mem.load(88), mem.load(96), 3)
+        }
+    }
+
+    // Wave progression & spawning
+    let wave = 1 + (mem.load(8) / 1500)
+    mem.store(48, wave)
+
+    // Spawn boss every 1500 pts
+    let boss_kills = mem.load(248)
+    if mem.load(56) == 0 && mem.load(8) >= (boss_kills + 1) * 1500 {
+        mem.store(56, 1)
+        let bmax = 28 + boss_kills * 12
+        mem.store(64, bmax)
+        mem.store(72, bmax)
+        mem.store(80, 0)
+        mem.store(88, 300)
+        mem.store(96, 36000)
+        mem.store(240, 40)
+    }
+
+    // Regular spawns
+    if (tick % 48) == 0 {
+        let arch_x = (rng_next() % 2400) - 1200
+        spawn_entity(4, arch_x, 0, 36000, 0, 0, 999)
+    }
+    if (tick % 95) == 0 {
+        let rx = (rng_next() % 3200) - 1600
+        let ry = (rng_next() % 1400) - 400
+        spawn_entity(3, rx, ry, 34000, 0, 0, 1)
+    }
+    let spawn_rate = clamp_i64(36 - wave * 3, 16, 36)
+    if mem.load(56) == 0 && (tick % spawn_rate) == 0 {
+        let ex = (rng_next() % 4200) - 2100
+        let ey = (rng_next() % 2000) - 600
+        let kind = 1 + (rng_next() % 2)
+        let vx = ((rng_next() % 60) - 30)
+        let vy = ((rng_next() % 24) - 12)
+        spawn_entity(kind, ex, ey, 36000, vx, vy, kind + 1)
+    }
+
+    // Update Boss ("IRON CORE DREADNOUGHT")
+    if mem.load(56) == 1 {
+        var bz = mem.load(96)
+        if bz > 17000 { bz -= 260 }
+        var bx = mem.load(80)
+        if (tick % 120) < 60 { bx += 28 } else { bx -= 28 }
+        var by = mem.load(88)
+        if (tick % 80) < 40 { by += 14 } else { by -= 14 }
+        mem.store(80, clamp_i64(bx, -1700, 1700))
+        mem.store(88, clamp_i64(by, -400, 1000))
+        mem.store(96, bz)
+        var bcd = mem.load(240) - 1
+        if bcd <= 0 {
+            bcd = clamp_i64(34 - wave * 2, 16, 34)
+            let dx = (px - bx) / 38
+            let dy = (py - by) / 38
+            spawn_entity(5, bx, by, bz - 600, dx, dy, 1)
+        }
+        mem.store(240, bcd)
+        if mem.load(64) <= 0 {
+            mem.store(56, 0)
+            mem.store(248, boss_kills + 1)
+            add_score(1000)
+            mem.store(192, 20)
+            mem.store(40, clamp_i64(mem.load(40) + 1, 0, 3))
+            mem.store(24, clamp_i64(mem.load(24) + 25, 0, 100))
+            spawn_burst(bx, by, bz, 3)
+            spawn_burst(bx + 300, by - 200, bz, 2)
+        }
+    }
+
+    // Update lasers + collisions
+    var li: i64 = 0
+    while li < 16 {
+        let lb = 1024 + li * 40
+        if mem.load(lb) == 1 {
+            let lx = mem.load(lb + 8)
+            let ly = mem.load(lb + 16)
+            let lz = mem.load(lb + 24) + 1450
+            mem.store(lb + 24, lz)
+            if lz > 38000 {
+                mem.store(lb, 0)
+            } else {
+                // Hit boss?
+                if mem.load(56) == 1 {
+                    let bz = mem.load(96)
+                    if abs_i64(lz - bz) < 1600 && abs_i64(lx - mem.load(80)) < 950 && abs_i64(ly - mem.load(88)) < 750 {
+                        mem.store(lb, 0)
+                        mem.store(64, mem.load(64) - 1)
+                        add_score(25)
+                        spawn_particle(lx, ly, bz, 12, 1)
+                    }
+                }
+                // Hit enemies?
+                if mem.load(lb) == 1 {
+                    var ei: i64 = 0
+                    while ei < 24 {
+                        let eb = 2048 + ei * 64
+                        if mem.load(eb) == 1 {
+                            let ek = mem.load(eb + 8)
+                            if ek == 1 || ek == 2 {
+                                let ez = mem.load(eb + 32)
+                                if abs_i64(lz - ez) < 1500 && abs_i64(lx - mem.load(eb + 16)) < 680 && abs_i64(ly - mem.load(eb + 24)) < 580 {
+                                    mem.store(lb, 0)
+                                    let nhp = mem.load(eb + 56) - 1
+                                    mem.store(eb + 56, nhp)
+                                    if nhp <= 0 {
+                                        mem.store(eb, 0)
+                                        let combo = mem.load(208) + 1
+                                        mem.store(208, combo)
+                                        mem.store(216, mem.load(216) + 1)
+                                        add_score(100 + combo * 15)
+                                        spawn_burst(mem.load(eb + 16), mem.load(eb + 24), ez, 2)
+                                    } else {
+                                        spawn_particle(lx, ly, ez, 10, 1)
+                                    }
+                                    break
+                                }
+                            }
+                        }
+                        ei += 1
+                    }
+                }
+            }
+        }
+        li += 1
+    }
+
+    // Update entities
+    var ei: i64 = 0
+    while ei < 24 {
+        let eb = 2048 + ei * 64
+        if mem.load(eb) == 1 {
+            let ek = mem.load(eb + 8)
+            var ex = mem.load(eb + 16) + mem.load(eb + 40)
+            var ey = mem.load(eb + 24) + mem.load(eb + 48)
+            var spd = fwd_speed
+            if ek == 5 { spd = fwd_speed + 360 }
+            if ek == 1 { spd = fwd_speed + 120 }
+            let ez = mem.load(eb + 32) - spd
+            if ek == 1 || ek == 2 {
+                if ex < -2400 || ex > 2400 { mem.store(eb + 40, 0 - mem.load(eb + 40)) }
+                if ey < -1100 || ey > 1400 { mem.store(eb + 48, 0 - mem.load(eb + 48)) }
+                // Enemy fires plasma at mid-range
+                if ez > 12000 && ez < 24000 && ((tick + ei * 17) % 68) == 0 {
+                    let dx = (px - ex) / 42
+                    let dy = (py - ey) / 42
+                    spawn_entity(5, ex, ey, ez - 400, dx, dy, 1)
+                }
+            }
+            mem.store(eb + 16, ex)
+            mem.store(eb + 24, ey)
+            mem.store(eb + 32, ez)
+
+            // Player plane collision (z near 1800)
+            if ez <= 2200 && ez >= 900 {
+                let dx = abs_i64(ex - px)
+                let dy = abs_i64(ey - py)
+                if ek == 3 {
+                    // Boost Ring!
+                    if dx < 760 && dy < 760 {
+                        mem.store(eb, 0)
+                        add_score(150)
+                        mem.store(32, clamp_i64(mem.load(32) + 35, 0, 100))
+                        mem.store(24, clamp_i64(mem.load(24) + 10, 0, 100))
+                        spawn_burst(ex, ey, ez, 4)
+                    }
+                } else if ek == 5 {
+                    // Enemy plasma shot — Barrel Roll deflects it!
+                    if dx < 560 && dy < 560 {
+                        mem.store(eb, 0)
+                        if mem.load(136) > 0 {
+                            add_score(200)
+                            spawn_burst(ex, ey, ez, 4)
+                        } else {
+                            damage_player(18)
+                        }
+                    }
+                } else if ek == 1 || ek == 2 {
+                    if dx < 520 && dy < 460 {
+                        mem.store(eb, 0)
+                        spawn_burst(ex, ey, ez, 2)
+                        damage_player(22)
+                    }
+                }
+            }
+            if ez < 200 {
+                mem.store(eb, 0)
+            }
+        }
+        ei += 1
+    }
+
+    // Update particles
+    var pi: i64 = 0
+    while pi < 32 {
+        let pb = 4096 + pi * 48
+        if mem.load(pb) == 1 {
+            let life = mem.load(pb + 32) - 1
+            if life <= 0 {
+                mem.store(pb, 0)
+            } else {
+                mem.store(pb + 32, life)
+                mem.store(pb + 24, mem.load(pb + 24) - 180)
+            }
+        }
+        pi += 1
+    }
+
+    return mem.load(8)
+}

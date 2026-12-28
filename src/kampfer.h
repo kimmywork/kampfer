@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include <stdio.h>
 
-#define KAMPFER_VERSION "0.2.0"
+#define KAMPFER_VERSION "0.3.0"
 
 #define KF_MAX_EFFECT_ROW   16
 #define KF_MAX_EFFECT_OPS   16
@@ -38,6 +38,9 @@ typedef enum {
     TOK_BECOME,
     TOK_ENUM,
     TOK_STRUCT,
+    TOK_IMPL,
+    TOK_BREAK,
+    TOK_CONTINUE,
     TOK_MATCH,
     TOK_WITH,
     TOK_TRUE,
@@ -168,6 +171,7 @@ typedef enum {
     TY_ENUM,
     TY_STRUCT,
     TY_BORROW,
+    TY_STRBUF,
     TY_UNKNOWN,
 } TypeKind;
 
@@ -325,6 +329,8 @@ typedef enum {
     STMT_ASSERT,
     STMT_ASSERT_EQ,
     STMT_BLOCK,
+    STMT_BREAK,
+    STMT_CONTINUE,
 } StmtKind;
 
 struct Stmt {
@@ -587,6 +593,15 @@ void kf_supercompile_free(SupercompileResult *res);
 
 /* Direct zero-libc x86-64 static ELF-64 emitter */
 bool kf_emit_elf_x64_stdout(const char *out_path, const char *stdout_bytes, size_t stdout_len, int exit_code, char *err_buf, size_t err_cap);
+
+typedef enum {
+    ELF_MODE_COMPACT = 0,
+    ELF_MODE_CLEAN   = 1,
+} ElfMode;
+
+bool kf_emit_elf_x64_mode(const char *out_path, const char *stdout_bytes, size_t stdout_len, int exit_code, ElfMode mode, char *err_buf, size_t err_cap);
+bool kf_emit_llvm(const Program *prog, const SupercompileResult *sc, const char *ll_path, char *err_buf, size_t err_cap);
+bool kf_emit_wasm(const Program *prog, const char *wasm_path, char *err_buf, size_t err_cap);
 
 /* Native C11/AVX2 backend */
 bool kf_emit_c(const Program *prog, const SupercompileResult *sc, bool test_mode, const char *c_path, char *err_buf, size_t err_cap);

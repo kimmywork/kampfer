@@ -273,7 +273,35 @@ static Expr *parse_primary(Parser *p) {
             return e;
         }
 
-        /* Enum / module qualified call or constant: Type.Variant(...) or Vec.with_capacity(...) */
+        /* Module-qualified builtin calls: args.*, str.*, fs.*, sys.*, mem.*, task.* */
+        if (check(p, TOK_DOT) && peek_at(p, 1)->kind == TOK_IDENT &&
+            peek_at(p, 2)->kind == TOK_LPAREN &&
+            (strcmp(name, "args") == 0 || strcmp(name, "str") == 0 ||
+             strcmp(name, "fs") == 0 || strcmp(name, "sys") == 0 ||
+             strcmp(name, "mem") == 0 || strcmp(name, "task") == 0)) {
+            advance(p); /* . */
+            const Token *m = advance(p);
+            char member[64];
+            copy_ident(member, sizeof(member), m);
+            Expr *e = new_expr(EXPR_CALL, t->line);
+            snprintf(e->u.call.callee, sizeof(e->u.call.callee), "%s.%s", name, member);
+            expect(p, TOK_LPAREN, "expected '(' in module call");
+            while (!p->failed && !check(p, TOK_RPAREN) && !check(p, TOK_EOF)) {
+                bool is_m = match(p, TOK_MUT);
+                Expr *arg = parse_expr(p);
+                int n = e->u.call.arg_count;
+                e->u.call.args = (Expr **)realloc(e->u.call.args, (size_t)(n + 1) * sizeof(Expr *));
+                e->u.call.arg_mut = (bool *)realloc(e->u.call.arg_mut, (size_t)(n + 1) * sizeof(bool));
+                e->u.call.args[n] = arg;
+                e->u.call.arg_mut[n] = is_m;
+                e->u.call.arg_count++;
+                if (!match(p, TOK_COMMA)) break;
+            }
+            expect(p, TOK_RPAREN, "expected ')'");
+            return e;
+        }
+
+        /* Enum / static impl call: Type.Variant(...) (Upper) or Type.method(...) (lower) */
         if (check(p, TOK_DOT) && peek_at(p, 1)->kind == TOK_IDENT &&
             (name[0] >= 'A' && name[0] <= 'Z')) {
             advance(p); /* . */
@@ -281,8 +309,7 @@ static Expr *parse_primary(Parser *p) {
             char member[64];
             copy_ident(member, sizeof(member), m);
 
-            if (strcmp(name, "Vec") == 0 || strcmp(name, "Bytes") == 0 ||
-                strcmp(name, "Clock") == 0 || strcmp(name, "Arena") == 0) {
+            if (member[0] >= 'a' && member[0] <= 'z') {
                 Expr *e = new_expr(EXPR_CALL, t->line);
                 snprintf(e->u.call.callee, sizeof(e->u.call.callee), "%s.%s", name, member);
                 expect(p, TOK_LPAREN, "expected '(' in static method call");
@@ -546,6 +573,9 @@ static Stmt *parse_stmt(Parser *p) {
         return s;
     }
 
+    if (t->kind == TOK_BREAK) { advance(p); match(p, TOK_SEMI); return new_stmt(STMT_BREAK, t->line); }
+    if (t->kind == TOK_CONTINUE) { advance(p); match(p, TOK_SEMI); return new_stmt(STMT_CONTINUE, t->line); }
+
     if (t->kind == TOK_BECOME) {
         advance(p);
         Stmt *s = new_stmt(STMT_BECOME, t->line);
@@ -747,6 +777,87 @@ Program *kf_parse(const TokenVec *tv, char *err_buf, size_t err_cap) {
         ResourceKind res_kind = RES_COPY;
         if (match(&p, TOK_LINEAR)) res_kind = RES_LINEAR;
         else if (match(&p, TOK_AFFINE)) res_kind = RES_AFFINE;
+
+        if (match(&p, TOK_IMPL)) {
+            const Token *tt = advance(&p);
+            char type_name[64];
+            copy_ident(type_name, sizeof(type_name), tt);
+            expect(&p, TOK_LBRACE, "expected '{' in impl block");
+            while (!p.failed && !check(&p, TOK_RBRACE) && !check(&p, TOK_EOF)) {
+                bool m_pub = match(&p, TOK_PUB);
+                if (!match(&p, TOK_FN)) {
+                    fail(&p, "expected 'fn' inside impl block");
+                    break;
+                }
+                FnDecl fd;
+                memset(&fd, 0, sizeof(fd));
+                fd.is_pub = m_pub;
+                fd.ret_type.kind = TY_VOID;
+                const Token *nt = advance(&p);
+                char mname[64];
+                copy_ident(mname, sizeof(mname), nt);
+                snprintf(fd.name, sizeof(fd.name), "%s__%s", type_name, mname);
+                expect(&p, TOK_LPAREN, "expected '(' after impl method name");
+                while (!p.failed && !check(&p, TOK_RPAREN) && !check(&p, TOK_EOF)) {
+                    Multiplicity pm = MULT_OMEGA;
+                    if (match(&p, TOK_ERASED)) pm = MULT_ZERO;
+                    else if (match(&p, TOK_LINEAR)) pm = MULT_ONE;
+                    BorrowKind bk = BORROW_NONE;
+                    if (match(&p, TOK_AMP)) {
+                        bk = match(&p, TOK_MUT) ? BORROW_MUT : BORROW_SHARED;
+                    }
+                    bool is_m = match(&p, TOK_MUT);
+                    const Token *pt = advance(&p);
+                    char pname[64];
+                    copy_ident(pname, sizeof(pname), pt);
+                    TypeRef pty;
+                    memset(&pty, 0, sizeof(pty));
+                    if (strcmp(pname, "self") == 0 && !check(&p, TOK_COLON)) {
+                        pty.kind = TY_STRUCT;
+                        strcpy(pty.name, type_name);
+                        pty.borrow = bk;
+                        pty.mult = pm;
+                    } else {
+                        expect(&p, TOK_COLON, "expected ':' after parameter name");
+                        pty = parse_type(&p);
+                    }
+                    fd.params = (Param *)realloc(fd.params, (size_t)(fd.param_count + 1) * sizeof(Param));
+                    Param *pr = &fd.params[fd.param_count++];
+                    memset(pr, 0, sizeof(*pr));
+                    strcpy(pr->name, pname);
+                    pr->type = pty;
+                    pr->is_mut = is_m || (bk == BORROW_MUT);
+                    pr->mult = pm;
+                    if (!match(&p, TOK_COMMA)) break;
+                }
+                expect(&p, TOK_RPAREN, "expected ')' after impl method params");
+                if (match(&p, TOK_ARROW)) {
+                    fd.ret_type = parse_type(&p);
+                }
+                if (match(&p, TOK_WITH)) {
+                    while (!p.failed && !check(&p, TOK_LBRACE) && !check(&p, TOK_EOF)) {
+                        if (match(&p, TOK_DOTDOT)) {
+                            fd.declared_effects.is_open = true;
+                            if (check(&p, TOK_IDENT)) copy_ident(fd.declared_effects.row_var, 64, advance(&p));
+                        } else if (check(&p, TOK_IDENT)) {
+                            char ename[64] = {0};
+                            copy_ident(ename, sizeof(ename), advance(&p));
+                            if (fd.declared_effects.count < KF_MAX_EFFECT_ROW) {
+                                strcpy(fd.declared_effects.names[fd.declared_effects.count++], ename);
+                            }
+                        } else {
+                            advance(&p);
+                        }
+                        match(&p, TOK_PLUS);
+                    }
+                }
+                parse_block_stmts(&p, &fd.body, &fd.body_count);
+                prog->fns = (FnDecl *)realloc(prog->fns, (size_t)(prog->fn_count + 1) * sizeof(FnDecl));
+                prog->fns[prog->fn_count++] = fd;
+            }
+            expect(&p, TOK_RBRACE, "expected '}' closing impl block");
+            continue;
+        }
 
         if (match(&p, TOK_STRUCT)) {
             StructDecl sd;
