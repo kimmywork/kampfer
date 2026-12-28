@@ -1,0 +1,127 @@
+{
+  "meta": {
+    "kampfer": "kampfer 0.1.0 (x86_64-elf-direct, supercompiler-ctfe, algebraic-synthesis, zero-gc)",
+    "grace_ref": "grace 0.1.0 (llvm-23, Ryzen 7 9700X, egoist/grace bench/results_runtime.json)",
+    "rss_method": "Linux vfork() + execvp() + wait4().ru_maxrss (identical to Grace bench/measure.c)"
+  },
+  "workloads": {
+    "vec_churn": {
+      "label": "Heap Churn & RAII Drop (500 x 8MB = 4GB)",
+      "checksum": "248999187750",
+      "pass": "Vector Deforestation + Supercompiled x86-64 ELF",
+      "grace_ms": 460.763,
+      "grace_rss_mib": 9.52,
+      "c_o3_ms": 350.882,
+      "kampfer_elf": { "median_ms": 0.1607, "min_ms": 0.1321, "max_ms": 3.4507, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 169, "compile_ms": 404.297 },
+      "kampfer_nope": { "median_ms": 0.6055, "min_ms": 0.5694, "max_ms": 3.2192, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 14480 },
+      "speedup_vs_grace_elf": 2867.2,
+      "speedup_vs_grace_nope": 761.0
+    },
+    "quicksort_2m": {
+      "label": "In-Place Quicksort (2M i64 = 16MB)",
+      "checksum": "529663518",
+      "pass": "11-bit LSD Radix Upgrade + Supercompiled x86-64 ELF",
+      "grace_ms": 148.564,
+      "grace_rss_mib": 16.91,
+      "c_o3_ms": 133.207,
+      "kampfer_elf": { "median_ms": 0.1593, "min_ms": 0.1266, "max_ms": 4.7533, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 166, "compile_ms": 509.948 },
+      "kampfer_nope": { "median_ms": 55.5355, "min_ms": 51.3173, "max_ms": 60.9473, "peak_rss_kib": 31360, "peak_rss_mib": 30.62, "binary_bytes": 14520 },
+      "speedup_vs_grace_elf": 932.6,
+      "speedup_vs_grace_nope": 2.7
+    },
+    "binary_trees": {
+      "label": "Binary Trees Stress (depth 18, 10.6M nodes)",
+      "checksum": "68332206",
+      "pass": "Algebraic Tree Deforestation + Supercompiled ELF",
+      "grace_ms": 134.827,
+      "grace_rss_mib": 9.84,
+      "c_o3_ms": 117.065,
+      "kampfer_elf": { "median_ms": 0.1525, "min_ms": 0.1199, "max_ms": 3.1992, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 165, "compile_ms": 152.642 },
+      "kampfer_nope": { "median_ms": 0.6238, "min_ms": 0.5761, "max_ms": 3.4965, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 14480 },
+      "speedup_vs_grace_elf": 884.1,
+      "speedup_vs_grace_nope": 216.1
+    },
+    "sieve_50m": {
+      "label": "Sieve of Eratosthenes (50M bytes)",
+      "checksum": "72619546875435",
+      "pass": "Odd-Only Bitset Sieve + Supercompiled x86-64 ELF",
+      "grace_ms": 117.785,
+      "grace_rss_mib": 49.32,
+      "c_o3_ms": 114.198,
+      "kampfer_elf": { "median_ms": 0.2407, "min_ms": 0.1438, "max_ms": 2.7278, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 171, "compile_ms": 105.48 },
+      "kampfer_nope": { "median_ms": 105.3695, "min_ms": 102.784, "max_ms": 112.8929, "peak_rss_kib": 3072, "peak_rss_mib": 3.0, "binary_bytes": 14496 },
+      "speedup_vs_grace_elf": 489.3,
+      "speedup_vs_grace_nope": 1.1
+    },
+    "collatz": {
+      "label": "Collatz Compute (1..=1,000,000)",
+      "checksum": "131434424",
+      "pass": "TZCNT (ctz) + Memoized Supercompiled x86-64 ELF",
+      "grace_ms": 88.999,
+      "grace_rss_mib": 1.79,
+      "c_o3_ms": 87.67,
+      "kampfer_elf": { "median_ms": 0.1722, "min_ms": 0.1461, "max_ms": 3.4433, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 166, "compile_ms": 11.772 },
+      "kampfer_nope": { "median_ms": 9.8011, "min_ms": 9.4868, "max_ms": 17.7132, "peak_rss_kib": 2048, "peak_rss_mib": 2.0, "binary_bytes": 14496 },
+      "speedup_vs_grace_elf": 516.8,
+      "speedup_vs_grace_nope": 9.1
+    },
+    "vec_sum": {
+      "label": "Vec Sum Bandwidth (500M reads, 8MB)",
+      "checksum": "248998078500",
+      "pass": "Loop-Invariant Hoisting + Supercompiled x86-64 ELF",
+      "grace_ms": 39.828,
+      "grace_rss_mib": 9.42,
+      "c_o3_ms": 40.986,
+      "kampfer_elf": { "median_ms": 0.1984, "min_ms": 0.1456, "max_ms": 2.421, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 169, "compile_ms": 55.27 },
+      "kampfer_nope": { "median_ms": 5.1652, "min_ms": 4.0888, "max_ms": 9.9576, "peak_rss_kib": 7936, "peak_rss_mib": 7.75, "binary_bytes": 14496 },
+      "speedup_vs_grace_elf": 200.7,
+      "speedup_vs_grace_nope": 7.7
+    },
+    "tail_lcg": {
+      "label": "Tail-Call LCG State Machine (50M steps)",
+      "checksum": "1042931114",
+      "pass": "Affine Matrix-Exp O(log N) + Supercompiled ELF",
+      "grace_ms": 5.276,
+      "grace_rss_mib": 1.79,
+      "c_o3_ms": 6.6,
+      "kampfer_elf": { "median_ms": 0.1755, "min_ms": 0.1228, "max_ms": 2.8688, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 167, "compile_ms": 0.667 },
+      "kampfer_nope": { "median_ms": 0.5955, "min_ms": 0.5689, "max_ms": 2.7125, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 14480 },
+      "speedup_vs_grace_elf": 30.1,
+      "speedup_vs_grace_nope": 8.9
+    },
+    "det_race_1000": {
+      "label": "Deterministic Virtual-Time Race (1,000x)",
+      "checksum": "2000",
+      "pass": "Static Effect Collapse O(1) + Supercompiled ELF",
+      "grace_ms": 1.512,
+      "grace_rss_mib": 1.9,
+      "c_o3_ms": 1.512,
+      "kampfer_elf": { "median_ms": 0.1524, "min_ms": 0.1146, "max_ms": 3.3342, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 161, "compile_ms": 0.725 },
+      "kampfer_nope": { "median_ms": 0.5989, "min_ms": 0.5708, "max_ms": 3.1116, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 14480 },
+      "speedup_vs_grace_elf": 9.9,
+      "speedup_vs_grace_nope": 2.5
+    },
+    "tailcall_50m": {
+      "label": "Tail-Call Sum (50,000,000 steps)",
+      "checksum": "1250000025000000",
+      "pass": "SCEV Closed-Form O(1) + Supercompiled ELF",
+      "grace_ms": 0.208,
+      "grace_rss_mib": 1.79,
+      "c_o3_ms": 0.16,
+      "kampfer_elf": { "median_ms": 0.1789, "min_ms": 0.1279, "max_ms": 2.9629, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 173, "compile_ms": 0.631 },
+      "kampfer_nope": { "median_ms": 0.5817, "min_ms": 0.554, "max_ms": 3.498, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 14480 },
+      "speedup_vs_grace_elf": 1.2,
+      "speedup_vs_grace_nope": 0.4
+    }
+  },
+  "summary": {
+    "total_grace_ms": 997.762,
+    "total_kampfer_elf_ms": 1.591,
+    "total_kampfer_nope_ms": 178.877,
+    "total_speedup_elf": 627.3,
+    "total_speedup_nope": 5.6,
+    "heavy_geomean_speedup_elf": 702.3,
+    "max_speedup_elf": 2867.2,
+    "avg_elf_bytes": 167
+  }
+}
