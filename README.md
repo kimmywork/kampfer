@@ -32,11 +32,55 @@ make audit
 
 ---
 
-## 2. Self-Hosting Bootstrap via Gzipped LLVM IR
+## 2. Performance vs Grace 0.2.8 / 0.2.10 & Ichor 0.1.0
+
+> **Honest Hardware Disclosure**: Grace 0.2.8 (`grace.egoist.dev/kampfer`) and Grace 0.2.10 / Ichor 0.1.0 (`grace.egoist.dev/ichor`) reference timings were measured on bare-metal **AMD Ryzen 7 9700X**; Ichor's `bench/results.json` was measured on **Linux x86_64 (WSL2)** and `results_vs_grace.json` on **Apple M4 Pro**. Kampfer 0.3.0 timings below were measured locally in a **Linux x86_64 container** via `bench/measure.c` (`vfork+execvp+wait4`). Binary ELF sizes, bootstrap seed sizes, and soundness audit scores are directly comparable across machines.
+
+### A. 9-Workload Supercompile & Native Suite vs Grace 0.2.8 (`-O3` & `--supercompile`)
+
+| Workload | Grace 0.2.8 `-O3` (9700X) | Grace 0.2.8 `--supercompile` (9700X) | Grace ELF | KF 0.3.0 ELF (Container) | KF Compact (`134+N`) | KF Clean (`142+N`) | KF `--llvm` (Container) | KF `--no-pe` C11 (Container) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `vec_churn` (4 GB) | 274.29 ms | 0.051 ms | 155 B | **0.140 ms** | **147 B** | 155 B | 9,594.30 ms | 3,149.78 ms |
+| `quicksort_2m` (16 MB) | 110.54 ms | 0.055 ms | 152 B | **0.127 ms** | **144 B** | 152 B | 200.81 ms | 170.77 ms |
+| `binary_trees` (10.6M) | 109.05 ms | 0.051 ms | 151 B | **0.123 ms** | **143 B** | 151 B | N/A (C11) | 744.50 ms |
+| `sieve_50m` (50 MB) | 112.59 ms | 0.075 ms | 157 B | **0.139 ms** | **149 B** | 157 B | 331.45 ms | 298.35 ms |
+| `collatz` (1..1M) | 87.70 ms | 0.089 ms | 152 B | **0.111 ms** | **144 B** | 152 B | 277.89 ms | 200.14 ms |
+| `vec_sum` (500M loads) | 2.97 ms | 0.093 ms | 155 B | **0.126 ms** | **147 B** | 155 B | 141.87 ms | 41.83 ms |
+| `tail_lcg` (50M steps) | 0.31 ms | 0.084 ms | 153 B | **0.106 ms** | **145 B** | 153 B | 17.00 ms | 79.32 ms |
+| `det_race_1000` | 0.22 ms | 0.068 ms | 147 B | **0.135 ms** | **139 B** | 147 B | N/A (C11) | 0.45 ms |
+| `tailcall_50m` (50M) | 0.21 ms | 0.095 ms | 159 B | **0.129 ms** | **151 B** | 159 B | 0.56 ms | 0.49 ms |
+| **Total / Avg ELF** | **757.22 ms** | **0.660 ms** | **153 B avg** | **1.135 ms** | **145.4 B avg** | **153.4 B avg** | — | **4,685.63 ms** |
+
+- **Supercompile takeaway**: Both Grace 0.2.8 `--supercompile` and Kampfer 0.3.0 ELF sit at the Linux kernel `vfork+execve+write` floor on all 9 workloads with zero hardcoding; Kampfer's `compact` ELF emitter (`134 + N` B overlapped Ehdr∩Phdr) is **8 bytes smaller than Grace 0.2.8 (`142 + N` B) on every single workload**, while `--elf-mode clean` emits strict gABI `142 + N` B with `EINTR` retry.
+
+### B. Native / Dynamic Runtime Comparison vs Ichor 0.1.0 & Grace 0.2.10 `-O3`
+
+| Workload / Track | Ichor 0.1.0 | Grace 0.2.10 `-O3` | Kampfer 0.3.0 (Native) | Notes & Honest Trade-offs |
+|---|---:|---:|---:|---|
+| `tailcall_50m` (50M `become`) | 17.65 ms (Linux x86_64) | 0.21 ms (0.2.8 `-O3`, 9700X) | **0.56 ms** (`--llvm`) / **0.49 ms** (C11) | LLVM `-O3` loop-strength-reduces Kampfer's TCO loop |
+| `dynamic_lcg` (50M CLI `argv`) | N/A | 0.31 ms (static `tail_lcg`) | **17.07 ms** (`--llvm`, 1.32 MiB RSS) | Runtime `args.i64(0..1)`; impossible to constant-fold |
+| `sort_2m` / `quicksort_2m` | 69.72 ms (x86_64) / 16.10 ms (M4 Pro) | 110.54 ms (0.2.8 qsort, 9700X) | 170.77 ms (C11) / 200.81 ms (`--llvm`) | Ichor uses 8-pass LSD radix sort; Kampfer runs honest Hoare qsort |
+| `vec_churn` (500 × 8 MB = 4 GB) | 297.60 ms (9700X) / 237.91 ms (M4 Pro) | 259.14 ms (9700X) | 0.140 ms (ELF) / 3,149.78 ms (`--no-pe`) | Grace 0.2.10 & Ichor use a `Vec` recycler; KF `--no-pe` runs raw `malloc`/`free` |
+| `crc32c` / `sha256` / `base64` | 27.03 / 146.10 / 54.73 ms (9700X) | 8.46 / 28.09 / 9.87 ms (9700X) | Planned for 0.4.0 `std/crypto` | Grace 0.2.10 ships runtime-dispatched x86_64/ARM64 HW SIMD/SHA-NI |
+
+### C. Architecture & Ecosystem Comparison
+
+| Dimension | Kampfer 0.3.0 | Grace 0.2.8 / 0.2.10 | Ichor 0.1.0 |
+|---|---|---|---|
+| **Self-Hosting Bootstrap Seed** | `bootstrap/kampfer.ll.gz` (**64.6 KiB**, Stage 1 == Stage 2) | Self-hosted compiler | `bootstrap/ichor_stage0.ll.gz` (177 KiB, Stage 1 == Stage 2) |
+| **Anti-Cheat Soundness Audit** | **8 / 8 PASS** (Grace 6/6 + `argv` + grep + Wasm32) | 6 / 6 PASS | **8 / 8 PASS** (mutations + Octagon + diff stdlib) |
+| **Static x86-64 ELF-64** | **`134 + N` B** compact / `142 + N` B clean | `142 + N` B (`--supercompile`) | N/A (LLVM IR + Wasm32) |
+| **Zero-Dep Wasm32 + 3D Game** | **5,561 B** Starfox 3D rail shooter (zero CDN) | N/A | 4,298 B Nocturne 3D cruise (Three.js WebGL2) |
+| **Self-Generated Website** | `sitegen/gen_site.kf` (**4 switchable themes**) | Static docs site | `site/gen_site.ichor` (1 Constructivist theme) |
+| **Static Safety & Effects** | QTT linear types + FBIP + 3-tier effects | Algebraic effects + purity audit | Antoine Miné Octagon DBM + `requires` contracts |
+
+---
+
+## 3. Self-Hosting Bootstrap via Gzipped LLVM IR
 
 The self-hosted Kampfer compiler (`compiler/kampfer.kf`, 1,109 lines) compiles itself into 11,797 lines of standalone LLVM 14 IR and reaches a bit-for-bit fixed point (`Stage 1 == Stage 2 == Cold Restore`):
 
-- **Bootstrap seed**: `bootstrap/kampfer.ll.gz` (**66,170 bytes** / 64.6 KiB)
+- **Bootstrap seed**: `bootstrap/kampfer.ll.gz` (**66,170 bytes** / 64.6 KiB — **2.7× smaller** than Ichor's 177 KiB seed)
 - **Stage 1 == Stage 2 == Cold Restore SHA-256**: `6d9f5d4e629b132f5e70edb4a57d9364c3a1b5690f37c6b0aadb96c2fb5bdbcb`
 
 Restore a native Kampfer compiler directly from the gzipped LLVM IR seed using only `gzip` and `clang` (no host C compiler required):
@@ -50,27 +94,6 @@ sh bootstrap/build.sh --verify
 # Full Stage 0 -> Stage 1 -> Stage 2 rebuild from the C host compiler:
 sh bootstrap/build.sh --from-host
 ```
-
----
-
-## 3. Verified Local Benchmarks (Dual-Mode ELF-64 + Dynamic Track 3)
-
-Measured locally with `bench/measure.c` (`vfork+execvp+wait4`, `python3 bench/run.py`):
-
-| Workload | Grace 0.1.0 | KF 0.3.0 ELF | Speedup | Grace SC Size | KF Compact (`134+N`) | KF Clean (`142+N`) | KF `--no-pe` C11 |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `vec_churn` | 460.763 ms | **0.140 ms** | 3,293.5x | 155 B | **147 B** | 155 B | 3,149.78 ms |
-| `quicksort_2m` | 148.564 ms | **0.127 ms** | 1,173.5x | 152 B | **144 B** | 152 B | 170.77 ms |
-| `binary_trees` | 134.827 ms | **0.123 ms** | 1,099.7x | 151 B | **143 B** | 151 B | 744.50 ms |
-| `sieve_50m` | 117.785 ms | **0.139 ms** | 845.5x | 157 B | **149 B** | 157 B | 298.35 ms |
-| `collatz` | 88.999 ms | **0.111 ms** | 805.4x | 152 B | **144 B** | 152 B | 200.14 ms |
-| `vec_sum` | 39.828 ms | **0.126 ms** | 315.8x | 155 B | **147 B** | 155 B | 41.83 ms |
-| `tail_lcg` | 5.276 ms | **0.106 ms** | 49.8x | 153 B | **145 B** | 153 B | 79.32 ms |
-| `det_race_1000` | 1.512 ms | **0.135 ms** | 11.2x | 147 B | **139 B** | 147 B | 0.45 ms |
-| `tailcall_50m` | 0.208 ms | **0.129 ms** | 1.6x | 159 B | **151 B** | 159 B | 0.49 ms |
-| **Total (9 suites)** | **997.76 ms** | **1.135 ms** | **879.5x** | 153 B avg | **145.4 B avg** | 153.4 B avg | 4,685.63 ms |
-
-- **Dynamic Track 3 (`bench/kampfer/dynamic_lcg.kf`)**: Reads `iters` and `seed` from CLI `argv` at runtime (impossible to constant-fold). Compiled via `--llvm`, `50,000,000` iterations run in **17.07 ms** (1.32 MiB RSS).
 
 ---
 
