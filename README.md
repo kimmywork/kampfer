@@ -69,4 +69,4 @@ make bench
 
 ## Website UI
 
-Open [`site/index.html`](site/index.html) in any browser (or enable GitHub Pages on `/site`) for the interactive Kampfer showcase — featuring live benchmark charts, the 4-stage supercompiler pipeline inspector, and a real-time x86-64 ELF-64 hex assembler.
+Open [`docs/index.html`](docs/index.html) in any browser (or enable GitHub Pages on `/docs`) for the interactive Kampfer showcase — featuring live benchmark charts, the 4-stage supercompiler pipeline inspector, and a real-time x86-64 ELF-64 hex assembler.
