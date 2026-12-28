@@ -1,0 +1,4 @@
+// Kampfer 0.3.1 Standard Library — std.enc (AVX2 SIMD Base64)
+// Lowered directly by compiler/kampfer.kf to AVX2 32B/iter encode & decode
+// pub fn base64_encode_bytes(b: Bytes) -> str
+// pub fn base64_decode(s: str) -> Bytes

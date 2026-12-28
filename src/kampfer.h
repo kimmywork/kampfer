@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include <stdio.h>
 
-#define KAMPFER_VERSION "0.3.0"
+#define KAMPFER_VERSION "0.3.1"
 
 #define KF_MAX_EFFECT_ROW   16
 #define KF_MAX_EFFECT_OPS   16

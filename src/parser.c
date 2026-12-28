@@ -278,7 +278,10 @@ static Expr *parse_primary(Parser *p) {
             peek_at(p, 2)->kind == TOK_LPAREN &&
             (strcmp(name, "args") == 0 || strcmp(name, "str") == 0 ||
              strcmp(name, "fs") == 0 || strcmp(name, "sys") == 0 ||
-             strcmp(name, "mem") == 0 || strcmp(name, "task") == 0)) {
+             strcmp(name, "mem") == 0 || strcmp(name, "task") == 0 ||
+             strcmp(name, "hash") == 0 || strcmp(name, "enc") == 0 ||
+             strcmp(name, "crypto") == 0 || strcmp(name, "sort") == 0 ||
+             strcmp(name, "json") == 0)) {
             advance(p); /* . */
             const Token *m = advance(p);
             char member[64];
@@ -766,6 +769,12 @@ Program *kf_parse(const TokenVec *tv, char *err_buf, size_t err_cap) {
                     memcpy(ud.module_path + cur, ut->start, ut->len);
                     ud.module_path[cur + ut->len] = '\0';
                 }
+            }
+            if (match(&p, TOK_LBRACE)) {
+                while (!p.failed && !check(&p, TOK_RBRACE) && !check(&p, TOK_EOF)) {
+                    advance(&p);
+                }
+                match(&p, TOK_RBRACE);
             }
             match(&p, TOK_SEMI);
             prog->uses = (UseDecl *)realloc(prog->uses, (size_t)(prog->use_count + 1) * sizeof(UseDecl));

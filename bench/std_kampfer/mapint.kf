@@ -1,0 +1,27 @@
+use std.collections.{HashMap}
+
+pub fn main() -> i64 {
+    let n = 1_000_000
+    let m = HashMap.with_capacity(n)
+    var i: i64 = 0
+    while i < n {
+        let k = (i * 2654435761) & 2147483647
+        m.insert(k, i * 3 + 7)
+        i += 1
+    }
+    var acc: i64 = 0
+    i = 0
+    while i < n {
+        let k = (i * 2654435761) & 2147483647
+        acc += m.get_or(k, 0)
+        i += 1
+    }
+    i = 0
+    while i < 500_000 {
+        let k = (i * 2654435761) & 2147483647
+        m.remove(k)
+        i += 1
+    }
+    println(acc + m.len())
+    0
+}

@@ -1,0 +1,3 @@
+// Kampfer 0.3.1 Standard Library — std.crypto (Intel SHA-NI hardware SHA-256)
+// Lowered directly by compiler/kampfer.kf to @llvm.x86.sha256rnds2 / msg1 / msg2
+// pub fn sha256_bytes(b: Bytes) -> str

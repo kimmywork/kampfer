@@ -43,7 +43,7 @@ static void print_usage(void) {
 static int run_gcc(const char *c_path, const char *out_path, bool release) {
     char cmd[1024];
     snprintf(cmd, sizeof(cmd),
-             "gcc %s -march=native -std=c11 -Wall -Wno-unused-function -Wno-unused-value -Wno-return-type -o '%s' '%s'",
+             "gcc %s -Isrc -march=native -std=c11 -Wall -Wno-unused-function -Wno-unused-value -Wno-return-type -o '%s' '%s'",
              release ? "-O3 -flto -s" : "-O2", out_path, c_path);
     int rc = system(cmd);
     return WIFEXITED(rc) ? WEXITSTATUS(rc) : 1;

@@ -1,0 +1,13 @@
+use std.fs
+use std.json
+
+pub fn main() -> i64 {
+    let txt = fs.read_text("/tmp/kampfer_std_bench/payload.json")
+    let doc = json.parse(txt)
+    if doc.is_valid() == 1 {
+        println(doc.len())
+    } else {
+        println(0)
+    }
+    0
+}
