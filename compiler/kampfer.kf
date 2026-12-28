@@ -391,7 +391,8 @@ pub fn parse_primary(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, 
                str.eq(name, "sys") == 1 || str.eq(name, "HashMap") == 1 || str.eq(name, "BinaryHeap") == 1 ||
                str.eq(name, "hash") == 1 || str.eq(name, "crypto") == 1 || str.eq(name, "enc") == 1 ||
                str.eq(name, "sort") == 1 || str.eq(name, "json") == 1 ||
-               str.eq(name, "mem") == 1 || str.eq(name, "hint") == 1 || str.eq(name, "bits") == 1 {
+               str.eq(name, "mem") == 1 || str.eq(name, "hint") == 1 || str.eq(name, "bits") == 1 ||
+               str.eq(name, "exist") == 1 || str.eq(name, "dep") == 1 {
                 mod_hit = 1
             }
             if mod_hit == 1 {
@@ -520,6 +521,25 @@ pub fn parse_primary(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, 
                 }
                 if str.eq(name, "bits") == 1 && str.eq(mname, "bswap") == 1 {
                     out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @llvm.bswap.i64(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "exist") == 1 && str.eq(mname, "pack") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_exist_pack(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "exist") == 1 && str.eq(mname, "val") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_exist_val(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "exist") == 1 && str.eq(mname, "tag") == 1 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_exist_tag(i64 %t"); out.push_i64(a[0]); out.push_str(")\n"); return t
+                }
+                if str.eq(name, "dep") == 1 && str.eq(mname, "bounds") == 1 {
+                    let c1 = next_tmp(st)
+                    let c2 = next_tmp(st)
+                    let ca = next_tmp(st)
+                    out.push_str("  %t"); out.push_i64(c1); out.push_str(" = icmp sge i64 %t"); out.push_i64(a[0]); out.push_str(", 0\n")
+                    out.push_str("  %t"); out.push_i64(c2); out.push_str(" = icmp slt i64 %t"); out.push_i64(a[0]); out.push_str(", %t"); out.push_i64(a[1]); out.push_str("\n")
+                    out.push_str("  %t"); out.push_i64(ca); out.push_str(" = and i1 %t"); out.push_i64(c1); out.push_str(", %t"); out.push_i64(c2); out.push_str("\n")
+                    out.push_str("  call void @llvm.assume(i1 %t"); out.push_i64(ca); out.push_str(")\n")
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 0, %t"); out.push_i64(a[0]); out.push_str("\n"); return t
                 }
                 out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 0, 0\n")
                 return t
@@ -1079,6 +1099,9 @@ pub fn emit_runtime_ir(rt: StrBuf) -> i64 {
     rt.push_str("define internal i64 @kf_rt_mem_load(i64 %off) alwaysinline {\n  %b = getelementptr inbounds [65536 x i8], [65536 x i8]* @kf_g_linmem, i64 0, i64 %off\n  %p = bitcast i8* %b to i64*\n  %v = load i64, i64* %p, align 1\n  ret i64 %v\n}\n")
     rt.push_str("define internal i64 @kf_rt_mem_store(i64 %off, i64 %val) alwaysinline {\n  %b = getelementptr inbounds [65536 x i8], [65536 x i8]* @kf_g_linmem, i64 0, i64 %off\n  %p = bitcast i8* %b to i64*\n  store i64 %val, i64* %p, align 1\n  ret i64 0\n}\n")
     rt.push_str("define internal i64 @kf_rt_mem_load8(i64 %off) alwaysinline {\n  %b = getelementptr inbounds [65536 x i8], [65536 x i8]* @kf_g_linmem, i64 0, i64 %off\n  %v = load i8, i8* %b, align 1\n  %r = zext i8 %v to i64\n  ret i64 %r\n}\n")
+        rt.push_str("define internal i64 @kf_rt_exist_pack(i64 %v, i64 %tag) alwaysinline {\n  %h = call i8* @malloc(i64 16)\n  %p0 = bitcast i8* %h to i64*\n  store i64 %v, i64* %p0, align 8\n  %p1 = getelementptr inbounds i64, i64* %p0, i64 1\n  store i64 %tag, i64* %p1, align 8\n  %r = ptrtoint i8* %h to i64\n  ret i64 %r\n}\n")
+    rt.push_str("define internal i64 @kf_rt_exist_val(i64 %h) alwaysinline {\n  %p0 = inttoptr i64 %h to i64*\n  %v = load i64, i64* %p0, align 8\n  ret i64 %v\n}\n")
+    rt.push_str("define internal i64 @kf_rt_exist_tag(i64 %h) alwaysinline {\n  %p0 = inttoptr i64 %h to i64*\n  %p1 = getelementptr inbounds i64, i64* %p0, i64 1\n  %t = load i64, i64* %p1, align 8\n  ret i64 %t\n}\n")
     rt.push_str("define internal i64 @kf_rt_mem_store8(i64 %off, i64 %val) alwaysinline {\n  %b = getelementptr inbounds [65536 x i8], [65536 x i8]* @kf_g_linmem, i64 0, i64 %off\n  %t = trunc i64 %val to i8\n  store i8 %t, i8* %b, align 1\n  ret i64 0\n}\n")
 
     rt.push_str("define internal i64 @kf_rt_println_i64(i64 %v) {\n  %f = getelementptr inbounds [6 x i8], [6 x i8]* @.fmt_i64, i64 0, i64 0\n  call i32 (i8*, ...) @printf(i8* %f, i64 %v)\n  ret i64 0\n}\n")
@@ -1380,6 +1403,55 @@ pub fn compile_to_llvm_target(src: str, target_arch: i64) -> str {
         full.push_str("define internal i64 @kf_rt_mem_store(i64 %off, i64 %val) alwaysinline {\n  %b = getelementptr inbounds [65536 x i8], [65536 x i8]* @kf_g_linmem, i64 0, i64 %off\n  %p = bitcast i8* %b to i64*\n  store i64 %val, i64* %p, align 1\n  ret i64 0\n}\n")
         full.push_str("define internal i64 @kf_rt_mem_load8(i64 %off) alwaysinline {\n  %b = getelementptr inbounds [65536 x i8], [65536 x i8]* @kf_g_linmem, i64 0, i64 %off\n  %v = load i8, i8* %b, align 1\n  %r = zext i8 %v to i64\n  ret i64 %r\n}\n")
         full.push_str("define internal i64 @kf_rt_mem_store8(i64 %off, i64 %val) alwaysinline {\n  %b = getelementptr inbounds [65536 x i8], [65536 x i8]* @kf_g_linmem, i64 0, i64 %off\n  %t = trunc i64 %val to i8\n  store i8 %t, i8* %b, align 1\n  ret i64 0\n}\n\n")
+        full.push_str("declare i64 @kf_rt_println_i64(i64)\n")
+        full.push_str("declare i64 @kf_rt_println_str(i64)\n")
+        full.push_str("declare i64 @kf_rt_args_count()\n")
+        full.push_str("declare i64 @kf_rt_args_get(i64)\n")
+        full.push_str("declare i64 @kf_rt_args_i64(i64)\n")
+        full.push_str("declare i64 @kf_rt_str_len(i64)\n")
+        full.push_str("declare i64 @kf_rt_str_byte_at(i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_str_eq(i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_str_slice(i64, i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_str_concat(i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_str_from_i64(i64)\n")
+        full.push_str("declare i64 @kf_rt_sb_new()\n")
+        full.push_str("declare i64 @kf_rt_sb_push(i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_sb_push_byte(i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_sb_push_i64(i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_sb_to_str(i64)\n")
+        full.push_str("declare i64 @kf_rt_vec_new(i64)\n")
+        full.push_str("declare i64 @kf_rt_vec_len(i64)\n")
+        full.push_str("declare i64 @kf_rt_vec_push(i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_vec_get(i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_vec_set(i64, i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_vec_drop(i64)\n")
+        full.push_str("declare i64 @kf_rt_bytes_zeroed(i64)\n")
+        full.push_str("declare i64 @kf_rt_bytes_len(i64)\n")
+        full.push_str("declare i64 @kf_rt_bytes_get(i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_bytes_set(i64, i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_fs_read(i64)\n")
+        full.push_str("declare i64 @kf_rt_fs_write(i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_sys_exec(i64)\n")
+        full.push_str("declare i64 @kf_rt_map_new(i64)\n")
+        full.push_str("declare i64 @kf_rt_map_len(i64)\n")
+        full.push_str("declare i64 @kf_rt_map_insert(i64, i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_map_get_or(i64, i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_map_remove(i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_heap_new(i64)\n")
+        full.push_str("declare i64 @kf_rt_heap_len(i64)\n")
+        full.push_str("declare i64 @kf_rt_heap_push(i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_heap_pop(i64)\n")
+        full.push_str("declare i64 @kf_rt_crc32c_bytes(i64)\n")
+        full.push_str("declare i64 @kf_rt_sha256_bytes(i64)\n")
+        full.push_str("declare i64 @kf_rt_b64_enc_bytes(i64)\n")
+        full.push_str("declare i64 @kf_rt_b64_dec(i64)\n")
+        full.push_str("declare i64 @kf_rt_sort_asc(i64)\n")
+        full.push_str("declare i64 @kf_rt_json_parse(i64)\n")
+        full.push_str("declare i64 @kf_rt_json_is_valid(i64)\n")
+        full.push_str("declare i64 @kf_rt_json_len(i64)\n")
+        full.push_str("declare i64 @kf_rt_exist_pack(i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_exist_val(i64)\n")
+        full.push_str("declare i64 @kf_rt_exist_tag(i64)\n\n")
     } else {
         emit_runtime_ir(full)
     }
