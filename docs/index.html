@@ -89,12 +89,12 @@ footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--border
 <div class="kpi-sub">Pure-Kampfer runtime/runtime.kf + 7 compiler modules</div>
 </div>
 <div class="kpi"><div class="kpi-label">gracec --emit-ir Speedup</div>
-<div class="kpi-val">5.94x</div>
-<div class="kpi-sub">99.7 ms vs 592.3 ms (upstream Grace 0.2.12, 24,770 LOC)</div>
+<div class="kpi-val">7.17x</div>
+<div class="kpi-sub">80.5 ms vs 576.8 ms (upstream Grace 0.2.12, 24,770 LOC)</div>
 </div>
-<div class="kpi"><div class="kpi-label">gracec Full Build RSS</div>
-<div class="kpi-val">120.8 MiB</div>
-<div class="kpi-sub">1.41x lower RSS &amp; 1.73x faster than Grace 0.2.12</div>
+<div class="kpi"><div class="kpi-label">gracec -O0 / -O3 Split+Parallel</div>
+<div class="kpi-val">2.41x / 1.43x</div>
+<div class="kpi-sub">-O0: 546.2 ms vs 1,315.3 ms | -O3: 2,924.9 ms vs 4,181.9 ms</div>
 </div>
 <div class="kpi"><div class="kpi-label">Zero-C Binary Size</div>
 <div class="kpi-val">14.5 KB</div>
@@ -117,22 +117,40 @@ footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--border
 </tr>
 </thead>
 <tbody><tr><td>Frontend + IR Emission (--emit-ir)</td>
-<td class="r win">99.7 ms</td>
-<td class="r">46.2 MiB</td>
-<td class="r">6.3 MB IR</td>
-<td class="r">592.3 ms</td>
-<td class="r">178.7 MiB</td>
-<td class="r">9.5 MB IR</td>
-<td class="r win">5.94x faster / 3.87x less RSS</td>
+<td class="r win">80.5 ms</td>
+<td class="r">u2014</td>
+<td class="r">6,584,533 B IR</td>
+<td class="r">576.8 ms</td>
+<td class="r">u2014</td>
+<td class="r">9,931,887 B IR</td>
+<td class="r win">7.17x faster</td>
 </tr>
-<tr><td>Full Native Build (-O0, 5-run median)</td>
-<td class="r win">805.2 ms</td>
-<td class="r">120.8 MiB</td>
-<td class="r">1.8 MB ELF</td>
-<td class="r">1,390.0 ms</td>
-<td class="r">170.6 MiB</td>
-<td class="r">1.9 MB ELF</td>
-<td class="r win">1.73x faster / 1.41x less RSS</td>
+<tr><td>Full Native Build (-O0, split+parallel, NO_CACHE)</td>
+<td class="r win">546.2 ms</td>
+<td class="r">u2014</td>
+<td class="r">1,860,384 B ELF</td>
+<td class="r">1,315.3 ms</td>
+<td class="r">u2014</td>
+<td class="r">1,921,504 B ELF</td>
+<td class="r win">2.41x faster</td>
+</tr>
+<tr><td>Full Native Build (-O3, split+parallel, NO_CACHE)</td>
+<td class="r win">2,924.9 ms</td>
+<td class="r">u2014</td>
+<td class="r">1,453,128 B ELF</td>
+<td class="r">4,181.9 ms</td>
+<td class="r">u2014</td>
+<td class="r">1,418,936 B ELF</td>
+<td class="r win">1.43x faster</td>
+</tr>
+<tr><td>Full Native Build (-O3, GRACE_MONOLITHIC=1)</td>
+<td class="r win">5,538.9 ms</td>
+<td class="r">u2014</td>
+<td class="r">1,510,472 B ELF</td>
+<td class="r">7,815.2 ms</td>
+<td class="r">u2014</td>
+<td class="r">1,519,968 B ELF</td>
+<td class="r win">1.41x faster</td>
 </tr>
 </tbody>
 </table>

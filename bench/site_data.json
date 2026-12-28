@@ -26,13 +26,13 @@
     },
     {
       "label": "gracec --emit-ir Speedup",
-      "value": "5.94x",
-      "sub": "99.7 ms vs 592.3 ms (upstream Grace 0.2.12, 24,770 LOC)"
+      "value": "7.17x",
+      "sub": "80.5 ms vs 576.8 ms (upstream Grace 0.2.12, 24,770 LOC)"
     },
     {
-      "label": "gracec Full Build RSS",
-      "value": "120.8 MiB",
-      "sub": "1.41x lower RSS & 1.73x faster than Grace 0.2.12"
+      "label": "gracec -O0 / -O3 Split+Parallel",
+      "value": "2.41x / 1.43x",
+      "sub": "-O0: 546.2 ms vs 1,315.3 ms | -O3: 2,924.9 ms vs 4,181.9 ms"
     },
     {
       "label": "Zero-C Binary Size",
@@ -48,23 +48,43 @@
     "rows": [
       {
         "stage": "Frontend + IR Emission (--emit-ir)",
-        "kampfer_ms": "99.7 ms",
-        "kampfer_rss": "46.2 MiB",
-        "kampfer_size": "6.3 MB IR",
-        "grace_ms": "592.3 ms",
-        "grace_rss": "178.7 MiB",
-        "grace_size": "9.5 MB IR",
-        "speedup": "5.94x faster / 3.87x less RSS"
+        "kampfer_ms": "80.5 ms",
+        "kampfer_rss": "\u2014",
+        "kampfer_size": "6,584,533 B IR",
+        "grace_ms": "576.8 ms",
+        "grace_rss": "\u2014",
+        "grace_size": "9,931,887 B IR",
+        "speedup": "7.17x faster"
       },
       {
-        "stage": "Full Native Build (-O0, 5-run median)",
-        "kampfer_ms": "805.2 ms",
-        "kampfer_rss": "120.8 MiB",
-        "kampfer_size": "1.8 MB ELF",
-        "grace_ms": "1,390.0 ms",
-        "grace_rss": "170.6 MiB",
-        "grace_size": "1.9 MB ELF",
-        "speedup": "1.73x faster / 1.41x less RSS"
+        "stage": "Full Native Build (-O0, split+parallel, NO_CACHE)",
+        "kampfer_ms": "546.2 ms",
+        "kampfer_rss": "\u2014",
+        "kampfer_size": "1,860,384 B ELF",
+        "grace_ms": "1,315.3 ms",
+        "grace_rss": "\u2014",
+        "grace_size": "1,921,504 B ELF",
+        "speedup": "2.41x faster"
+      },
+      {
+        "stage": "Full Native Build (-O3, split+parallel, NO_CACHE)",
+        "kampfer_ms": "2,924.9 ms",
+        "kampfer_rss": "\u2014",
+        "kampfer_size": "1,453,128 B ELF",
+        "grace_ms": "4,181.9 ms",
+        "grace_rss": "\u2014",
+        "grace_size": "1,418,936 B ELF",
+        "speedup": "1.43x faster"
+      },
+      {
+        "stage": "Full Native Build (-O3, GRACE_MONOLITHIC=1)",
+        "kampfer_ms": "5,538.9 ms",
+        "kampfer_rss": "\u2014",
+        "kampfer_size": "1,510,472 B ELF",
+        "grace_ms": "7,815.2 ms",
+        "grace_rss": "\u2014",
+        "grace_size": "1,519,968 B ELF",
+        "speedup": "1.41x faster"
       }
     ]
   },

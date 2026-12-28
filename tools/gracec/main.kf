@@ -74,7 +74,7 @@ pub fn load_grace_modules(entry_path: str, mod_sources: Vec, mod_visited: HashMa
     0
 }
 
-pub fn compile_grace_project(entry_path: str) -> str {
+pub fn compile_grace_project_ex(entry_path: str, shard_prefix: str, nshards: i64) -> str {
     let mod_sources = Vec.with_capacity(64)
     let mod_visited = HashMap.with_capacity(64)
     let root_dir = parent_dir(entry_path)
@@ -197,7 +197,12 @@ pub fn compile_grace_project(entry_path: str) -> str {
         mi += 1
     }
 
-    // Pass 2: emit all functions across all loaded modules
+    // Pass 2: emit all functions across all loaded modules (optionally split into N shards)
+    let shard0 = StrBuf.new()
+    let shard1 = StrBuf.new()
+    let decls0 = StrBuf.new()
+    let decls1 = StrBuf.new()
+    var fn_idx: i64 = 0
     let vs = Vec.with_capacity(512)
     let ve = Vec.with_capacity(512)
     let vid = Vec.with_capacity(512)
@@ -293,24 +298,42 @@ pub fn compile_grace_project(entry_path: str) -> str {
                 let _ = parse_block(src, tk, ts, te, st, body_out, alloca_out, str_out, vs, ve, vid, vkind, brk, cont, fn_map, fn_ret, const_map, const_str, glob_type, root_dir, 1)
                 st[0] = body_end
 
-                fn_out.push_str("define i64 @gr_fn_"); fn_out.push_str(fname); fn_out.push_str("(")
+                var cur_out = fn_out
+                var other_decl = decls0
+                if nshards >= 2 {
+                    if (fn_idx & 1) == 1 { cur_out = shard1; other_decl = decls0 }
+                    else { cur_out = shard0; other_decl = decls1 }
+                }
+                let is_odd = fn_idx & 1
+                fn_idx += 1
+                cur_out.push_str("define i64 @gr_fn_"); cur_out.push_str(fname); cur_out.push_str("(")
+                if nshards >= 2 {
+                    other_decl.push_str("declare i64 @gr_fn_"); other_decl.push_str(fname); other_decl.push_str("(")
+                    var dpi: i64 = 0
+                    while dpi < pc {
+                        if dpi > 0 { other_decl.push_str(", ") }
+                        other_decl.push_str("i64")
+                        dpi += 1
+                    }
+                    other_decl.push_str(")\n")
+                }
                 var pi: i64 = 0
                 while pi < pc {
-                    if pi > 0 { fn_out.push_str(", ") }
-                    fn_out.push_str("i64 %arg"); fn_out.push_i64(pi)
+                    if pi > 0 { cur_out.push_str(", ") }
+                    cur_out.push_str("i64 %arg"); cur_out.push_i64(pi)
                     pi += 1
                 }
-                fn_out.push_str(") {\nentry:\n")
+                cur_out.push_str(") {\nentry:\n")
                 pi = 0
                 while pi < pc {
-                    fn_out.push_str("  %p"); fn_out.push_i64(pi); fn_out.push_str(" = alloca i64\n")
-                    fn_out.push_str("  store i64 %arg"); fn_out.push_i64(pi); fn_out.push_str(", ptr %p"); fn_out.push_i64(pi); fn_out.push_str("\n")
+                    cur_out.push_str("  %p"); cur_out.push_i64(pi); cur_out.push_str(" = alloca i64\n")
+                    cur_out.push_str("  store i64 %arg"); cur_out.push_i64(pi); cur_out.push_str(", ptr %p"); cur_out.push_i64(pi); cur_out.push_str("\n")
                     pi += 1
                 }
-                fn_out.push_str(alloca_out.to_str())
-                fn_out.push_str("  br label %tco_entry\ntco_entry:\n")
-                fn_out.push_str(body_out.to_str())
-                fn_out.push_str("}\n\n")
+                cur_out.push_str(alloca_out.to_str())
+                cur_out.push_str("  br label %tco_entry\ntco_entry:\n")
+                cur_out.push_str(body_out.to_str())
+                cur_out.push_str("}\n\n")
                 continue
             }
             st[0] = st[0] + 1
@@ -318,6 +341,66 @@ pub fn compile_grace_project(entry_path: str) -> str {
         mi += 1
     }
 
+    if nshards >= 2 {
+        let gstr = glob_out.to_str()
+        let sstr = str_out.to_str()
+        // Shard 0: defines globals, gr_init_globals, main, even-indexed functions
+        let f0 = StrBuf.new()
+        emit_grace_runtime_ir(f0)
+        f0.push_str(gstr); f0.push_str("\n")
+        f0.push_str(sstr); f0.push_str("\n"); f0.push_str(decls0.to_str()); f0.push_str("\n")
+        f0.push_str("define internal void @gr_init_globals() {\n")
+        f0.push_str(init_out.to_str())
+        f0.push_str("  ret void\n}\n\n")
+        f0.push_str(shard0.to_str())
+        if fn_emitted.get_or(hash_str("main"), 0) == 1 {
+            f0.push_str("define i32 @main(i32 %argc, ptr %argv) {\n  call void @grace_sys_init_args(i32 %argc, ptr %argv)\n  call void @gr_init_globals()\n  %rc = call i64 @gr_fn_main()\n  %rc8 = and i64 %rc, 255\n  %r32 = trunc i64 %rc8 to i32\n  ret i32 %r32\n}\n")
+        }
+        // Shard 1: references globals as external, odd-indexed functions
+        let f1 = StrBuf.new()
+        emit_grace_runtime_ir(f1)
+        // Rewrite "@g_... = internal global i64 0" -> "external global i64"
+        let gn = str.len(gstr)
+        var gi: i64 = 0
+        while gi < gn {
+            var le: i64 = gi
+            while le < gn && str.byte_at(gstr, le) != 10 { le += 1 }
+            let line = str.slice(gstr, gi, le)
+            if str.contains(line, " = internal global ") == 1 {
+                let eqp = str.find(line, " = ")
+                if eqp > 0 {
+                    f1.push_str(str.slice(line, 0, eqp))
+                    f1.push_str(" = external global i64\n")
+                }
+            }
+            gi = le + 1
+        }
+        f1.push_str("\n"); f1.push_str(sstr); f1.push_str("\n"); f1.push_str(decls1.to_str()); f1.push_str("\n")
+        f1.push_str(shard1.to_str())
+        // Also change internal global -> global in shard 0 so shard 1 can link against them
+        let f0_txt = f0.to_str()
+        let f0_out = StrBuf.new()
+        let f0n = str.len(f0_txt)
+        var fi: i64 = 0
+        while fi < f0n {
+            var le: i64 = fi
+            while le < f0n && str.byte_at(f0_txt, le) != 10 { le += 1 }
+            let line = str.slice(f0_txt, fi, le)
+            if str.contains(line, " = internal global i64 ") == 1 && str.contains(line, "@g_") == 1 {
+                let eqp = str.find(line, " = internal global ")
+                f0_out.push_str(str.slice(line, 0, eqp))
+                f0_out.push_str(" = global ")
+                f0_out.push_str(str.slice(line, eqp + 19, str.len(line)))
+                f0_out.push_str("\n")
+            } else {
+                f0_out.push_str(line); f0_out.push_str("\n")
+            }
+            fi = le + 1
+        }
+        fs.write_text(str.concat(shard_prefix, ".s0.ll"), f0_out.to_str())
+        fs.write_text(str.concat(shard_prefix, ".s1.ll"), f1.to_str())
+        return "SPLIT_OK"
+    }
     let full = StrBuf.new()
     emit_grace_runtime_ir(full)
     full.push_str(glob_out.to_str())
@@ -332,6 +415,10 @@ pub fn compile_grace_project(entry_path: str) -> str {
         full.push_str("define i32 @main(i32 %argc, ptr %argv) {\n  call void @grace_sys_init_args(i32 %argc, ptr %argv)\n  call void @gr_init_globals()\n  %rc = call i64 @gr_fn_main()\n  %rc8 = and i64 %rc, 255\n  %r32 = trunc i64 %rc8 to i32\n  ret i32 %r32\n}\n")
     }
     full.to_str()
+}
+
+pub fn compile_grace_project(entry_path: str) -> str {
+    compile_grace_project_ex(entry_path, "", 1)
 }
 
 pub fn main() -> i64 {
@@ -360,35 +447,71 @@ pub fn main() -> i64 {
             else if str.eq(a, "--rt") == 1 && ai + 1 < argc { ai += 1; rt_path = args.get(ai) }
             ai += 1
         }
-        let ir = compile_grace_project(in_path)
-        if str.eq(cmd, "check") == 1 { return 0 }
+        if str.eq(cmd, "check") == 1 {
+            let _ = compile_grace_project(in_path)
+            return 0
+        }
         if emit_ir == 1 {
+            let ir = compile_grace_project(in_path)
             fs.write_text(out_path, ir)
             return 0
         }
+        let mono_env = sys.env("GRACE_MONOLITHIC")
+        var use_split: i64 = 1
+        if str.len(mono_env) > 0 && str.eq(mono_env, "0") == 0 { use_split = 0 }
         if fs.exists(rt_path) == 0 {
             if fs.exists("/working_dir/c_ec7aa10dafdd74b8/kampfer/build/grace_rt.o") == 1 {
                 rt_path = "/working_dir/c_ec7aa10dafdd74b8/kampfer/build/grace_rt.o"
             }
         }
-        let tmp_ll = str.concat(out_path, ".gracec.ll")
-        fs.write_text(tmp_ll, ir)
         var rc: i64 = 0
-        if opt_rel == 1 {
+        if use_split == 1 {
+            let _ = compile_grace_project_ex(in_path, out_path, 2)
+            let s0_ll = str.concat(out_path, ".s0.ll")
+            let s1_ll = str.concat(out_path, ".s1.ll")
+            let s0_o = str.concat(out_path, ".s0.o")
+            let s1_o = str.concat(out_path, ".s1.o")
             let cmd_s = StrBuf.new()
-            cmd_s.push_str("clang -x ir -O3 -march=native -s -Wno-override-module -o ")
-            cmd_s.push_str(out_path); cmd_s.push_str(" "); cmd_s.push_str(tmp_ll)
-            cmd_s.push_str(" "); cmd_s.push_str(rt_path); cmd_s.push_str(" -lm -lpthread")
+            if opt_rel == 1 {
+                cmd_s.push_str("clang -x ir -O3 -march=native -Wno-override-module -c ")
+                cmd_s.push_str(s0_ll); cmd_s.push_str(" -o "); cmd_s.push_str(s0_o)
+                cmd_s.push_str(" & P0=$!; clang -x ir -O3 -march=native -Wno-override-module -c ")
+                cmd_s.push_str(s1_ll); cmd_s.push_str(" -o "); cmd_s.push_str(s1_o)
+                cmd_s.push_str(" & P1=$!; wait $P0 && wait $P1 && clang -O3 -s -o ")
+                cmd_s.push_str(out_path); cmd_s.push_str(" ")
+                cmd_s.push_str(s0_o); cmd_s.push_str(" "); cmd_s.push_str(s1_o)
+                cmd_s.push_str(" "); cmd_s.push_str(rt_path); cmd_s.push_str(" -lm -lpthread")
+            } else {
+                cmd_s.push_str("llc -O0 -relocation-model=pic -filetype=obj -o ")
+                cmd_s.push_str(s0_o); cmd_s.push_str(" "); cmd_s.push_str(s0_ll)
+                cmd_s.push_str(" & P0=$!; llc -O0 -relocation-model=pic -filetype=obj -o ")
+                cmd_s.push_str(s1_o); cmd_s.push_str(" "); cmd_s.push_str(s1_ll)
+                cmd_s.push_str(" & P1=$!; wait $P0 && wait $P1 && clang -O0 -o ")
+                cmd_s.push_str(out_path); cmd_s.push_str(" ")
+                cmd_s.push_str(s0_o); cmd_s.push_str(" "); cmd_s.push_str(s1_o)
+                cmd_s.push_str(" "); cmd_s.push_str(rt_path); cmd_s.push_str(" -lm -lpthread")
+            }
             rc = sys.exec(cmd_s.to_str())
         } else {
-            let tmp_o = str.concat(out_path, ".gracec.o")
-            let cmd_s = StrBuf.new()
-            cmd_s.push_str("llc -O0 -relocation-model=pic -filetype=obj -o ")
-            cmd_s.push_str(tmp_o); cmd_s.push_str(" "); cmd_s.push_str(tmp_ll)
-            cmd_s.push_str(" && clang -O0 -o "); cmd_s.push_str(out_path)
-            cmd_s.push_str(" "); cmd_s.push_str(tmp_o)
-            cmd_s.push_str(" "); cmd_s.push_str(rt_path); cmd_s.push_str(" -lm -lpthread")
-            rc = sys.exec(cmd_s.to_str())
+            let ir = compile_grace_project(in_path)
+            let tmp_ll = str.concat(out_path, ".gracec.ll")
+            fs.write_text(tmp_ll, ir)
+            if opt_rel == 1 {
+                let cmd_s = StrBuf.new()
+                cmd_s.push_str("clang -x ir -O3 -march=native -s -Wno-override-module -o ")
+                cmd_s.push_str(out_path); cmd_s.push_str(" "); cmd_s.push_str(tmp_ll)
+                cmd_s.push_str(" -x none "); cmd_s.push_str(rt_path); cmd_s.push_str(" -lm -lpthread")
+                rc = sys.exec(cmd_s.to_str())
+            } else {
+                let tmp_o = str.concat(out_path, ".gracec.o")
+                let cmd_s = StrBuf.new()
+                cmd_s.push_str("llc -O0 -relocation-model=pic -filetype=obj -o ")
+                cmd_s.push_str(tmp_o); cmd_s.push_str(" "); cmd_s.push_str(tmp_ll)
+                cmd_s.push_str(" && clang -O0 -o "); cmd_s.push_str(out_path)
+                cmd_s.push_str(" "); cmd_s.push_str(tmp_o)
+                cmd_s.push_str(" "); cmd_s.push_str(rt_path); cmd_s.push_str(" -lm -lpthread")
+                rc = sys.exec(cmd_s.to_str())
+            }
         }
         if rc != 0 { return 1 }
         return 0
