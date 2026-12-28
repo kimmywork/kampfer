@@ -1,0 +1,33 @@
+//! std.alloc — Explicit memory allocation effects and linear ownership primitives.
+//! Kampfer has no implicit global allocator or GC in the language core.
+
+/// Synchronous allocator effect for explicit heap storage.
+pub effect Alloc {
+    sync alloc(bytes: i64, align: i64) -> i64
+    sync free(ptr: i64, bytes: i64)
+}
+
+/// Synchronous bump-arena effect supporting O(1) allocation and bulk reset.
+pub effect Arena {
+    sync arena_alloc(bytes: i64) -> i64
+    sync arena_reset()
+}
+
+/// Linearly owned buffer handle: must be explicitly freed or transferred.
+pub linear struct Buffer {
+    ptr: i64,
+    len: i64,
+    cap: i64,
+}
+
+/// Allocates a new linear Buffer via the active Alloc effect.
+pub fn buffer_new(cap: i64) -> Buffer with Alloc {
+    let p = perform Alloc.alloc(cap, 8)
+    Buffer { ptr: p, len: 0, cap: cap }
+}
+
+/// Consumes and frees a linear Buffer handle.
+pub fn buffer_free(buf: Buffer) with Alloc {
+    perform Alloc.free(buf.ptr, buf.cap)
+    let _ = buf
+}

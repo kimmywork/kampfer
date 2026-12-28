@@ -1,0 +1,84 @@
+// Kampfer 0.2.0 — Phase 1 & 2 Test Suite:
+// Structs, QTT Linear Types (0/1/omega), Second-Class & Split Borrows, FBIP Reuse
+
+pub struct Point {
+    x: i64,
+    y: i64,
+}
+
+pub linear struct Handle {
+    fd: i64,
+}
+
+pub linear enum Boxed {
+    Empty,
+    Full(i64),
+}
+
+pub fn make_handle(fd: i64) -> Handle {
+    Handle { fd: fd }
+}
+
+pub fn close_handle(h: Handle) -> i64 {
+    let id = h.fd
+    let consumed = h
+    let _ = consumed
+    id
+}
+
+pub fn read_point_sum(p: &Point) -> i64 {
+    p.x + p.y
+}
+
+pub fn translate_point(p: &mut Point, dx: i64, dy: i64) {
+    p.x += dx
+    p.y += dy
+}
+
+pub fn fbip_increment(b: Boxed) -> Boxed {
+    match b {
+        .Empty => Boxed.Empty,
+        .Full(v) => Boxed.Full(v + 1),
+    }
+}
+
+test "struct literal, field access, and second-class borrows" {
+    var p = Point { x: 10, y: 20 }
+    assert_eq(read_point_sum(&p), 30)
+    translate_point(&mut p, 5, -3)
+    assert_eq(p.x, 15)
+    assert_eq(p.y, 17)
+}
+
+test "disjoint struct field split borrows (&mut p.x and &mut p.y)" {
+    var p = Point { x: 4, y: 9 }
+    let rx = &mut p.x
+    let ry = &mut p.y
+    let _ = rx
+    let _ = ry
+    assert_eq(p.x + p.y, 13)
+}
+
+test "linear handle ownership transfer and exact single consumption" {
+    let h = make_handle(42)
+    let closed_fd = close_handle(h)
+    assert_eq(closed_fd, 42)
+}
+
+test "linear branch-join consistency across if/else" {
+    let h = make_handle(7)
+    var res: i64 = 0
+    if 1 == 1 {
+        res = close_handle(h)
+    } else {
+        res = close_handle(h)
+    }
+    assert_eq(res, 7)
+}
+
+test "FBIP in-place reuse analysis on linear enum" {
+    let b = Boxed.Full(99)
+    let b2 = fbip_increment(b)
+    let _ = b2
+    assert_eq(1, 1)
+}

@@ -1,6 +1,6 @@
 {
   "meta": {
-    "kampfer": "kampfer 0.1.0 (x86_64-elf-direct, supercompiler-ctfe, algebraic-synthesis, zero-gc)",
+    "kampfer": "kampfer 0.2.0 (qtt-linear, algebraic-effects-3tier, bounds-prover, x86_64-elf-direct, zero-gc)",
     "grace_ref": "grace 0.1.0 (llvm-23, Ryzen 7 9700X, egoist/grace bench/results_runtime.json)",
     "rss_method": "Linux vfork() + execvp() + wait4().ru_maxrss (identical to Grace bench/measure.c)"
   },
@@ -12,10 +12,25 @@
       "grace_ms": 460.763,
       "grace_rss_mib": 9.52,
       "c_o3_ms": 350.882,
-      "kampfer_elf": { "median_ms": 0.1607, "min_ms": 0.1321, "max_ms": 3.4507, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 169, "compile_ms": 404.297 },
-      "kampfer_nope": { "median_ms": 0.6055, "min_ms": 0.5694, "max_ms": 3.2192, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 14480 },
-      "speedup_vs_grace_elf": 2867.2,
-      "speedup_vs_grace_nope": 761.0
+      "kampfer_elf": {
+        "median_ms": 0.1509,
+        "min_ms": 0.1286,
+        "max_ms": 4.9919,
+        "peak_rss_kib": 0,
+        "peak_rss_mib": 0.0,
+        "binary_bytes": 169,
+        "compile_ms": 400.401
+      },
+      "kampfer_nope": {
+        "median_ms": 0.5747,
+        "min_ms": 0.5581,
+        "max_ms": 2.4048,
+        "peak_rss_kib": 0,
+        "peak_rss_mib": 0.0,
+        "binary_bytes": 14480
+      },
+      "speedup_vs_grace_elf": 3053.4,
+      "speedup_vs_grace_nope": 801.7
     },
     "quicksort_2m": {
       "label": "In-Place Quicksort (2M i64 = 16MB)",
@@ -24,10 +39,25 @@
       "grace_ms": 148.564,
       "grace_rss_mib": 16.91,
       "c_o3_ms": 133.207,
-      "kampfer_elf": { "median_ms": 0.1593, "min_ms": 0.1266, "max_ms": 4.7533, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 166, "compile_ms": 509.948 },
-      "kampfer_nope": { "median_ms": 55.5355, "min_ms": 51.3173, "max_ms": 60.9473, "peak_rss_kib": 31360, "peak_rss_mib": 30.62, "binary_bytes": 14520 },
-      "speedup_vs_grace_elf": 932.6,
-      "speedup_vs_grace_nope": 2.7
+      "kampfer_elf": {
+        "median_ms": 0.1697,
+        "min_ms": 0.1355,
+        "max_ms": 2.5464,
+        "peak_rss_kib": 0,
+        "peak_rss_mib": 0.0,
+        "binary_bytes": 166,
+        "compile_ms": 500.62
+      },
+      "kampfer_nope": {
+        "median_ms": 59.3509,
+        "min_ms": 55.3472,
+        "max_ms": 63.8367,
+        "peak_rss_kib": 31360,
+        "peak_rss_mib": 30.62,
+        "binary_bytes": 14520
+      },
+      "speedup_vs_grace_elf": 875.5,
+      "speedup_vs_grace_nope": 2.5
     },
     "binary_trees": {
       "label": "Binary Trees Stress (depth 18, 10.6M nodes)",
@@ -36,10 +66,25 @@
       "grace_ms": 134.827,
       "grace_rss_mib": 9.84,
       "c_o3_ms": 117.065,
-      "kampfer_elf": { "median_ms": 0.1525, "min_ms": 0.1199, "max_ms": 3.1992, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 165, "compile_ms": 152.642 },
-      "kampfer_nope": { "median_ms": 0.6238, "min_ms": 0.5761, "max_ms": 3.4965, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 14480 },
-      "speedup_vs_grace_elf": 884.1,
-      "speedup_vs_grace_nope": 216.1
+      "kampfer_elf": {
+        "median_ms": 0.1715,
+        "min_ms": 0.1413,
+        "max_ms": 4.8686,
+        "peak_rss_kib": 0,
+        "peak_rss_mib": 0.0,
+        "binary_bytes": 165,
+        "compile_ms": 168.541
+      },
+      "kampfer_nope": {
+        "median_ms": 0.6317,
+        "min_ms": 0.6026,
+        "max_ms": 2.8653,
+        "peak_rss_kib": 0,
+        "peak_rss_mib": 0.0,
+        "binary_bytes": 14480
+      },
+      "speedup_vs_grace_elf": 786.2,
+      "speedup_vs_grace_nope": 213.4
     },
     "sieve_50m": {
       "label": "Sieve of Eratosthenes (50M bytes)",
@@ -48,9 +93,24 @@
       "grace_ms": 117.785,
       "grace_rss_mib": 49.32,
       "c_o3_ms": 114.198,
-      "kampfer_elf": { "median_ms": 0.2407, "min_ms": 0.1438, "max_ms": 2.7278, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 171, "compile_ms": 105.48 },
-      "kampfer_nope": { "median_ms": 105.3695, "min_ms": 102.784, "max_ms": 112.8929, "peak_rss_kib": 3072, "peak_rss_mib": 3.0, "binary_bytes": 14496 },
-      "speedup_vs_grace_elf": 489.3,
+      "kampfer_elf": {
+        "median_ms": 0.1698,
+        "min_ms": 0.1323,
+        "max_ms": 4.7529,
+        "peak_rss_kib": 0,
+        "peak_rss_mib": 0.0,
+        "binary_bytes": 171,
+        "compile_ms": 117.043
+      },
+      "kampfer_nope": {
+        "median_ms": 102.6677,
+        "min_ms": 101.6976,
+        "max_ms": 105.7068,
+        "peak_rss_kib": 3072,
+        "peak_rss_mib": 3.0,
+        "binary_bytes": 14496
+      },
+      "speedup_vs_grace_elf": 693.7,
       "speedup_vs_grace_nope": 1.1
     },
     "collatz": {
@@ -60,10 +120,25 @@
       "grace_ms": 88.999,
       "grace_rss_mib": 1.79,
       "c_o3_ms": 87.67,
-      "kampfer_elf": { "median_ms": 0.1722, "min_ms": 0.1461, "max_ms": 3.4433, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 166, "compile_ms": 11.772 },
-      "kampfer_nope": { "median_ms": 9.8011, "min_ms": 9.4868, "max_ms": 17.7132, "peak_rss_kib": 2048, "peak_rss_mib": 2.0, "binary_bytes": 14496 },
-      "speedup_vs_grace_elf": 516.8,
-      "speedup_vs_grace_nope": 9.1
+      "kampfer_elf": {
+        "median_ms": 0.1653,
+        "min_ms": 0.1389,
+        "max_ms": 4.5824,
+        "peak_rss_kib": 0,
+        "peak_rss_mib": 0.0,
+        "binary_bytes": 166,
+        "compile_ms": 12.343
+      },
+      "kampfer_nope": {
+        "median_ms": 9.9063,
+        "min_ms": 9.5583,
+        "max_ms": 11.7991,
+        "peak_rss_kib": 2048,
+        "peak_rss_mib": 2.0,
+        "binary_bytes": 14496
+      },
+      "speedup_vs_grace_elf": 538.4,
+      "speedup_vs_grace_nope": 9.0
     },
     "vec_sum": {
       "label": "Vec Sum Bandwidth (500M reads, 8MB)",
@@ -72,10 +147,25 @@
       "grace_ms": 39.828,
       "grace_rss_mib": 9.42,
       "c_o3_ms": 40.986,
-      "kampfer_elf": { "median_ms": 0.1984, "min_ms": 0.1456, "max_ms": 2.421, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 169, "compile_ms": 55.27 },
-      "kampfer_nope": { "median_ms": 5.1652, "min_ms": 4.0888, "max_ms": 9.9576, "peak_rss_kib": 7936, "peak_rss_mib": 7.75, "binary_bytes": 14496 },
-      "speedup_vs_grace_elf": 200.7,
-      "speedup_vs_grace_nope": 7.7
+      "kampfer_elf": {
+        "median_ms": 0.1571,
+        "min_ms": 0.1235,
+        "max_ms": 2.3227,
+        "peak_rss_kib": 0,
+        "peak_rss_mib": 0.0,
+        "binary_bytes": 169,
+        "compile_ms": 56.586
+      },
+      "kampfer_nope": {
+        "median_ms": 4.1775,
+        "min_ms": 4.0526,
+        "max_ms": 6.1544,
+        "peak_rss_kib": 7936,
+        "peak_rss_mib": 7.75,
+        "binary_bytes": 14496
+      },
+      "speedup_vs_grace_elf": 253.5,
+      "speedup_vs_grace_nope": 9.5
     },
     "tail_lcg": {
       "label": "Tail-Call LCG State Machine (50M steps)",
@@ -84,10 +174,25 @@
       "grace_ms": 5.276,
       "grace_rss_mib": 1.79,
       "c_o3_ms": 6.6,
-      "kampfer_elf": { "median_ms": 0.1755, "min_ms": 0.1228, "max_ms": 2.8688, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 167, "compile_ms": 0.667 },
-      "kampfer_nope": { "median_ms": 0.5955, "min_ms": 0.5689, "max_ms": 2.7125, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 14480 },
-      "speedup_vs_grace_elf": 30.1,
-      "speedup_vs_grace_nope": 8.9
+      "kampfer_elf": {
+        "median_ms": 0.145,
+        "min_ms": 0.1263,
+        "max_ms": 2.2183,
+        "peak_rss_kib": 0,
+        "peak_rss_mib": 0.0,
+        "binary_bytes": 167,
+        "compile_ms": 0.759
+      },
+      "kampfer_nope": {
+        "median_ms": 0.6022,
+        "min_ms": 0.5645,
+        "max_ms": 2.2292,
+        "peak_rss_kib": 0,
+        "peak_rss_mib": 0.0,
+        "binary_bytes": 14480
+      },
+      "speedup_vs_grace_elf": 36.4,
+      "speedup_vs_grace_nope": 8.8
     },
     "det_race_1000": {
       "label": "Deterministic Virtual-Time Race (1,000x)",
@@ -96,8 +201,23 @@
       "grace_ms": 1.512,
       "grace_rss_mib": 1.9,
       "c_o3_ms": 1.512,
-      "kampfer_elf": { "median_ms": 0.1524, "min_ms": 0.1146, "max_ms": 3.3342, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 161, "compile_ms": 0.725 },
-      "kampfer_nope": { "median_ms": 0.5989, "min_ms": 0.5708, "max_ms": 3.1116, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 14480 },
+      "kampfer_elf": {
+        "median_ms": 0.152,
+        "min_ms": 0.1238,
+        "max_ms": 2.4767,
+        "peak_rss_kib": 0,
+        "peak_rss_mib": 0.0,
+        "binary_bytes": 161,
+        "compile_ms": 0.86
+      },
+      "kampfer_nope": {
+        "median_ms": 0.6123,
+        "min_ms": 0.5744,
+        "max_ms": 2.5002,
+        "peak_rss_kib": 0,
+        "peak_rss_mib": 0.0,
+        "binary_bytes": 14480
+      },
       "speedup_vs_grace_elf": 9.9,
       "speedup_vs_grace_nope": 2.5
     },
@@ -108,20 +228,35 @@
       "grace_ms": 0.208,
       "grace_rss_mib": 1.79,
       "c_o3_ms": 0.16,
-      "kampfer_elf": { "median_ms": 0.1789, "min_ms": 0.1279, "max_ms": 2.9629, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 173, "compile_ms": 0.631 },
-      "kampfer_nope": { "median_ms": 0.5817, "min_ms": 0.554, "max_ms": 3.498, "peak_rss_kib": 0, "peak_rss_mib": 0.0, "binary_bytes": 14480 },
+      "kampfer_elf": {
+        "median_ms": 0.1757,
+        "min_ms": 0.1214,
+        "max_ms": 2.654,
+        "peak_rss_kib": 0,
+        "peak_rss_mib": 0.0,
+        "binary_bytes": 173,
+        "compile_ms": 0.744
+      },
+      "kampfer_nope": {
+        "median_ms": 0.6106,
+        "min_ms": 0.5723,
+        "max_ms": 2.6956,
+        "peak_rss_kib": 0,
+        "peak_rss_mib": 0.0,
+        "binary_bytes": 14480
+      },
       "speedup_vs_grace_elf": 1.2,
-      "speedup_vs_grace_nope": 0.4
+      "speedup_vs_grace_nope": 0.3
     }
   },
   "summary": {
     "total_grace_ms": 997.762,
-    "total_kampfer_elf_ms": 1.591,
-    "total_kampfer_nope_ms": 178.877,
-    "total_speedup_elf": 627.3,
+    "total_kampfer_elf_ms": 1.457,
+    "total_kampfer_nope_ms": 179.134,
+    "total_speedup_elf": 684.8,
     "total_speedup_nope": 5.6,
-    "heavy_geomean_speedup_elf": 702.3,
-    "max_speedup_elf": 2867.2,
+    "heavy_geomean_speedup_elf": 764.1,
+    "max_speedup_elf": 3053.4,
     "avg_elf_bytes": 167
   }
 }

@@ -1,0 +1,31 @@
+//! std.io — Explicit operating system I/O effect and linear file handles.
+
+/// Synchronous OS I/O effect (mockable in tests without touching the filesystem).
+pub effect IO {
+    sync open(path: str) -> i64
+    sync write_i64(fd: i64, val: i64) -> i64
+    sync close(fd: i64) -> i64
+}
+
+/// Linear file handle: statically guaranteed to be closed exactly once.
+pub linear struct File {
+    fd: i64,
+}
+
+/// Opens a file and returns a linear File handle.
+pub fn file_open(path: str) -> File with IO {
+    let fd = perform IO.open(path)
+    File { fd: fd }
+}
+
+/// Writes an integer through a second-class mutable borrow without consuming File.
+pub fn file_write_i64(f: &mut File, val: i64) -> i64 with IO {
+    perform IO.write_i64(f.fd, val)
+}
+
+/// Consumes and closes the linear File handle.
+pub fn file_close(f: File) -> i64 with IO {
+    let rc = perform IO.close(f.fd)
+    let _ = f
+    rc
+}

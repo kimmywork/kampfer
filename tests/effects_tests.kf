@@ -1,0 +1,53 @@
+// Kampfer 0.2.0 — Phase 3 & 4 Test Suite:
+// 3-Tier Algebraic Effects (sync, abort, ctl), Handler Lowering & Bounds Elision
+
+pub effect Config {
+    sync factor() -> i64
+}
+
+pub effect Fail {
+    abort raise(code: i64)
+}
+
+pub fn pure_square(x: i64) -> i64 {
+    x * x
+}
+
+test "Tier 1 sync effect: zero-cost evidence-passing inline lowering" {
+    var out: i64 = 0
+    handle {
+        let f = perform Config.factor()
+        out = pure_square(5) * f
+    } with {
+        sync Config.factor() => 4
+    }
+    assert_eq(out, 100)
+}
+
+test "Tier 2 abort effect: structured early exit without setjmp" {
+    var reached_after_abort: i64 = 0
+    var caught_code: i64 = 0
+    handle {
+        perform Fail.raise(404)
+        reached_after_abort = 1
+    } with {
+        abort Fail.raise(code) => {
+            caught_code = code
+        }
+    }
+    assert_eq(reached_after_abort, 0)
+    assert_eq(caught_code, 404)
+}
+
+test "static interval bounds verification on Vec loop" {
+    let n: i64 = 64
+    let v = Vec.with_capacity(n)
+    for i in 0..n {
+        v.push(i * 2)
+    }
+    var sum: i64 = 0
+    for i in 0..n {
+        sum += v[i]
+    }
+    assert_eq(sum, 4032)
+}

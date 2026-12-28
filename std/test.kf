@@ -1,0 +1,20 @@
+//! std.test — First-class xUnit assertion effects and deterministic test helpers.
+
+/// Non-resuming abort effect raised when an assertion fails.
+pub effect TestFail {
+    abort fail(code: i64)
+}
+
+/// Asserts that two i64 values are equal, aborting with code 1 otherwise.
+pub fn expect_eq(actual: i64, expected: i64) with TestFail {
+    if actual != expected {
+        perform TestFail.fail(1)
+    }
+}
+
+/// Asserts that two i64 values differ, aborting with code 2 otherwise.
+pub fn expect_ne(actual: i64, unexpected: i64) with TestFail {
+    if actual == unexpected {
+        perform TestFail.fail(2)
+    }
+}
