@@ -1,9 +1,143 @@
 // =========================================================================
 // Kampfer 0.5.0 LLVM 19 IR Builder (compiler/ir.kf)
 //
-// Structured, minimal-boilerplate IR emission helpers shared across
-// codegen.kf, codegen_stmt.kf, raw_ir.kf, and main.kf.
+// Stateful `IrBuilder` struct + `impl IrBuilder` bundling output buffer and
+// SSA register/label counters (replacing bare `st: Vec, out: StrBuf` args).
 // =========================================================================
+
+pub struct IrBuilder {
+    out: StrBuf,
+    tmp_cnt: i64,
+    lbl_cnt: i64,
+    cur_fn: str,
+}
+
+impl IrBuilder {
+    pub fn new(out: StrBuf, cur_fn: str) -> IrBuilder {
+        IrBuilder { out: out, tmp_cnt: 0, lbl_cnt: 0, cur_fn: cur_fn }
+    }
+
+    pub fn fresh_tmp(&self) -> i64 {
+        let t = self.tmp_cnt + 1
+        self.tmp_cnt = t
+        t
+    }
+
+    pub fn fresh_lbl(&self) -> i64 {
+        let l = self.lbl_cnt + 1
+        self.lbl_cnt = l
+        l
+    }
+
+    pub fn emit_const_i64(&self, val: i64) -> i64 {
+        let t = self.fresh_tmp()
+        let o = self.out
+        o.push_str("  %t"); o.push_i64(t); o.push_str(" = add i64 0, "); o.push_i64(val); o.push_str("\n")
+        t
+    }
+
+    pub fn zero(&self) -> i64 {
+        self.emit_const_i64(0)
+    }
+
+    pub fn copy(&self, src_t: i64) -> i64 {
+        let t = self.fresh_tmp()
+        let o = self.out
+        o.push_str("  %t"); o.push_i64(t); o.push_str(" = add i64 0, %t"); o.push_i64(src_t); o.push_str("\n")
+        t
+    }
+
+    pub fn binop(&self, op: str, lhs: i64, rhs: i64) -> i64 {
+        let t = self.fresh_tmp()
+        let o = self.out
+        o.push_str("  %t"); o.push_i64(t); o.push_str(" = "); o.push_str(op)
+        o.push_str(" i64 %t"); o.push_i64(lhs); o.push_str(", %t"); o.push_i64(rhs); o.push_str("\n")
+        t
+    }
+
+    pub fn icmp_i1(&self, pred: str, lhs: i64, rhs: i64) -> i64 {
+        let c = self.fresh_tmp()
+        let o = self.out
+        o.push_str("  %t"); o.push_i64(c); o.push_str(" = icmp "); o.push_str(pred)
+        o.push_str(" i64 %t"); o.push_i64(lhs); o.push_str(", %t"); o.push_i64(rhs); o.push_str("\n")
+        c
+    }
+
+    pub fn emit_icmp_imm_i1(&self, pred: str, lhs: i64, imm: i64) -> i64 {
+        let c = self.fresh_tmp()
+        let o = self.out
+        o.push_str("  %t"); o.push_i64(c); o.push_str(" = icmp "); o.push_str(pred)
+        o.push_str(" i64 %t"); o.push_i64(lhs); o.push_str(", "); o.push_i64(imm); o.push_str("\n")
+        c
+    }
+
+    pub fn label(&self, lbl: i64) -> i64 {
+        let o = self.out
+        o.push_str("L"); o.push_i64(lbl); o.push_str(":\n")
+        0
+    }
+
+    pub fn br(&self, lbl: i64) -> i64 {
+        let o = self.out
+        o.push_str("  br label %L"); o.push_i64(lbl); o.push_str("\n")
+        0
+    }
+
+    pub fn cond_br(&self, cond_i1: i64, l_then: i64, l_else: i64) -> i64 {
+        let o = self.out
+        o.push_str("  br i1 %t"); o.push_i64(cond_i1)
+        o.push_str(", label %L"); o.push_i64(l_then)
+        o.push_str(", label %L"); o.push_i64(l_else); o.push_str("\n")
+        0
+    }
+
+    pub fn ret(&self, val_t: i64) -> i64 {
+        let o = self.out
+        o.push_str("  ret i64 %t"); o.push_i64(val_t); o.push_str("\n")
+        0
+    }
+
+    pub fn emit_assume_i1(&self, cond_i1: i64) -> i64 {
+        let o = self.out
+        o.push_str("  call void @llvm.assume(i1 %t"); o.push_i64(cond_i1); o.push_str(")\n")
+        0
+    }
+
+    pub fn assume_ne_zero(&self, val_t: i64) -> i64 {
+        let c = self.emit_icmp_imm_i1("ne", val_t, 0)
+        self.emit_assume_i1(c)
+    }
+
+    pub fn fn_header(&self, sym: str, is_rt: i64, pc: i64) -> i64 {
+        let o = self.out
+        if is_rt == 1 {
+            o.push_str("define internal i64 @"); o.push_str(sym); o.push_str("(")
+        } else {
+            o.push_str("define i64 @kf_fn_"); o.push_str(sym); o.push_str("(")
+        }
+        var pi: i64 = 0
+        while pi < pc {
+            if pi > 0 { o.push_str(", ") }
+            o.push_str("i64 %arg"); o.push_i64(pi)
+            pi += 1
+        }
+        o.push_str(") {\nentry:\n")
+        pi = 0
+        while pi < pc {
+            o.push_str("  %p"); o.push_i64(pi); o.push_str(" = alloca i64\n")
+            o.push_str("  store i64 %arg"); o.push_i64(pi); o.push_str(", i64* %p"); o.push_i64(pi); o.push_str("\n")
+            pi += 1
+        }
+        o.push_str("  br label %tco_entry\ntco_entry:\n")
+        0
+    }
+
+    pub fn fn_end(&self) -> i64 {
+        let o = self.out
+        o.push_str("}\n\n")
+        0
+    }
+}
 
 pub fn next_tmp(st: Vec) -> i64 {
     let t = st[1] + 1

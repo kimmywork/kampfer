@@ -1,0 +1,62 @@
+// =========================================================================
+// Kampfer 0.5.0 Linear Ownership-Checked String Builder (std/strbuf.kf)
+//
+// Unlike the opaque runtime handle `StrBuf`, `OwnedStrBuf` is a real
+// `linear struct`:
+//   - Enforces L001 (must be explicitly consumed via to_str(self) or free(self))
+//   - Enforces L002 (no use-after-move / double-free / borrow-after-consume)
+//   - Tracks byte length alongside the backing handle
+// =========================================================================
+
+pub linear struct OwnedStrBuf {
+    handle: StrBuf,
+    len: i64,
+}
+
+impl OwnedStrBuf {
+    /// Allocates a new linear OwnedStrBuf.
+    pub fn new() -> OwnedStrBuf {
+        let h = StrBuf.new()
+        OwnedStrBuf { handle: h, len: 0 }
+    }
+
+    /// Appends a UTF-8 string slice (borrowing self).
+    pub fn push_str(&self, s: str) -> i64 {
+        let h = self.handle
+        h.push_str(s)
+        self.len = self.len + str.len(s)
+        self.len
+    }
+
+    /// Appends a decimal integer (borrowing self).
+    pub fn push_i64(&self, n: i64) -> i64 {
+        let h = self.handle
+        h.push_i64(n)
+        self.len = self.len + str.len(str.from_i64(n))
+        self.len
+    }
+
+    /// Appends a single byte in [0, 255] (borrowing self).
+    pub fn push_byte(&self, b: i64) -> i64 requires b >= 0 {
+        let h = self.handle
+        h.push_byte(b)
+        self.len = self.len + 1
+        self.len
+    }
+
+    /// Current byte length (borrowing self).
+    pub fn len(&self) -> i64 { self.len }
+
+    /// Consumes the OwnedStrBuf and returns the finalized string.
+    pub fn to_str(self) -> str {
+        let h = self.handle
+        let out = h.to_str()
+        let _ = self
+        out
+    }
+
+    /// Consumes and releases the OwnedStrBuf without converting.
+    pub fn free(self) {
+        let _ = self
+    }
+}

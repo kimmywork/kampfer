@@ -266,7 +266,12 @@ pub fn load_runtime_source() -> str {
 }
 
 pub fn load_builtins_source() -> str {
-    load_support_file("runtime/builtins.kf")
+    let b = load_support_file("runtime/builtins.kf")
+    let c = load_support_file("runtime/libc.kf")
+    if str.len(c) > 0 {
+        return str.concat(b, str.concat("\n", c))
+    }
+    b
 }
 
 pub fn load_program_with_map(

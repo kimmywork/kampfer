@@ -1,0 +1,23 @@
+use std.vec
+use std.strbuf
+
+fn main() -> i64 {
+    let v = OwnedVec.new(8)
+    v.push(10)
+    v.push(20)
+    v.push(12)
+    let sum = v.get(0) + v.get(1) + v.get(2)
+    v.free()
+
+    let sb = OwnedStrBuf.new()
+    sb.push_str("SUM=")
+    sb.push_i64(sum)
+    let msg = sb.to_str()
+
+    if str.eq(msg, "SUM=42") == 1 {
+        println_str("OWNED_VEC_STRBUF_PASS")
+        return 0
+    }
+    println_str(msg)
+    1
+}

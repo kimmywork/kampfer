@@ -1,0 +1,40 @@
+// =========================================================================
+// Kampfer 0.5.0 Declarative libc FFI Bindings (runtime/libc.kf)
+//
+// Standard C runtime symbols exposed via `@module` / `@extern` attributes
+// instead of hardcoded LLVM string concatenation in compiler/raw_ir.kf.
+// =========================================================================
+
+@module("libc")
+@extern("malloc") pub fn malloc(size: i64) -> i64;
+@extern("calloc") pub fn calloc(nmemb: i64, size: i64) -> i64;
+@extern("realloc") pub fn realloc(ptr: i64, size: i64) -> i64;
+@extern("free") pub fn free(ptr: i64) -> i64;
+@extern("memcpy") pub fn memcpy(dst: i64, src: i64, n: i64) -> i64;
+@extern("memcmp") pub fn memcmp(a: i64, b: i64, n: i64) -> i64;
+@extern("memset") pub fn memset(dst: i64, c: i64, n: i64) -> i64;
+@extern("memchr") pub fn memchr(s: i64, c: i64, n: i64) -> i64;
+@extern("strlen") pub fn strlen(s: i64) -> i64;
+@extern("strcmp") pub fn strcmp(a: i64, b: i64) -> i64;
+@extern("strncmp") pub fn strncmp(a: i64, b: i64, n: i64) -> i64;
+@extern("strstr") pub fn strstr(hay: i64, needle: i64) -> i64;
+@extern("strtoll") pub fn strtoll(s: i64, endptr: i64, base: i64) -> i64;
+@extern("puts") pub fn puts(s: i64) -> i64;
+@extern("fflush") pub fn fflush(stream: i64) -> i64;
+@extern("fopen") pub fn fopen(path: i64, mode: i64) -> i64;
+@extern("fseek") pub fn fseek(fp: i64, off: i64, whence: i64) -> i64;
+@extern("ftell") pub fn ftell(fp: i64) -> i64;
+@extern("fread") pub fn fread(buf: i64, sz: i64, n: i64, fp: i64) -> i64;
+@extern("fwrite") pub fn fwrite(buf: i64, sz: i64, n: i64, fp: i64) -> i64;
+@extern("fclose") pub fn fclose(fp: i64) -> i64;
+@extern("system") pub fn system(cmd: i64) -> i64;
+@extern("remove") pub fn remove(path: i64) -> i64;
+@extern("access") pub fn access(path: i64, mode: i64) -> i64;
+@extern("mkdir") pub fn mkdir(path: i64, mode: i64) -> i64;
+@extern("getenv") pub fn getenv(name: i64) -> i64;
+@extern("getcwd") pub fn getcwd(buf: i64, size: i64) -> i64;
+@extern("getpid") pub fn getpid() -> i64;
+@extern("exit") pub fn exit(code: i64) -> i64;
+@extern("time") pub fn time(t: i64) -> i64;
+@extern("usleep") pub fn usleep(us: i64) -> i64;
+@extern("isatty") pub fn isatty(fd: i64) -> i64;

@@ -1,0 +1,55 @@
+// =========================================================================
+// Kampfer 0.5.0 Linear Ownership-Checked Dynamic Array (std/vec.kf)
+//
+// Unlike the opaque runtime handle `Vec`, `OwnedVec<T>` is a real
+// `linear struct`:
+//   - Enforces L001 (must be explicitly freed or transferred before return)
+//   - Enforces L002 (no use-after-free / double-free / borrow-after-move)
+//   - Tracks `len` and `cap` alongside the backing handle
+//   - Enforces refinement preconditions (`cap >= 0`, `idx >= 0`) -> DT002
+// =========================================================================
+
+pub linear struct OwnedVec<T> {
+    handle: Vec,
+    len: i64,
+    cap: i64,
+}
+
+impl<T> OwnedVec<T> {
+    /// Allocates a new linear OwnedVec with initial capacity >= 0.
+    pub fn new(cap: i64) -> OwnedVec<T> requires cap >= 0 {
+        let h = Vec.with_capacity(cap)
+        OwnedVec { handle: h, len: 0, cap: cap }
+    }
+
+    /// Appends an element (borrowing self).
+    pub fn push(&self, val: T) -> i64 {
+        let h = self.handle
+        h.push(val)
+        self.len = self.len + 1
+        if self.len > self.cap {
+            self.cap = self.cap * 2
+            if self.cap < 16 { self.cap = 16 }
+        }
+        self.len
+    }
+
+    /// Reads element at index >= 0 (borrowing self).
+    pub fn get(&self, idx: i64) -> T requires idx >= 0 {
+        let h = self.handle
+        h[idx]
+    }
+
+    /// Current element count (borrowing self).
+    pub fn len(&self) -> i64 { self.len }
+
+    /// Current allocated capacity (borrowing self).
+    pub fn cap(&self) -> i64 { self.cap }
+
+    /// Consumes and frees the OwnedVec handle.
+    pub fn free(self) {
+        let h = self.handle
+        h.drop()
+        let _ = self
+    }
+}
