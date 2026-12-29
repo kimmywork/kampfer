@@ -56,21 +56,20 @@ pub fn main() -> i64 {
     let r = rand_range(12345, 10, 20)
     test.assert_true(r >= 10 && r < 20)
 
-    // 6. std.json (pure Kampfer recursive-descent parser & queries)
-    let j = "{\"ver\":\"0.4.1\",\"ok\":true,\"items\":[{\"name\":\"crc32c\",\"ms\":\"23.543\"},{\"name\":\"sha256\",\"ms\":\"53.265\"}]}"
-    test.assert_eq(json_is_valid(j), 1)
-    test.assert_eq(str.eq(json_get_str(j, "ver"), "0.4.1"), 1)
-    let arr = json_get_raw(j, "items")
-    test.assert_eq(json_arr_len(arr), 2)
-    let it1 = json_arr_at(arr, 1)
-    test.assert_eq(str.eq(json_get_str(it1, "name"), "sha256"), 1)
-    test.assert_eq(str.eq(json_get_str(it1, "ms"), "53.265"), 1)
+    // 6. std.json (algebraic JsonValue ADT recursive-descent parser & queries)
+    let j = "{\"ver\":\"0.5.0\",\"ok\":true,\"items\":[{\"name\":\"crc32c\",\"ms\":\"23.543\"},{\"name\":\"sha256\",\"ms\":\"53.265\"}]}"
+    let parsed = Json.parse(j)
+    test.assert_eq(str.eq(parsed.get("ver").as_str(), "0.5.0"), 1)
+    let arr = parsed.get("items")
+    test.assert_eq(arr.len(), 2)
+    let it1 = arr.at(1)
+    test.assert_eq(str.eq(it1.get("name").as_str(), "sha256"), 1)
+    test.assert_eq(str.eq(it1.get("ms").as_str(), "53.265"), 1)
 
-    // 7. std.html (pure Kampfer structured HTML builder + escaping)
-    let h = html_new()
-    html_el_cls(h, "div", "card", "x < y & z > 0")
-    let out = html_to_str(h)
-    test.assert_eq(str.eq(out, "<div class=\"card\">x &lt; y &amp; z &gt; 0</div>\n"), 1)
+    // 7. std.html (algebraic HtmlNode ADT + automatic XSS escaping)
+    let h = Html.el("div").cls("card").text("x < y & z > 0")
+    let out = h.render()
+    test.assert_eq(str.eq(out, "<div class=\"card\">x &lt; y &amp; z &gt; 0</div>"), 1)
 
     println_str("PURE_STDLIB_ALL_PASS")
     0

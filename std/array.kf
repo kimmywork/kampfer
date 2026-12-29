@@ -1,0 +1,80 @@
+//! std.array — Const-Generic Fixed-Size Array with Compile-Time Bounds Proofs
+//!
+//! `Array<T, const N: i64>` encodes its compile-time length `N` as a const
+//! generic parameter and verifies `N >= 0` on construction and
+//! `0 <= idx && idx < self.len` on every `get` / `set` via Kampfer's
+//! algebraic DBM proof engine.
+
+pub struct Array<T, const N: i64> {
+    data: Vec,
+    len: i64,
+}
+
+impl<T, const N: i64> Array<T, N> {
+    /// Creates a fixed-size array of length `N` filled with `init`.
+    pub fn new(init: T) -> Array<T, N> requires N >= 0 ensures result >= 0 {
+        let d = Vec.with_capacity(N)
+        var i: i64 = 0
+        while i < N {
+            d.push(init)
+            i += 1
+        }
+        Array { data: d, len: N }
+    }
+
+    /// Returns the compile-time length of the array (proven >= 0).
+    pub fn len(&self) -> i64 ensures result >= 0 {
+        self.len
+    }
+
+    /// Bounds-checked read: requires `0 <= idx && idx < self.len`.
+    pub fn get(&self, idx: i64) -> T requires idx >= 0 && idx < self.len {
+        let d = self.data
+        d[idx]
+    }
+
+    /// Bounds-checked write: requires `0 <= idx && idx < self.len`.
+    pub fn set(&self, idx: i64, val: T) -> i64 requires idx >= 0 && idx < self.len {
+        let d = self.data
+        d[idx] = val
+        0
+    }
+
+    /// Transforms every element with closure `f: |T| -> T`, returning a new Array.
+    pub fn map(&self, f: Fn) -> Array<T, N> {
+        let n = self.len
+        let src = self.data
+        let out = Vec.with_capacity(n)
+        var i: i64 = 0
+        while i < n {
+            out.push(f(src[i]))
+            i += 1
+        }
+        Array { data: out, len: n }
+    }
+
+    /// Left-folds all elements with closure `f: |acc, elem| -> acc`.
+    pub fn fold(&self, init: i64, f: Fn) -> i64 {
+        let n = self.len
+        let src = self.data
+        var acc: i64 = init
+        var i: i64 = 0
+        while i < n {
+            acc = f(acc, src[i])
+            i += 1
+        }
+        acc
+    }
+
+    /// Iterates every element with closure `f: |elem| -> i64`.
+    pub fn for_each(&self, f: Fn) -> i64 {
+        let n = self.len
+        let src = self.data
+        var i: i64 = 0
+        while i < n {
+            f(src[i])
+            i += 1
+        }
+        n
+    }
+}

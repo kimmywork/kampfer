@@ -1,0 +1,1284 @@
+// tools/gracec/ast.kf — Typed arena-based Grace AST & recursive-descent parser.
+
+use lexer
+
+// Node kinds:
+// Top-level: 1=USE, 2=CONST, 3=STATIC, 4=STRUCT, 5=ENUM, 6=IMPL, 7=FN, 8=TEST
+// Stmt:      20=BLOCK, 21=LET, 22=VAR, 23=ASSIGN, 24=IF, 25=WHILE, 26=FOR, 27=LOOP,
+//            28=RETURN, 29=BECOME, 30=BREAK, 31=CONTINUE, 32=ASSERT, 33=THROW,
+//            34=WITH, 35=DEFER, 36=ERRDEFER
+// Expr:      40=INT, 41=FLOAT, 42=STR, 43=BOOL, 44=CHAR, 45=IDENT,
+//            46=BINOP, 47=UNOP, 48=CALL, 49=FIELD, 50=INDEX,
+//            51=STRUCT_LIT, 52=ENUM_LIT, 53=MATCH, 54=TRY, 55=CATCH,
+//            56=SIZEOF, 57=ALIGNOF, 58=HTML, 59=UI, 60=RE_STR, 61=SQL_STR,
+//            62=CLOSURE, 63=ARM, 64=PARAM, 65=VIEW_ELEM, 66=VIEW_ATTR,
+//            67=VIEW_DIR, 68=VIEW_EXPR, 69=VARIANT
+
+pub struct GAstPool {
+    kind: Vec,
+    ival: Vec,
+    sval: Vec,
+    op: Vec,
+    ty: Vec,
+    a: Vec,
+    b: Vec,
+    c: Vec,
+    c_start: Vec,
+    c_len: Vec,
+    children: Vec,
+    src: str,
+    tk: Vec,
+    ts: Vec,
+    te: Vec,
+    pos: i64,
+    n_tok: i64,
+    in_cond: i64,
+}
+
+pub fn gp_new(src: str, tk: Vec, ts: Vec, te: Vec) -> GAstPool {
+    let p = GAstPool {
+        kind: Vec.with_capacity(4096),
+        ival: Vec.with_capacity(4096),
+        sval: Vec.with_capacity(4096),
+        op: Vec.with_capacity(4096),
+        ty: Vec.with_capacity(4096),
+        a: Vec.with_capacity(4096),
+        b: Vec.with_capacity(4096),
+        c: Vec.with_capacity(4096),
+        c_start: Vec.with_capacity(4096),
+        c_len: Vec.with_capacity(4096),
+        children: Vec.with_capacity(8192),
+        src: src,
+        tk: tk,
+        ts: ts,
+        te: te,
+        pos: 0,
+        n_tok: tk.len(),
+        in_cond: 0,
+    }
+    // Node 0 = dummy
+    gp_node(p, 0, 0, "", "", "", 0, 0, 0)
+    p
+}
+
+pub fn gp_node(p: GAstPool, k: i64, iv: i64, sv: str, op_s: str, ty_s: str, a: i64, b: i64, c: i64) -> i64 {
+    let id = p.kind.len()
+    p.kind.push(k)
+    p.ival.push(iv)
+    p.sval.push(sv)
+    p.op.push(op_s)
+    p.ty.push(ty_s)
+    p.a.push(a)
+    p.b.push(b)
+    p.c.push(c)
+    p.c_start.push(0)
+    p.c_len.push(0)
+    id
+}
+
+pub fn gp_set_children(p: GAstPool, nid: i64, tmp: Vec) -> i64 {
+    let st = p.children.len()
+    var i: i64 = 0
+    while i < tmp.len() {
+        p.children.push(tmp[i])
+        i += 1
+    }
+    p.c_start[nid] = st
+    p.c_len[nid] = tmp.len()
+    nid
+}
+
+pub fn gp_pk(p: GAstPool) -> i64 {
+    if p.pos >= p.n_tok { return 0 }
+    p.tk[p.pos]
+}
+
+pub fn gp_pk2(p: GAstPool, off: i64) -> i64 {
+    if p.pos + off >= p.n_tok { return 0 }
+    p.tk[p.pos + off]
+}
+
+pub fn gp_txt(p: GAstPool) -> str {
+    if p.pos >= p.n_tok { return "" }
+    tok_s(p.src, p.ts, p.te, p.pos)
+}
+
+pub fn gp_txt2(p: GAstPool, off: i64) -> str {
+    if p.pos + off >= p.n_tok { return "" }
+    tok_s(p.src, p.ts, p.te, p.pos + off)
+}
+
+pub fn gp_adv(p: GAstPool) -> i64 {
+    let k = gp_pk(p)
+    if p.pos < p.n_tok - 1 { p.pos = p.pos + 1 }
+    k
+}
+
+pub fn gp_eat(p: GAstPool, k: i64) -> i64 {
+    if gp_pk(p) == k {
+        gp_adv(p)
+        return 1
+    }
+    0
+}
+
+pub fn gp_parse_type(p: GAstPool) -> str {
+    let sb = StrBuf.new()
+    if gp_pk(p) == 98 {
+        sb.push_str("ref ")
+        gp_adv(p)
+    } else if gp_pk(p) == 55 {
+        sb.push_str("&")
+        gp_adv(p)
+    }
+    if gp_pk(p) == 14 {
+        sb.push_str("mut ")
+        gp_adv(p)
+    }
+    if gp_pk(p) == 11 {
+        // Function type: fn(T1, T2) -> R
+        sb.push_str("fn")
+        gp_adv(p)
+        if gp_eat(p, 30) == 1 {
+            while gp_pk(p) != 0 && gp_pk(p) != 31 {
+                let _pt = gp_parse_type(p)
+                gp_eat(p, 36)
+            }
+            gp_eat(p, 31)
+        }
+        if gp_eat(p, 42) == 1 {
+            let _rt = gp_parse_type(p)
+        }
+        return sb.to_str()
+    }
+    if gp_pk(p) == 30 {
+        // Tuple type: (T1, T2, ...) -> encode as "tuple:T1,T2,..."
+        sb.push_str("tuple:")
+        gp_adv(p)
+        var ti: i64 = 0
+        while gp_pk(p) != 0 && gp_pk(p) != 31 {
+            if ti > 0 { sb.push_str(",") }
+            sb.push_str(gp_parse_type(p))
+            ti += 1
+            gp_eat(p, 36)
+        }
+        gp_eat(p, 31)
+        return sb.to_str()
+    }
+    if gp_pk(p) == 34 {
+        // Slice/Vec type: [T]
+        gp_adv(p)
+        let et = gp_parse_type(p)
+        gp_eat(p, 35)
+        if str.eq(et, "str") == 1 { return "StrVec" }
+        return "Vec"
+    }
+    if gp_pk(p) == 3 || gp_pk(p) == 103 || gp_pk(p) == 104 {
+        var base_t: str = gp_txt(p)
+        gp_adv(p)
+        while gp_eat(p, 39) == 1 {
+            if gp_pk(p) == 3 || gp_pk(p) == 103 || gp_pk(p) == 104 {
+                base_t = gp_txt(p)
+                gp_adv(p)
+            }
+        }
+        sb.push_str(base_t)
+    }
+    // Generic args Vec[T] or Map[K, V]
+    if gp_pk(p) == 34 {
+        sb.push_str("[")
+        gp_adv(p)
+        var depth: i64 = 1
+        while gp_pk(p) != 0 && depth > 0 {
+            if gp_pk(p) == 34 { depth += 1; sb.push_str("["); gp_adv(p); continue }
+            if gp_pk(p) == 35 {
+                depth -= 1
+                sb.push_str("]")
+                gp_adv(p)
+                continue
+            }
+            sb.push_str(gp_txt(p))
+            gp_adv(p)
+        }
+    }
+    // Optional suffix ?
+    if gp_pk(p) == 47 {
+        sb.push_str("?")
+        gp_adv(p)
+    }
+    // Optional provenance clause: of(a, b)
+    if gp_pk(p) == 3 && str.eq(gp_txt(p), "of") == 1 && gp_pk2(p, 1) == 30 {
+        gp_adv(p) // 'of'
+        gp_adv(p) // '('
+        while gp_pk(p) != 0 && gp_pk(p) != 31 { gp_adv(p) }
+        gp_eat(p, 31)
+    }
+    sb.to_str()
+}
+
+pub fn gp_parse_program(p: GAstPool) -> i64 {
+    let items = Vec.with_capacity(64)
+    while gp_pk(p) != 0 {
+        let start_pos = p.pos
+        let it = gp_parse_item(p)
+        if it > 0 { items.push(it) }
+        if p.pos == start_pos { gp_adv(p) }
+    }
+    let root = gp_node(p, 20, 0, "program", "", "", 0, 0, 0)
+    gp_set_children(p, root, items)
+    root
+}
+
+pub fn gp_parse_item(p: GAstPool) -> i64 {
+    var attr_flags: i64 = 0
+    while gp_pk(p) == 45 {
+        gp_adv(p)
+        let aname = gp_txt(p)
+        gp_adv(p)
+        if str.eq(aname, "packed") == 1 { attr_flags = attr_flags | 1 }
+        else if str.eq(aname, "inline") == 1 { attr_flags = attr_flags | 2 }
+        else if str.eq(aname, "cold") == 1 { attr_flags = attr_flags | 4 }
+        else if str.eq(aname, "hot") == 1 { attr_flags = attr_flags | 8 }
+        if gp_pk(p) == 30 {
+            gp_adv(p)
+            var d: i64 = 1
+            while gp_pk(p) != 0 && d > 0 {
+                if gp_pk(p) == 30 { d += 1 } else if gp_pk(p) == 31 { d -= 1 }
+                gp_adv(p)
+            }
+        }
+    }
+    var is_pub: i64 = 0
+    if gp_eat(p, 10) == 1 { is_pub = 1 }
+    var is_must: i64 = 0
+    if gp_eat(p, 99) == 1 { is_must = 1; attr_flags = attr_flags | 16 }
+
+    let k = gp_pk(p)
+    if k == 84 { return gp_parse_use(p) }
+    if k == 85 { return gp_parse_const(p) }
+    if k == 86 { return gp_parse_static(p) }
+    if k == 87 { return gp_parse_struct(p, attr_flags) }
+    if k == 88 { return gp_parse_enum(p) }
+    if k == 89 { return gp_parse_impl(p) }
+    if k == 11 { return gp_parse_fn(p, "", attr_flags) }
+    if k == 90 { return gp_parse_test(p) }
+    gp_adv(p)
+    0
+}
+
+pub fn gp_parse_use(p: GAstPool) -> i64 {
+    gp_adv(p) // 'use'
+    let sb = StrBuf.new()
+    while gp_pk(p) != 0 {
+        let k = gp_pk(p)
+        if k == 3 || k == 39 || k == 52 {
+            sb.push_str(gp_txt(p))
+            gp_adv(p)
+            continue
+        }
+        if k == 32 {
+            sb.push_str("{")
+            gp_adv(p)
+            while gp_pk(p) != 0 && gp_pk(p) != 33 {
+                sb.push_str(gp_txt(p))
+                gp_adv(p)
+            }
+            if gp_pk(p) == 33 { sb.push_str("}"); gp_adv(p) }
+            break
+        }
+        break
+    }
+    gp_eat(p, 38)
+    gp_node(p, 1, 0, sb.to_str(), "", "", 0, 0, 0)
+}
+
+pub fn gp_parse_const(p: GAstPool) -> i64 {
+    gp_adv(p) // 'const'
+    let name = gp_txt(p)
+    gp_adv(p)
+    var ty: str = "i64"
+    if gp_eat(p, 37) == 1 { ty = gp_parse_type(p) }
+    gp_eat(p, 61)
+    let val = gp_parse_expr(p)
+    gp_eat(p, 38)
+    gp_node(p, 2, 0, name, "", ty, val, 0, 0)
+}
+
+pub fn gp_parse_static(p: GAstPool) -> i64 {
+    gp_adv(p) // 'static'
+    gp_eat(p, 14) // optional 'mut'
+    let name = gp_txt(p)
+    gp_adv(p)
+    var ty: str = "i64"
+    if gp_eat(p, 37) == 1 { ty = gp_parse_type(p) }
+    gp_eat(p, 61)
+    let val = gp_parse_expr(p)
+    gp_eat(p, 38)
+    gp_node(p, 3, 0, name, "", ty, val, 0, 0)
+}
+
+pub fn gp_parse_struct(p: GAstPool, attr_flags: i64) -> i64 {
+    gp_adv(p) // 'struct'
+    let name = gp_txt(p)
+    gp_adv(p)
+    gp_eat(p, 32) // '{'
+    let flds = Vec.with_capacity(8)
+    while gp_pk(p) != 0 && gp_pk(p) != 33 {
+        gp_eat(p, 10) // optional 'pub'
+        let fname = gp_txt(p)
+        gp_adv(p)
+        gp_eat(p, 37)
+        let fty = gp_parse_type(p)
+        flds.push(gp_node(p, 64, 0, fname, "", fty, 0, 0, 0))
+        gp_eat(p, 36)
+    }
+    gp_eat(p, 33)
+    let sid = gp_node(p, 4, attr_flags, name, "", "", 0, 0, 0)
+    gp_set_children(p, sid, flds)
+    sid
+}
+
+pub fn gp_parse_enum(p: GAstPool) -> i64 {
+    gp_adv(p) // 'enum'
+    let name = gp_txt(p)
+    gp_adv(p)
+    gp_eat(p, 32)
+    let vars = Vec.with_capacity(8)
+    var tag_idx: i64 = 0
+    while gp_pk(p) != 0 && gp_pk(p) != 33 {
+        let vname = gp_txt(p)
+        gp_adv(p)
+        let ptys = Vec.with_capacity(4)
+        if gp_eat(p, 30) == 1 {
+            while gp_pk(p) != 0 && gp_pk(p) != 31 {
+                let pt = gp_parse_type(p)
+                ptys.push(gp_node(p, 64, 0, "", "", pt, 0, 0, 0))
+                gp_eat(p, 36)
+            }
+            gp_eat(p, 31)
+        }
+        let vid = gp_node(p, 69, tag_idx, vname, name, "", ptys.len(), 0, 0)
+        gp_set_children(p, vid, ptys)
+        vars.push(vid)
+        tag_idx += 1
+        gp_eat(p, 36)
+    }
+    gp_eat(p, 33)
+    let eid = gp_node(p, 5, 0, name, "", "", 0, 0, 0)
+    gp_set_children(p, eid, vars)
+    eid
+}
+
+pub fn gp_parse_impl(p: GAstPool) -> i64 {
+    gp_adv(p) // 'impl'
+    let tname = gp_txt(p)
+    gp_adv(p)
+    gp_eat(p, 32)
+    let methods = Vec.with_capacity(8)
+    while gp_pk(p) != 0 && gp_pk(p) != 33 {
+        var af: i64 = 0
+        while gp_pk(p) == 45 {
+            gp_adv(p)
+            let an = gp_txt(p)
+            gp_adv(p)
+            if str.eq(an, "inline") == 1 { af = af | 2 }
+        }
+        gp_eat(p, 10)
+        if gp_pk(p) == 11 {
+            methods.push(gp_parse_fn(p, tname, af))
+        } else {
+            gp_adv(p)
+        }
+    }
+    gp_eat(p, 33)
+    let iid = gp_node(p, 6, 0, tname, "", "", 0, 0, 0)
+    gp_set_children(p, iid, methods)
+    iid
+}
+
+pub fn gp_parse_fn(p: GAstPool, owner: str, attr_flags: i64) -> i64 {
+    gp_adv(p) // 'fn'
+    let name = gp_txt(p)
+    gp_adv(p)
+    // Optional generic params [T]
+    if gp_pk(p) == 34 {
+        gp_adv(p)
+        while gp_pk(p) != 0 && gp_pk(p) != 35 { gp_adv(p) }
+        gp_eat(p, 35)
+    }
+    gp_eat(p, 30) // '('
+    let params = Vec.with_capacity(8)
+    while gp_pk(p) != 0 && gp_pk(p) != 31 {
+        var pflags: i64 = 0
+        if gp_eat(p, 14) == 1 { pflags = pflags | 1 }
+        if gp_eat(p, 97) == 1 { pflags = pflags | 2 }
+        if gp_eat(p, 98) == 1 { pflags = pflags | 4 }
+        let pname = gp_txt(p)
+        gp_adv(p)
+        var pty: str = owner
+        if gp_eat(p, 37) == 1 {
+            pty = gp_parse_type(p)
+        } else if str.eq(pname, "self") == 0 {
+            pty = "i64"
+        }
+        params.push(gp_node(p, 64, pflags, pname, "", pty, 0, 0, 0))
+        gp_eat(p, 36)
+    }
+    gp_eat(p, 31)
+    var ret_ty: str = "void"
+    if gp_eat(p, 42) == 1 { ret_ty = gp_parse_type(p) }
+    var throws_ty: str = ""
+    if gp_eat(p, 92) == 1 { throws_ty = gp_parse_type(p) }
+    // Optional `with ...` effect list
+    if gp_pk(p) == 26 {
+        gp_adv(p)
+        while gp_pk(p) != 0 && gp_pk(p) != 32 && gp_pk(p) != 100 { gp_adv(p) }
+    }
+    // Optional `requires ...` contract
+    if gp_pk(p) == 100 {
+        gp_adv(p)
+        while gp_pk(p) != 0 && gp_pk(p) != 32 { gp_adv(p) }
+    }
+    let body = gp_parse_block(p)
+    let full_name = name
+    let fid = gp_node(p, 7, attr_flags, full_name, owner, ret_ty, body, 0, 0)
+    if str.len(throws_ty) > 0 { p.b[fid] = 1 }
+    gp_set_children(p, fid, params)
+    fid
+}
+
+pub fn gp_parse_test(p: GAstPool) -> i64 {
+    gp_adv(p) // 'test'
+    let tname = unescape_str(gp_txt(p))
+    gp_adv(p)
+    let body = gp_parse_block(p)
+    gp_node(p, 8, 0, tname, "", "", body, 0, 0)
+}
+
+pub fn gp_parse_block(p: GAstPool) -> i64 {
+    gp_eat(p, 32) // '{'
+    let stmts = Vec.with_capacity(16)
+    while gp_pk(p) != 0 && gp_pk(p) != 33 {
+        if gp_eat(p, 38) == 1 { continue }
+        let sp = p.pos
+        let s = gp_parse_stmt(p)
+        if s > 0 { stmts.push(s) }
+        gp_eat(p, 38)
+        if p.pos == sp { gp_adv(p) }
+    }
+    gp_eat(p, 33)
+    let bid = gp_node(p, 20, 0, "", "", "", 0, 0, 0)
+    gp_set_children(p, bid, stmts)
+    bid
+}
+
+pub fn gp_parse_stmt(p: GAstPool) -> i64 {
+    let k = gp_pk(p)
+    if k == 12 || k == 13 {
+        // let / var [&] name [: Type] = expr
+        var is_var: i64 = 0
+        if k == 13 { is_var = 1 }
+        gp_adv(p)
+        var is_ref: i64 = 0
+        if gp_eat(p, 55) == 1 { is_ref = 1 }
+        if gp_pk(p) == 30 {
+            // Tuple destructuring: let (a, b, c) = expr
+            gp_adv(p)
+            let dnames = Vec.with_capacity(4)
+            while gp_pk(p) != 0 && gp_pk(p) != 31 {
+                let dn = gp_txt(p)
+                gp_adv(p)
+                dnames.push(gp_node(p, 45, 0, dn, "", "", 0, 0, 0))
+                gp_eat(p, 36)
+            }
+            gp_eat(p, 31)
+            gp_eat(p, 61)
+            let init = gp_parse_expr(p)
+            var nk: i64 = 21
+            if is_var == 1 { nk = 22 }
+            let dnid = gp_node(p, nk, 2, "", "", "", init, 0, 0)
+            gp_set_children(p, dnid, dnames)
+            return dnid
+        }
+        let vname = gp_txt(p)
+        gp_adv(p)
+        var vty: str = ""
+        if gp_eat(p, 37) == 1 { vty = gp_parse_type(p) }
+        gp_eat(p, 61)
+        gp_eat(p, 14) // optional `mut` in `var &rw = mut x`
+        let init = gp_parse_expr(p)
+        var nk: i64 = 21
+        if is_var == 1 { nk = 22 }
+        return gp_node(p, nk, is_ref, vname, "", vty, init, 0, 0)
+    }
+    if k == 15 { return gp_parse_if(p) }
+    if k == 17 {
+        gp_adv(p)
+        let saved_ic = p.in_cond
+        p.in_cond = 1
+        let cond = gp_parse_expr(p)
+        p.in_cond = saved_ic
+        let body = gp_parse_block(p)
+        return gp_node(p, 25, 0, "", "", "", cond, body, 0)
+    }
+    if k == 18 {
+        // for v in a..b { body } or for v in a..=b { body } or for v in coll { body }
+        gp_adv(p)
+        let vname = gp_txt(p)
+        gp_adv(p)
+        gp_eat(p, 19) // 'in'
+        let saved_ic = p.in_cond
+        p.in_cond = 1
+        let start_e = gp_parse_expr(p)
+        var end_e: i64 = 0
+        var incl: i64 = 0
+        if gp_eat(p, 40) == 1 {
+            end_e = gp_parse_expr(p)
+        } else if gp_eat(p, 41) == 1 {
+            incl = 1
+            end_e = gp_parse_expr(p)
+        }
+        p.in_cond = saved_ic
+        let body = gp_parse_block(p)
+        return gp_node(p, 26, incl, vname, "", "", start_e, end_e, body)
+    }
+    if k == 83 {
+        gp_adv(p)
+        let body = gp_parse_block(p)
+        return gp_node(p, 27, 0, "", "", "", body, 0, 0)
+    }
+    if k == 20 {
+        gp_adv(p)
+        var val: i64 = 0
+        if gp_pk(p) != 33 && gp_pk(p) != 38 && gp_pk(p) != 0 {
+            val = gp_parse_expr(p)
+        }
+        return gp_node(p, 28, 0, "", "", "", val, 0, 0)
+    }
+    if k == 21 {
+        gp_adv(p)
+        let call_e = gp_parse_expr(p)
+        return gp_node(p, 29, 0, "", "", "", call_e, 0, 0)
+    }
+    if k == 22 { gp_adv(p); return gp_node(p, 30, 0, "", "", "", 0, 0, 0) }
+    if k == 23 { gp_adv(p); return gp_node(p, 31, 0, "", "", "", 0, 0, 0) }
+    if k == 27 {
+        gp_adv(p)
+        // assert(cond, msg) or assert cond
+        if gp_pk(p) == 30 {
+            gp_adv(p)
+            let cond = gp_parse_expr(p)
+            var msg: i64 = 0
+            if gp_eat(p, 36) == 1 { msg = gp_parse_expr(p) }
+            gp_eat(p, 31)
+            return gp_node(p, 32, 0, "", "", "", cond, msg, 0)
+        }
+        let cond = gp_parse_expr(p)
+        return gp_node(p, 32, 0, "", "", "", cond, 0, 0)
+    }
+    if k == 91 {
+        gp_adv(p)
+        let ev = gp_parse_expr(p)
+        return gp_node(p, 33, 0, "", "", "", ev, 0, 0)
+    }
+    if k == 26 {
+        gp_adv(p)
+        let saved_ic = p.in_cond
+        p.in_cond = 1
+        let ctx = gp_parse_expr(p)
+        p.in_cond = saved_ic
+        let body = gp_parse_block(p)
+        return gp_node(p, 34, 0, "", "", "", ctx, body, 0)
+    }
+    if k == 94 {
+        gp_adv(p)
+        var dstmt: i64 = 0
+        if gp_pk(p) == 32 { dstmt = gp_parse_block(p) } else { dstmt = gp_parse_stmt(p) }
+        return gp_node(p, 35, 0, "", "", "", dstmt, 0, 0)
+    }
+    if k == 95 {
+        gp_adv(p)
+        var dstmt: i64 = 0
+        if gp_pk(p) == 32 { dstmt = gp_parse_block(p) } else { dstmt = gp_parse_stmt(p) }
+        return gp_node(p, 36, 0, "", "", "", dstmt, 0, 0)
+    }
+
+    // Expression or assignment
+    let lhs = gp_parse_expr(p)
+    let ak = gp_pk(p)
+    if (ak >= 61 && ak <= 69) || ak == 81 || ak == 82 {
+        let aop = gp_txt(p)
+        gp_adv(p)
+        let rhs = gp_parse_expr(p)
+        return gp_node(p, 23, ak, "", aop, "", lhs, rhs, 0)
+    }
+    lhs
+}
+
+pub fn gp_parse_if(p: GAstPool) -> i64 {
+    gp_adv(p) // 'if'
+    let saved_ic = p.in_cond
+    p.in_cond = 1
+    let cond = gp_parse_expr(p)
+    p.in_cond = saved_ic
+    let then_b = gp_parse_block(p)
+    var else_b: i64 = 0
+    if gp_eat(p, 16) == 1 {
+        if gp_pk(p) == 15 { else_b = gp_parse_if(p) }
+        else { else_b = gp_parse_block(p) }
+    }
+    gp_node(p, 24, 0, "", "", "", cond, then_b, else_b)
+}
+
+pub fn gp_parse_expr(p: GAstPool) -> i64 {
+    var lhs = gp_parse_coalesce(p)
+    if gp_eat(p, 93) == 1 {
+        // expr catch pat => handler
+        let pat = gp_txt(p)
+        gp_adv(p)
+        gp_eat(p, 43) // '=>'
+        var h: i64 = 0
+        if gp_pk(p) == 32 { h = gp_parse_block(p) } else { h = gp_parse_expr(p) }
+        lhs = gp_node(p, 55, 0, pat, "", "", lhs, h, 0)
+    }
+    lhs
+}
+
+pub fn gp_parse_coalesce(p: GAstPool) -> i64 {
+    var lhs = gp_parse_or(p)
+    while gp_eat(p, 48) == 1 {
+        let rhs = gp_parse_or(p)
+        lhs = gp_node(p, 46, 48, "", "??", "", lhs, rhs, 0)
+    }
+    lhs
+}
+
+pub fn gp_parse_or(p: GAstPool) -> i64 {
+    var lhs = gp_parse_and(p)
+    while gp_eat(p, 77) == 1 {
+        let rhs = gp_parse_and(p)
+        lhs = gp_node(p, 46, 77, "", "||", "", lhs, rhs, 0)
+    }
+    lhs
+}
+
+pub fn gp_parse_and(p: GAstPool) -> i64 {
+    var lhs = gp_parse_bitor(p)
+    while gp_eat(p, 76) == 1 {
+        let rhs = gp_parse_bitor(p)
+        lhs = gp_node(p, 46, 76, "", "&&", "", lhs, rhs, 0)
+    }
+    lhs
+}
+
+pub fn gp_parse_bitor(p: GAstPool) -> i64 {
+    var lhs = gp_parse_bitxor(p)
+    while gp_eat(p, 56) == 1 {
+        let rhs = gp_parse_bitxor(p)
+        lhs = gp_node(p, 46, 56, "", "|", "", lhs, rhs, 0)
+    }
+    lhs
+}
+
+pub fn gp_parse_bitxor(p: GAstPool) -> i64 {
+    var lhs = gp_parse_bitand(p)
+    while gp_eat(p, 57) == 1 {
+        let rhs = gp_parse_bitand(p)
+        lhs = gp_node(p, 46, 57, "", "^", "", lhs, rhs, 0)
+    }
+    lhs
+}
+
+pub fn gp_parse_bitand(p: GAstPool) -> i64 {
+    var lhs = gp_parse_eq(p)
+    while gp_eat(p, 55) == 1 {
+        let rhs = gp_parse_eq(p)
+        lhs = gp_node(p, 46, 55, "", "&", "", lhs, rhs, 0)
+    }
+    lhs
+}
+
+pub fn gp_parse_eq(p: GAstPool) -> i64 {
+    var lhs = gp_parse_cmp(p)
+    while gp_pk(p) == 70 || gp_pk(p) == 71 {
+        let k = gp_pk(p)
+        let op = gp_txt(p)
+        gp_adv(p)
+        let rhs = gp_parse_cmp(p)
+        lhs = gp_node(p, 46, k, "", op, "", lhs, rhs, 0)
+    }
+    lhs
+}
+
+pub fn gp_parse_pat_item(p: GAstPool, body: i64) -> i64 {
+    var pat_kind: i64 = 0
+    var pat_str: str = ""
+    var pat_val: i64 = 0
+    var pat_hi: i64 = 0
+    let binds = Vec.with_capacity(4)
+    if gp_eat(p, 39) == 1 {
+        pat_kind = 1 // .Variant
+        pat_str = gp_txt(p)
+        gp_adv(p)
+        if gp_eat(p, 30) == 1 {
+            while gp_pk(p) != 0 && gp_pk(p) != 31 {
+                let bn = gp_txt(p)
+                gp_adv(p)
+                binds.push(gp_node(p, 45, 0, bn, "", "", 0, 0, 0))
+                gp_eat(p, 36)
+            }
+            gp_eat(p, 31)
+        }
+    } else if gp_pk(p) == 3 && str.eq(gp_txt(p), "_") == 1 {
+        pat_kind = 2 // wildcard
+        pat_str = "_"
+        gp_adv(p)
+    } else if gp_pk(p) == 1 || gp_pk(p) == 51 {
+        pat_kind = 3 // int or int..=int
+        var neg: i64 = 0
+        if gp_eat(p, 51) == 1 { neg = 1 }
+        pat_val = parse_num(p.src, p.ts[p.pos], p.te[p.pos])
+        if neg == 1 { pat_val = 0 - pat_val }
+        gp_adv(p)
+        if gp_eat(p, 41) == 1 {
+            pat_kind = 5 // inclusive range lo..=hi
+            var neg2: i64 = 0
+            if gp_eat(p, 51) == 1 { neg2 = 1 }
+            pat_hi = parse_num(p.src, p.ts[p.pos], p.te[p.pos])
+            if neg2 == 1 { pat_hi = 0 - pat_hi }
+            gp_adv(p)
+        } else if gp_eat(p, 40) == 1 {
+            pat_kind = 5 // exclusive range lo..hi -> lo..=(hi-1)
+            var neg2: i64 = 0
+            if gp_eat(p, 51) == 1 { neg2 = 1 }
+            pat_hi = parse_num(p.src, p.ts[p.pos], p.te[p.pos]) - 1
+            if neg2 == 1 { pat_hi = (0 - (pat_hi + 1)) - 1 }
+            gp_adv(p)
+        }
+    } else if gp_pk(p) == 2 {
+        pat_kind = 4 // str
+        pat_str = unescape_str(gp_txt(p))
+        gp_adv(p)
+    } else {
+        pat_kind = 1
+        pat_str = gp_txt(p)
+        gp_adv(p)
+    }
+    let aid = gp_node(p, 63, pat_kind, pat_str, "", "", body, pat_val, pat_hi)
+    gp_set_children(p, aid, binds)
+    aid
+}
+
+pub fn gp_parse_cmp(p: GAstPool) -> i64 {
+    var lhs = gp_parse_shift(p)
+    while gp_pk(p) == 72 || gp_pk(p) == 73 || gp_pk(p) == 74 || gp_pk(p) == 75 || gp_pk(p) == 96 {
+        let k = gp_pk(p)
+        if k == 96 {
+            gp_adv(p) // 'is'
+            let tnode = gp_node(p, 43, 1, "true", "", "bool", 0, 0, 0)
+            let fnode = gp_node(p, 43, 0, "false", "", "bool", 0, 0, 0)
+            let arms = Vec.with_capacity(4)
+            arms.push(gp_parse_pat_item(p, tnode))
+            while gp_eat(p, 56) == 1 {
+                arms.push(gp_parse_pat_item(p, tnode))
+            }
+            arms.push(gp_node(p, 63, 2, "_", "", "", fnode, 0, 0))
+            let mid = gp_node(p, 53, 0, "", "", "bool", lhs, 0, 0)
+            gp_set_children(p, mid, arms)
+            lhs = mid
+        } else {
+            let op = gp_txt(p)
+            gp_adv(p)
+            let rhs = gp_parse_shift(p)
+            lhs = gp_node(p, 46, k, "", op, "", lhs, rhs, 0)
+        }
+    }
+    lhs
+}
+
+pub fn gp_parse_shift(p: GAstPool) -> i64 {
+    var lhs = gp_parse_add(p)
+    while gp_pk(p) == 58 || gp_pk(p) == 59 {
+        let k = gp_pk(p)
+        let op = gp_txt(p)
+        gp_adv(p)
+        let rhs = gp_parse_add(p)
+        lhs = gp_node(p, 46, k, "", op, "", lhs, rhs, 0)
+    }
+    lhs
+}
+
+pub fn gp_parse_add(p: GAstPool) -> i64 {
+    var lhs = gp_parse_mul(p)
+    while gp_pk(p) == 50 || gp_pk(p) == 51 {
+        let k = gp_pk(p)
+        let op = gp_txt(p)
+        gp_adv(p)
+        let rhs = gp_parse_mul(p)
+        lhs = gp_node(p, 46, k, "", op, "", lhs, rhs, 0)
+    }
+    lhs
+}
+
+pub fn gp_parse_mul(p: GAstPool) -> i64 {
+    var lhs = gp_parse_as(p)
+    while gp_pk(p) == 52 || gp_pk(p) == 53 || gp_pk(p) == 54 {
+        let k = gp_pk(p)
+        let op = gp_txt(p)
+        gp_adv(p)
+        let rhs = gp_parse_as(p)
+        lhs = gp_node(p, 46, k, "", op, "", lhs, rhs, 0)
+    }
+    lhs
+}
+
+pub fn gp_parse_as(p: GAstPool) -> i64 {
+    var lhs = gp_parse_unary(p)
+    while gp_eat(p, 29) == 1 {
+        let ty = gp_parse_type(p)
+        lhs = gp_node(p, 46, 29, "", "as", ty, lhs, 0, 0)
+    }
+    lhs
+}
+
+pub fn gp_parse_unary(p: GAstPool) -> i64 {
+    let k = gp_pk(p)
+    if k == 51 || k == 60 || k == 80 || k == 55 || k == 14 || k == 97 {
+        let op = gp_txt(p)
+        gp_adv(p)
+        let sub = gp_parse_unary(p)
+        return gp_node(p, 47, k, "", op, "", sub, 0, 0)
+    }
+    gp_parse_postfix(p)
+}
+
+pub fn gp_parse_postfix(p: GAstPool) -> i64 {
+    var expr = gp_parse_primary(p)
+    while gp_pk(p) != 0 {
+        let k = gp_pk(p)
+        if k == 30 {
+            // call(args...)
+            gp_adv(p)
+            let args = Vec.with_capacity(8)
+            while gp_pk(p) != 0 && gp_pk(p) != 31 {
+                gp_eat(p, 14) // optional `mut`
+                if gp_pk(p) == 3 && gp_pk2(p, 1) == 37 { gp_adv(p); gp_adv(p) } // optional `label:`
+                args.push(gp_parse_expr(p))
+                gp_eat(p, 36)
+            }
+            gp_eat(p, 31)
+            let cid = gp_node(p, 48, 0, "", "", "", expr, 0, 0)
+            gp_set_children(p, cid, args)
+            expr = cid
+            continue
+        }
+        if k == 39 {
+            // .field or .method(args...)
+            gp_adv(p)
+            let fname = gp_txt(p)
+            gp_adv(p)
+            if gp_pk(p) == 30 {
+                gp_adv(p)
+                let args = Vec.with_capacity(8)
+                while gp_pk(p) != 0 && gp_pk(p) != 31 {
+                    gp_eat(p, 14) // optional `mut`
+                    if gp_pk(p) == 3 && gp_pk2(p, 1) == 37 { gp_adv(p); gp_adv(p) } // optional `label:`
+                    args.push(gp_parse_expr(p))
+                    gp_eat(p, 36)
+                }
+                gp_eat(p, 31)
+                let cid = gp_node(p, 48, 1, fname, "", "", expr, 0, 0)
+                gp_set_children(p, cid, args)
+                expr = cid
+            } else {
+                expr = gp_node(p, 49, 0, fname, "", "", expr, 0, 0)
+            }
+            continue
+        }
+        if k == 34 {
+            // Check for generic type static call `Vec[T].method(...)` vs index `a[i]`
+            if p.kind[expr] == 45 && str.eq(p.sval[expr], "Vec") == 1 {
+                gp_adv(p)
+                let ety = gp_parse_type(p)
+                gp_eat(p, 35)
+                let sb = StrBuf.new()
+                sb.push_str("Vec[")
+                sb.push_str(ety)
+                sb.push_str("]")
+                expr = gp_node(p, 45, 0, sb.to_str(), "", ety, 0, 0, 0)
+                continue
+            }
+            gp_adv(p)
+            let idx_e = gp_parse_expr(p)
+            gp_eat(p, 35)
+            expr = gp_node(p, 50, 0, "", "", "", expr, idx_e, 0)
+            continue
+        }
+        if k == 47 {
+            // postfix ?
+            gp_adv(p)
+            expr = gp_node(p, 54, 0, "", "?", "", expr, 0, 0)
+            continue
+        }
+        break
+    }
+    expr
+}
+
+pub fn gp_parse_primary(p: GAstPool) -> i64 {
+    let k = gp_pk(p)
+    if k == 1 {
+        let v = parse_num(p.src, p.ts[p.pos], p.te[p.pos])
+        gp_adv(p)
+        return gp_node(p, 40, v, "", "", "i64", 0, 0, 0)
+    }
+    if k == 5 {
+        let s = gp_txt(p)
+        gp_adv(p)
+        return gp_node(p, 41, 0, s, "", "f64", 0, 0, 0)
+    }
+    if k == 2 {
+        let raw = gp_txt(p)
+        gp_adv(p)
+        return gp_node(p, 42, 0, raw, "", "str", 0, 0, 0)
+    }
+    if k == 6 {
+        let raw = gp_txt(p)
+        gp_adv(p)
+        return gp_node(p, 60, 0, raw, "", "Regex", 0, 0, 0)
+    }
+    if k == 7 {
+        let raw = gp_txt(p)
+        gp_adv(p)
+        return gp_node(p, 61, 0, raw, "", "str", 0, 0, 0)
+    }
+    if k == 4 {
+        let ch = parse_char_lit(p.src, p.ts[p.pos], p.te[p.pos])
+        gp_adv(p)
+        return gp_node(p, 44, ch, "", "", "i64", 0, 0, 0)
+    }
+    if k == 24 { gp_adv(p); return gp_node(p, 43, 1, "true", "", "bool", 0, 0, 0) }
+    if k == 25 { gp_adv(p); return gp_node(p, 43, 0, "false", "", "bool", 0, 0, 0) }
+    if k == 15 { return gp_parse_if(p) }
+    if k == 28 { return gp_parse_match(p) }
+    if k == 101 {
+        gp_adv(p)
+        gp_eat(p, 30)
+        let ty = gp_parse_type(p)
+        gp_eat(p, 31)
+        return gp_node(p, 56, 0, ty, "", "i64", 0, 0, 0)
+    }
+    if k == 102 {
+        gp_adv(p)
+        gp_eat(p, 30)
+        let ty = gp_parse_type(p)
+        gp_eat(p, 31)
+        return gp_node(p, 57, 0, ty, "", "i64", 0, 0, 0)
+    }
+    if k == 103 {
+        gp_adv(p)
+        return gp_parse_view_block(p, 58)
+    }
+    if k == 104 {
+        gp_adv(p)
+        return gp_parse_view_block(p, 59)
+    }
+    if k == 14 {
+        gp_adv(p)
+        return gp_parse_postfix(p)
+    }
+    if k == 30 {
+        gp_adv(p)
+        let saved_ic = p.in_cond
+        p.in_cond = 0
+        if gp_pk(p) == 31 {
+            p.in_cond = saved_ic
+            gp_adv(p)
+            return gp_node(p, 40, 0, "", "", "i64", 0, 0, 0)
+        }
+        let e = gp_parse_expr(p)
+        if gp_pk(p) == 36 {
+            let elems = Vec.with_capacity(4)
+            elems.push(e)
+            while gp_eat(p, 36) == 1 {
+                if gp_pk(p) == 31 { break }
+                elems.push(gp_parse_expr(p))
+            }
+            p.in_cond = saved_ic
+            gp_eat(p, 31)
+            let tid = gp_node(p, 70, 0, "", "", "tuple", 0, 0, 0)
+            gp_set_children(p, tid, elems)
+            return tid
+        }
+        p.in_cond = saved_ic
+        gp_eat(p, 31)
+        return e
+    }
+    if k == 34 {
+        // Array literal: [e0, e1, ...]
+        gp_adv(p)
+        let saved_ic = p.in_cond
+        p.in_cond = 0
+        let elems = Vec.with_capacity(8)
+        while gp_pk(p) != 0 && gp_pk(p) != 35 {
+            elems.push(gp_parse_expr(p))
+            gp_eat(p, 36)
+        }
+        p.in_cond = saved_ic
+        gp_eat(p, 35)
+        let aid = gp_node(p, 71, 0, "", "", "Vec", 0, 0, 0)
+        gp_set_children(p, aid, elems)
+        return aid
+    }
+    if k == 56 || k == 77 {
+        // Closure: |p1: T1, p2: T2| body  OR  || body
+        let cparams = Vec.with_capacity(4)
+        if k == 77 {
+            gp_adv(p)
+        } else {
+            gp_adv(p) // '|'
+            while gp_pk(p) != 0 && gp_pk(p) != 56 {
+                let pn = gp_txt(p)
+                gp_adv(p)
+                var pt: str = "i64"
+                if gp_eat(p, 37) == 1 { pt = gp_parse_type(p) }
+                cparams.push(gp_node(p, 5, 0, pn, "", pt, 0, 0, 0))
+                gp_eat(p, 36)
+            }
+            gp_eat(p, 56) // '|'
+        }
+        if gp_eat(p, 42) == 1 { let _rt = gp_parse_type(p) }
+        var cbody: i64 = 0
+        if gp_pk(p) == 32 { cbody = gp_parse_block(p) } else { cbody = gp_parse_expr(p) }
+        let cid = gp_node(p, 65, 0, "", "", "", cbody, 0, 0)
+        gp_set_children(p, cid, cparams)
+        return cid
+    }
+    if k == 32 {
+        // Check for Kotlin-style closure: { x: T => expr } or { x => expr }
+        var is_bclos: i64 = 0
+        if gp_pk2(p, 1) == 3 && gp_pk2(p, 2) == 43 { is_bclos = 1 }
+        if gp_pk2(p, 1) == 3 && gp_pk2(p, 2) == 37 && gp_pk2(p, 4) == 43 { is_bclos = 1 }
+        if is_bclos == 1 {
+            gp_adv(p) // '{'
+            let cparams = Vec.with_capacity(4)
+            while gp_pk(p) != 0 && gp_pk(p) != 43 {
+                let pn = gp_txt(p)
+                gp_adv(p)
+                var pt: str = "i64"
+                if gp_eat(p, 37) == 1 { pt = gp_parse_type(p) }
+                cparams.push(gp_node(p, 5, 0, pn, "", pt, 0, 0, 0))
+                gp_eat(p, 36)
+            }
+            gp_eat(p, 43) // '=>'
+            let cbody = gp_parse_expr(p)
+            gp_eat(p, 33) // '}'
+            let cid = gp_node(p, 65, 0, "", "", "", cbody, 0, 0)
+            gp_set_children(p, cid, cparams)
+            return cid
+        }
+        return gp_parse_block(p)
+    }
+    if k == 3 {
+        let name = gp_txt(p)
+        gp_adv(p)
+        // Struct literal: UpperIdent { field: expr, ... } (only when not in condition)
+        if p.in_cond == 0 && gp_pk(p) == 32 && str.len(name) > 0 {
+            let c0 = str.byte_at(name, 0)
+            if c0 >= 65 && c0 <= 90 && (gp_pk2(p, 1) == 33 || (gp_pk2(p, 1) == 3 && gp_pk2(p, 2) == 37)) {
+                gp_adv(p) // '{'
+                let flds = Vec.with_capacity(8)
+                while gp_pk(p) != 0 && gp_pk(p) != 33 {
+                    let fnm = gp_txt(p)
+                    gp_adv(p)
+                    gp_eat(p, 37)
+                    let fval = gp_parse_expr(p)
+                    flds.push(gp_node(p, 64, 0, fnm, "", "", fval, 0, 0))
+                    gp_eat(p, 36)
+                }
+                gp_eat(p, 33)
+                let sl = gp_node(p, 51, 0, name, "", name, 0, 0, 0)
+                gp_set_children(p, sl, flds)
+                return sl
+            }
+        }
+        return gp_node(p, 45, 0, name, "", "", 0, 0, 0)
+    }
+    gp_adv(p)
+    gp_node(p, 40, 0, "", "", "i64", 0, 0, 0)
+}
+
+pub fn gp_parse_match(p: GAstPool) -> i64 {
+    gp_adv(p) // 'match'
+    let saved_ic = p.in_cond
+    p.in_cond = 1
+    let scrut = gp_parse_expr(p)
+    p.in_cond = saved_ic
+    gp_eat(p, 32)
+    let arms = Vec.with_capacity(8)
+    while gp_pk(p) != 0 && gp_pk(p) != 33 {
+        let arm_start = arms.len()
+        arms.push(gp_parse_pat_item(p, 0))
+        while gp_eat(p, 56) == 1 {
+            arms.push(gp_parse_pat_item(p, 0))
+        }
+        gp_eat(p, 43) // '=>'
+        var body: i64 = 0
+        if gp_pk(p) == 32 { body = gp_parse_block(p) } else { body = gp_parse_expr(p) }
+        gp_eat(p, 36)
+        var ai: i64 = arm_start
+        while ai < arms.len() {
+            p.a[arms[ai]] = body
+            ai += 1
+        }
+    }
+    gp_eat(p, 33)
+    let mid = gp_node(p, 53, 0, "", "", "", scrut, 0, 0)
+    gp_set_children(p, mid, arms)
+    mid
+}
+
+// Parse html { ... } or ui { ... } view DSL blocks
+pub fn gp_parse_view_block(p: GAstPool, vkind: i64) -> i64 {
+    gp_eat(p, 32) // '{'
+    let kids = Vec.with_capacity(8)
+    while gp_pk(p) != 0 && gp_pk(p) != 33 {
+        let sp = p.pos
+        let kn = gp_parse_view_node(p, vkind)
+        if kn > 0 { kids.push(kn) }
+        gp_eat(p, 38)
+        if p.pos == sp { gp_adv(p) }
+    }
+    gp_eat(p, 33)
+    let vid = gp_node(p, vkind, 0, "", "", "", 0, 0, 0)
+    gp_set_children(p, vid, kids)
+    vid
+}
+
+pub fn gp_parse_view_node(p: GAstPool, vkind: i64) -> i64 {
+    let k = gp_pk(p)
+    // Control flow & local bindings inside view blocks
+    if k == 12 || k == 13 { return gp_parse_stmt(p) }
+    if k == 15 {
+        // if cond { view_nodes } [else { view_nodes }]
+        gp_adv(p)
+        let saved_ic = p.in_cond
+        p.in_cond = 1
+        let cond = gp_parse_expr(p)
+        p.in_cond = saved_ic
+        let tb = gp_parse_view_block(p, vkind)
+        var eb: i64 = 0
+        if gp_eat(p, 16) == 1 {
+            if gp_pk(p) == 15 { eb = gp_parse_view_node(p, vkind) }
+            else { eb = gp_parse_view_block(p, vkind) }
+        }
+        return gp_node(p, 24, 1, "", "", "", cond, tb, eb)
+    }
+    if k == 18 {
+        // for v in a..b { view_nodes }
+        gp_adv(p)
+        let vname = gp_txt(p)
+        gp_adv(p)
+        gp_eat(p, 19)
+        let saved_ic = p.in_cond
+        p.in_cond = 1
+        let se = gp_parse_expr(p)
+        var ee: i64 = 0
+        var incl: i64 = 0
+        if gp_eat(p, 40) == 1 { ee = gp_parse_expr(p) }
+        else if gp_eat(p, 41) == 1 { incl = 1; ee = gp_parse_expr(p) }
+        p.in_cond = saved_ic
+        let body = gp_parse_view_block(p, vkind)
+        return gp_node(p, 26, incl, vname, "", "", se, ee, body)
+    }
+    // { expr } interpolation node
+    if k == 32 {
+        gp_adv(p)
+        let e = gp_parse_expr(p)
+        gp_eat(p, 33)
+        return gp_node(p, 68, 0, "", "", "", e, 0, 0)
+    }
+    // String literal child
+    if k == 2 {
+        let raw = gp_txt(p)
+        gp_adv(p)
+        return gp_node(p, 42, 0, raw, "", "str", 0, 0, 0)
+    }
+    // @directive(args...)
+    if k == 45 {
+        gp_adv(p)
+        let dname = gp_txt(p)
+        gp_adv(p)
+        let args = Vec.with_capacity(4)
+        if gp_eat(p, 30) == 1 {
+            while gp_pk(p) != 0 && gp_pk(p) != 31 {
+                args.push(gp_parse_expr(p))
+                gp_eat(p, 36)
+            }
+            gp_eat(p, 31)
+        }
+        let did = gp_node(p, 67, 0, dname, "", "", 0, 0, 0)
+        gp_set_children(p, did, args)
+        return did
+    }
+    // Element: [tag][#id][.cls1.cls2][(attr: val, ...)] [{ children... }]
+    if k == 3 || k == 39 || k == 46 || k == 103 || k == 104 {
+        var tag: str = "div"
+        if k == 3 || k == 103 || k == 104 {
+            tag = gp_txt(p)
+            gp_adv(p)
+        }
+        var eid: str = ""
+        let cls_sb = StrBuf.new()
+        while gp_pk(p) == 46 || gp_pk(p) == 39 {
+            if gp_eat(p, 46) == 1 {
+                let idsb = StrBuf.new()
+                idsb.push_str(gp_txt(p)); gp_adv(p)
+                while gp_pk(p) == 51 { idsb.push_str("-"); gp_adv(p); idsb.push_str(gp_txt(p)); gp_adv(p) }
+                eid = idsb.to_str()
+            } else if gp_eat(p, 39) == 1 {
+                if str.len(cls_sb.to_str()) > 0 { cls_sb.push_str(" ") }
+                cls_sb.push_str(gp_txt(p)); gp_adv(p)
+                while gp_pk(p) == 51 { cls_sb.push_str("-"); gp_adv(p); cls_sb.push_str(gp_txt(p)); gp_adv(p) }
+            }
+        }
+        let attrs_node = gp_node(p, 20, 0, "attrs", "", "", 0, 0, 0)
+        let alist = Vec.with_capacity(4)
+        if gp_eat(p, 30) == 1 {
+            while gp_pk(p) != 0 && gp_pk(p) != 31 {
+                // Attribute key may contain hyphens: data-title
+                let ksb = StrBuf.new()
+                ksb.push_str(gp_txt(p))
+                gp_adv(p)
+                while gp_pk(p) == 51 {
+                    ksb.push_str("-")
+                    gp_adv(p)
+                    ksb.push_str(gp_txt(p))
+                    gp_adv(p)
+                }
+                gp_eat(p, 37) // ':'
+                let aval = gp_parse_expr(p)
+                alist.push(gp_node(p, 66, 0, ksb.to_str(), "", "", aval, 0, 0))
+                gp_eat(p, 36)
+            }
+            gp_eat(p, 31)
+        }
+        gp_set_children(p, attrs_node, alist)
+        let kids = Vec.with_capacity(8)
+        if gp_eat(p, 32) == 1 {
+            while gp_pk(p) != 0 && gp_pk(p) != 33 {
+                let sp = p.pos
+                let kn = gp_parse_view_node(p, vkind)
+                if kn > 0 { kids.push(kn) }
+                gp_eat(p, 38)
+                if p.pos == sp { gp_adv(p) }
+            }
+            gp_eat(p, 33)
+        }
+        let el = gp_node(p, 65, 0, tag, eid, cls_sb.to_str(), attrs_node, 0, 0)
+        gp_set_children(p, el, kids)
+        return el
+    }
+    gp_adv(p)
+    0
+}

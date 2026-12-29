@@ -104,6 +104,7 @@
 @extern("kf_rt_ct_eq_bytes") pub fn ct_eq_bytes(a: Bytes, b: Bytes) -> i64;
 
 @module("enc")
+@extern("kf_rt_b64_enc_bytes") pub fn base64_encode_bytes(b: Bytes) -> str;
 @extern("kf_rt_b64_dec") pub fn base64_decode(s: str) -> Bytes;
 @extern("kf_rt_hex_encode_bytes") pub fn hex_encode_bytes(b: Bytes) -> str;
 

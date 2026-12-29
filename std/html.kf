@@ -1,244 +1,246 @@
-//! std.html — Structured HTML5 Builder DSL with Automatic Escaping (Pure Kampfer)
-//! Provides composable element, attribute, table, KPI card, badge, section,
-//! and document builders — zero raw HTML string concatenation in app code.
+//! std.html — Modern Algebraic, XSS-Safe & Proof-Checked HTML5 DSL
+//!
+//! Replaces flat prefix functions with typed algebraic `HtmlNode` trees,
+//! closure-based children combinators, automatic XSS escaping (`EscapedText`
+//! vs explicit `RawHtml`), and compile-time void-element invariants
+//! (`requires self.is_void == 0` verified by Kampfer's DBM proof engine).
 
-pub fn html_new() -> StrBuf {
-    StrBuf.new()
+pub fn HTML_TEXT() -> i64 { 1 }
+pub fn HTML_RAW() -> i64 { 2 }
+pub fn HTML_ELEM() -> i64 { 3 }
+pub fn HTML_VOID() -> i64 { 4 }
+pub fn HTML_FRAG() -> i64 { 5 }
+
+pub struct HtmlNode {
+    kind: i64,
+    tag: str,
+    text: str,
+    attr_k: Vec,
+    attr_v: Vec,
+    kids: Vec,
+    is_void: i64,
 }
 
-pub fn html_to_str(b: StrBuf) -> str {
-    b.to_str()
+pub struct HtmlChildren {
+    list: Vec,
 }
 
-pub fn html_raw(b: StrBuf, s: str) -> i64 {
-    b.push_str(s)
-    0
+impl HtmlChildren {
+    pub fn new(list: Vec) -> HtmlChildren {
+        HtmlChildren { list: list }
+    }
+
+    pub fn add(&self, node: HtmlNode) -> i64 {
+        let l = self.list
+        l.push(node)
+        l.len()
+    }
+
+    pub fn text(&self, s: str) -> i64 {
+        self.add(Html.text(s))
+    }
+
+    pub fn raw(&self, s: str) -> i64 {
+        self.add(Html.raw(s))
+    }
 }
 
-pub fn html_esc(b: StrBuf, s: str) -> i64 {
-    let n = str.len(s)
-    var i: i64 = 0
-    while i < n {
-        let c = str.byte_at(s, i)
-        if c == 38 {
-            b.push_str("&amp;")
-        } else if c == 60 {
-            b.push_str("&lt;")
-        } else if c == 62 {
-            b.push_str("&gt;")
-        } else if c == 34 {
-            b.push_str("&quot;")
-        } else if c == 39 {
-            b.push_str("&#39;")
-        } else {
-            b.push_byte(c)
+pub struct Html {
+    unused: i64,
+}
+
+impl Html {
+    /// Escapes `&`, `<`, `>`, `"`, `'` for XSS-safe HTML text and attributes.
+    pub fn escape(s: str) -> str {
+        let n = str.len(s)
+        let sb = StrBuf.new()
+        var i: i64 = 0
+        while i < n {
+            let c = str.byte_at(s, i)
+            if c == 38 { sb.push_str("&amp;") }
+            else if c == 60 { sb.push_str("&lt;") }
+            else if c == 62 { sb.push_str("&gt;") }
+            else if c == 34 { sb.push_str("&quot;") }
+            else if c == 39 { sb.push_str("&#39;") }
+            else { sb.push_byte(c) }
+            i += 1
         }
-        i += 1
+        sb.to_str()
     }
-    0
-}
 
-pub fn html_open(b: StrBuf, tag: str) -> i64 {
-    b.push_str("<")
-    b.push_str(tag)
-    b.push_str(">")
-    0
-}
-
-pub fn html_open_cls(b: StrBuf, tag: str, cls: str) -> i64 {
-    b.push_str("<")
-    b.push_str(tag)
-    if str.len(cls) > 0 {
-        b.push_str(" class=\"")
-        html_esc(b, cls)
-        b.push_str("\"")
+    /// Creates an automatically escaped text node (`EscapedText`).
+    pub fn text(s: str) -> HtmlNode {
+        HtmlNode {
+            kind: HTML_TEXT(),
+            tag: "",
+            text: s,
+            attr_k: Vec.with_capacity(0),
+            attr_v: Vec.with_capacity(0),
+            kids: Vec.with_capacity(0),
+            is_void: 1,
+        }
     }
-    b.push_str(">")
-    0
-}
 
-pub fn html_open_id(b: StrBuf, tag: str, id: str, cls: str) -> i64 {
-    b.push_str("<")
-    b.push_str(tag)
-    if str.len(id) > 0 {
-        b.push_str(" id=\"")
-        html_esc(b, id)
-        b.push_str("\"")
+    /// Explicitly opts into unescaped raw HTML (`RawHtml`).
+    pub fn raw(s: str) -> HtmlNode {
+        HtmlNode {
+            kind: HTML_RAW(),
+            tag: "",
+            text: s,
+            attr_k: Vec.with_capacity(0),
+            attr_v: Vec.with_capacity(0),
+            kids: Vec.with_capacity(0),
+            is_void: 1,
+        }
     }
-    if str.len(cls) > 0 {
-        b.push_str(" class=\"")
-        html_esc(b, cls)
-        b.push_str("\"")
+
+    /// Creates a container element (`is_void == 0`, may hold children).
+    pub fn el(tag: str) -> HtmlNode {
+        HtmlNode {
+            kind: HTML_ELEM(),
+            tag: tag,
+            text: "",
+            attr_k: Vec.with_capacity(4),
+            attr_v: Vec.with_capacity(4),
+            kids: Vec.with_capacity(4),
+            is_void: 0,
+        }
     }
-    b.push_str(">")
-    0
-}
 
-pub fn html_open_attr(b: StrBuf, tag: str, attr: str, val: str) -> i64 {
-    b.push_str("<")
-    b.push_str(tag)
-    b.push_str(" ")
-    b.push_str(attr)
-    b.push_str("=\"")
-    html_esc(b, val)
-    b.push_str("\">")
-    0
-}
-
-pub fn html_close(b: StrBuf, tag: str) -> i64 {
-    b.push_str("</")
-    b.push_str(tag)
-    b.push_str(">\n")
-    0
-}
-
-pub fn html_el(b: StrBuf, tag: str, text: str) -> i64 {
-    html_open(b, tag)
-    html_esc(b, text)
-    html_close(b, tag)
-    0
-}
-
-pub fn html_el_cls(b: StrBuf, tag: str, cls: str, text: str) -> i64 {
-    html_open_cls(b, tag, cls)
-    html_esc(b, text)
-    html_close(b, tag)
-    0
-}
-
-pub fn html_link(b: StrBuf, href: str, cls: str, text: str) -> i64 {
-    b.push_str("<a href=\"")
-    html_esc(b, href)
-    b.push_str("\"")
-    if str.len(cls) > 0 {
-        b.push_str(" class=\"")
-        html_esc(b, cls)
-        b.push_str("\"")
+    /// Creates an HTML5 void element (`br`, `hr`, `img`, `meta`, `link`, `input`).
+    /// Compile-time invariant: `is_void == 1`, so `.child(...)` is rejected with DT002.
+    pub fn void_el(tag: str) -> HtmlNode {
+        HtmlNode {
+            kind: HTML_VOID(),
+            tag: tag,
+            text: "",
+            attr_k: Vec.with_capacity(4),
+            attr_v: Vec.with_capacity(4),
+            kids: Vec.with_capacity(0),
+            is_void: 1,
+        }
     }
-    b.push_str(">")
-    html_esc(b, text)
-    b.push_str("</a>")
-    0
-}
 
-pub fn html_link_ext(b: StrBuf, href: str, cls: str, text: str) -> i64 {
-    b.push_str("<a href=\"")
-    html_esc(b, href)
-    b.push_str("\"")
-    if str.len(cls) > 0 {
-        b.push_str(" class=\"")
-        html_esc(b, cls)
-        b.push_str("\"")
+    /// Creates a document fragment from a closure builder.
+    pub fn frag(build: Fn) -> HtmlNode {
+        let kids = Vec.with_capacity(4)
+        let hc = HtmlChildren.new(kids)
+        build(hc)
+        HtmlNode {
+            kind: HTML_FRAG(),
+            tag: "",
+            text: "",
+            attr_k: Vec.with_capacity(0),
+            attr_v: Vec.with_capacity(0),
+            kids: kids,
+            is_void: 0,
+        }
     }
-    b.push_str(" target=\"_blank\" rel=\"noopener\">")
-    html_esc(b, text)
-    b.push_str("</a>")
-    0
-}
 
-pub fn html_pill(b: StrBuf, cls: str, text: str) -> i64 {
-    html_open_cls(b, "span", cls)
-    html_esc(b, text)
-    b.push_str("</span>")
-    0
-}
-
-pub fn html_th(b: StrBuf, text: str) -> i64 {
-    html_el(b, "th", text)
-}
-
-pub fn html_th_r(b: StrBuf, text: str) -> i64 {
-    html_el_cls(b, "th", "r", text)
-}
-
-pub fn html_td(b: StrBuf, text: str) -> i64 {
-    html_el(b, "td", text)
-}
-
-pub fn html_td_cls(b: StrBuf, cls: str, text: str) -> i64 {
-    html_el_cls(b, "td", cls, text)
-}
-
-pub fn html_td_r(b: StrBuf, text: str) -> i64 {
-    html_el_cls(b, "td", "r", text)
-}
-
-pub fn html_td_win(b: StrBuf, text: str) -> i64 {
-    html_el_cls(b, "td", "r win", text)
-}
-
-pub fn html_td_code(b: StrBuf, text: str) -> i64 {
-    html_open(b, "td")
-    html_el(b, "code", text)
-    html_close(b, "td")
-    0
-}
-
-pub fn html_kpi(b: StrBuf, label: str, value: str, sub: str) -> i64 {
-    html_open_cls(b, "div", "kpi")
-    html_el_cls(b, "div", "kpi-label", label)
-    html_el_cls(b, "div", "kpi-val", value)
-    html_el_cls(b, "div", "kpi-sub", sub)
-    html_close(b, "div")
-    0
-}
-
-pub fn html_card(b: StrBuf, title: str, body: str, tag_text: str) -> i64 {
-    html_open_cls(b, "div", "card")
-    if str.len(tag_text) > 0 {
-        html_el_cls(b, "span", "tag", tag_text)
+    /// Builds a complete `<!DOCTYPE html>` document using closures for `<head>` and `<body>`.
+    pub fn document(title: str, head_fn: Fn, body_fn: Fn) -> str {
+        let head = Html.el("head").children(|h| {
+            h.add(Html.void_el("meta").attr("charset", "utf-8"))
+            h.add(Html.el("title").text(title))
+            head_fn(h)
+        })
+        let body = Html.el("body").children(body_fn)
+        let doc = Html.el("html").attr("lang", "en").child(head).child(body)
+        str.concat("<!DOCTYPE html>\n", doc.render())
     }
-    html_el(b, "h3", title)
-    html_el(b, "p", body)
-    html_close(b, "div")
-    0
 }
 
-pub fn html_code_block(b: StrBuf, code: str) -> i64 {
-    html_open(b, "pre")
-    html_open(b, "code")
-    html_esc(b, code)
-    b.push_str("</code></pre>\n")
-    0
-}
-
-pub fn html_section_open(b: StrBuf, id: str, kicker: str, title: str, desc: str) -> i64 {
-    html_open_id(b, "section", id, "sec")
-    html_open_cls(b, "div", "sec-hd")
-    if str.len(kicker) > 0 {
-        html_el_cls(b, "div", "kicker", kicker)
+impl HtmlNode {
+    /// Attaches an escaped HTML attribute (chainable).
+    pub fn attr(&self, k: str, v: str) -> HtmlNode {
+        let ak = self.attr_k
+        let av = self.attr_v
+        ak.push(k)
+        av.push(v)
+        self
     }
-    html_el(b, "h2", title)
-    if str.len(desc) > 0 {
-        html_el_cls(b, "p", "sec-desc", desc)
+
+    /// Shorthand for `attr("class", c)` (chainable).
+    pub fn cls(&self, c: str) -> HtmlNode {
+        self.attr("class", c)
     }
-    html_close(b, "div")
-    0
-}
 
-pub fn html_section_close(b: StrBuf) -> i64 {
-    html_close(b, "section")
-}
-
-pub fn html_doc_open(b: StrBuf, title: str, desc: str, css: str) -> i64 {
-    b.push_str("<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"dark\">\n<head>\n")
-    b.push_str("<meta charset=\"UTF-8\">\n")
-    b.push_str("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0\">\n")
-    html_el(b, "title", title)
-    b.push_str("<meta name=\"description\" content=\"")
-    html_esc(b, desc)
-    b.push_str("\">\n<style>\n")
-    b.push_str(css)
-    b.push_str("\n</style>\n</head>\n<body>\n")
-    0
-}
-
-pub fn html_doc_close(b: StrBuf, script: str) -> i64 {
-    if str.len(script) > 0 {
-        b.push_str("<script>\n")
-        b.push_str(script)
-        b.push_str("\n</script>\n")
+    /// Shorthand for `attr("id", id)` (chainable).
+    pub fn id(&self, id: str) -> HtmlNode {
+        self.attr("id", id)
     }
-    b.push_str("</body>\n</html>\n")
+
+    /// Appends a child node (compile-time proof: prohibited on void elements).
+    pub fn child(&self, node: HtmlNode) -> HtmlNode requires self.is_void == 0 {
+        let k = self.kids
+        k.push(node)
+        self
+    }
+
+    /// Appends escaped text as a child (prohibited on void elements).
+    pub fn text(&self, s: str) -> HtmlNode requires self.is_void == 0 {
+        self.child(Html.text(s))
+    }
+
+    /// Appends children using a closure `|c| { c.add(...); ... }` (prohibited on void elements).
+    pub fn children(&self, build: Fn) -> HtmlNode requires self.is_void == 0 {
+        let hc = HtmlChildren.new(self.kids)
+        build(hc)
+        self
+    }
+
+    /// Renders this node tree into a serialized HTML5 string.
+    pub fn render(&self) -> str {
+        let sb = StrBuf.new()
+        html_render_into(self, sb)
+        sb.to_str()
+    }
+}
+
+pub fn html_render_into(node: HtmlNode, sb: StrBuf) -> i64 {
+    let k = node.kind
+    if k == HTML_TEXT() {
+        sb.push_str(Html.escape(node.text))
+        return 0
+    }
+    if k == HTML_RAW() {
+        sb.push_str(node.text)
+        return 0
+    }
+    if k == HTML_FRAG() {
+        let kids = node.kids
+        var i: i64 = 0
+        while i < kids.len() {
+            html_render_into(kids[i], sb)
+            i += 1
+        }
+        return 0
+    }
+    sb.push_str("<")
+    sb.push_str(node.tag)
+    let ak = node.attr_k
+    let av = node.attr_v
+    var ai: i64 = 0
+    while ai < ak.len() {
+        sb.push_str(" ")
+        sb.push_str(ak[ai])
+        sb.push_str("=\"")
+        sb.push_str(Html.escape(av[ai]))
+        sb.push_str("\"")
+        ai += 1
+    }
+    sb.push_str(">")
+    if k == HTML_VOID() {
+        return 0
+    }
+    let kids = node.kids
+    var ki: i64 = 0
+    while ki < kids.len() {
+        html_render_into(kids[ki], sb)
+        ki += 1
+    }
+    sb.push_str("</")
+    sb.push_str(node.tag)
+    sb.push_str(">")
     0
 }

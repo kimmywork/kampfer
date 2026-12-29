@@ -1,0 +1,74 @@
+use std.array
+use std.vec
+use std.str
+use std.html
+use std.json
+
+fn main() -> i64 {
+    // 1. Const-generic Array<i64, 4> + bounds proof + closure map/fold
+    let arr = Array<i64, 4>.new(0)
+    for i in 0..4 {
+        arr.set(i, i + 1)
+    }
+    let doubled = arr.map(|x| x * 2)
+    let sum_arr = doubled.fold(0, |acc, x| acc + x)
+    if sum_arr != 20 { println_str("FAIL array"); return 1 }
+
+    // 2. Linear OwnedVec + closure map/filter/fold + free
+    let v = OwnedVec.new(4)
+    v.push(1); v.push(2); v.push(3); v.push(4); v.push(5)
+    let evens = v.filter(|x| (x % 2) == 0)
+    let sq = evens.map(|x| x * x)
+    let sum_v = sq.fold(0, |a, b| a + b)
+    v.free()
+    evens.free()
+    sq.free()
+    if sum_v != 20 { println_str("FAIL vec"); return 2 }
+
+    // 3. Proof-checked Str + split_each closure
+    let s = Str.from("  a,bb,ccc  ").trim()
+    let sub = s.slice(0, 4)
+    if sub.eq("a,bb") != 1 { println_str("FAIL str slice"); return 3 }
+    let parts = Vec.with_capacity(4)
+    let nparts = s.split_each(44, |p| { parts.push(p); 0 })
+    if nparts != 3 || str.eq(parts[2], "ccc") != 1 { println_str("FAIL str split"); return 4 }
+
+    // 4. Modern algebraic XSS-safe HTML DSL with closures
+    let card = Html.el("div").cls("card").children(|c| {
+        c.add(Html.el("h1").text("Hi <Kampfer> & Co"))
+        c.add(Html.void_el("hr"))
+        c.add(Html.el("p").id("p1").text("Safe"))
+    })
+    let html_out = card.render()
+    let exp_html = "<div class=\"card\"><h1>Hi &lt;Kampfer&gt; &amp; Co</h1><hr><p id=\"p1\">Safe</p></div>"
+    if str.eq(html_out, exp_html) != 1 {
+        println_str("FAIL html:")
+        println_str(html_out)
+        return 5
+    }
+
+    // 5. Modern algebraic JSON ADT + closure builders + RFC 8259 round-trip
+    let doc = Json.obj(|o| {
+        o.field_str("lang", "kampfer")
+        o.field_int("ver", 5)
+        o.field("nums", Json.arr(|a| {
+            a.push_int(10)
+            a.push_int(20)
+            a.push_int(30)
+        }))
+    })
+    let raw = doc.stringify()
+    let parsed = Json.parse(raw)
+    let lang = parsed.get("lang").as_str()
+    let ver = parsed.get("ver").as_int()
+    let nums = parsed.get("nums")
+    let plus1 = nums.map_arr(|j| Json.int(j.as_int() + 1))
+    if str.eq(lang, "kampfer") != 1 || ver != 5 || plus1.at(2).as_int() != 31 {
+        println_str("FAIL json:")
+        println_str(raw)
+        return 6
+    }
+
+    println_str("ALL_MODERN_STDLIB_PROOFS_PASS")
+    0
+}

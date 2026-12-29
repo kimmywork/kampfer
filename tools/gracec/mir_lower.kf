@@ -1,0 +1,3851 @@
+// tools/gracec/mir_lower.kf — Grace AST -> MIR -> Structured LLVM 19 IR Lowering.
+// Emits 100% of LLVM IR through GraceIrBuilder (zero raw LLVM string appends).
+
+use lexer
+use ir_builder
+use runtime_decls
+use ast
+
+pub struct GLowerCtx {
+    p: GAstPool,
+    b: GraceIrBuilder,
+    // Global tables
+    const_vals: HashMap,
+    const_is_str: HashMap,
+    const_strs: Vec,
+    glob_tags: HashMap,
+    fn_ret_tag: HashMap,
+    fn_ret_name: HashMap,
+    fn_is_throws: HashMap,
+    // Struct layout registry: name_hash -> index in struct_* vecs
+    struct_idx: HashMap,
+    struct_size: Vec,
+    struct_align: Vec,
+    struct_packed: Vec,
+    struct_fnames: Vec,   // flattened "Struct.field" -> offset/size/tag
+    field_off: HashMap,
+    field_size: HashMap,
+    field_tag: HashMap,
+    field_tname: HashMap,
+    // Enum variant registry: "Enum.Var" or ".Var" -> tag & arity
+    enum_names: HashMap,
+    var_tag: HashMap,
+    var_arity: HashMap,
+    // Local variable scope
+    loc_ptrs: Vec,
+    loc_names: Vec,
+    loc_tags: Vec,
+    loc_tnames: Vec,
+    loc_len: i64,
+    // Loop stack
+    break_lbls: Vec,
+    cont_lbls: Vec,
+    loop_len: i64,
+    // Last evaluated expression type info
+    last_tag: i64,
+    last_tname: str,
+    // Test functions collected
+    test_names: Vec,
+    test_fn_names: Vec,
+    cur_fn_throws: i64,
+    defer_nodes: Vec,
+    defer_is_err: Vec,
+    defer_depth: Vec,
+    defer_len: i64,
+    block_depth: i64,
+    loop_defer_depth: Vec,
+    fn_nparams: HashMap,
+    fn_param_ref: HashMap,
+    fn_ret_ref: HashMap,
+    fn_rname_idx: HashMap,
+    tname_pool: Vec,
+    loc_is_ref: Vec,
+    cur_fn_name: str,
+    cur_fn_tail_lbl: str,
+    cur_fn_param_slots: Vec,
+    cur_fn_ret_ref: i64,
+    clos_nodes: Vec,
+    clos_names: Vec,
+    clos_thunks: Vec,
+    clos_thunk_np: Vec,
+    clos_cap_st: Vec,
+    clos_cap_ln: Vec,
+    clos_cap_names: Vec,
+    clos_cap_tags: Vec,
+    clos_cap_tnames: Vec,
+    clos_seq: i64,
+}
+
+pub fn gl_new(p: GAstPool, b: GraceIrBuilder) -> GLowerCtx {
+    GLowerCtx {
+        p: p,
+        b: b,
+        const_vals: HashMap.with_capacity(256),
+        const_is_str: HashMap.with_capacity(256),
+        const_strs: Vec.with_capacity(64),
+        glob_tags: HashMap.with_capacity(256),
+        fn_ret_tag: HashMap.with_capacity(512),
+        fn_ret_name: HashMap.with_capacity(512),
+        fn_is_throws: HashMap.with_capacity(512),
+        struct_idx: HashMap.with_capacity(128),
+        struct_size: Vec.with_capacity(64),
+        struct_align: Vec.with_capacity(64),
+        struct_packed: Vec.with_capacity(64),
+        struct_fnames: Vec.with_capacity(64),
+        field_off: HashMap.with_capacity(512),
+        field_size: HashMap.with_capacity(512),
+        field_tag: HashMap.with_capacity(512),
+        field_tname: HashMap.with_capacity(512),
+        enum_names: HashMap.with_capacity(128),
+        var_tag: HashMap.with_capacity(256),
+        var_arity: HashMap.with_capacity(256),
+        loc_ptrs: Vec.with_capacity(64),
+        loc_names: Vec.with_capacity(64),
+        loc_tags: Vec.with_capacity(64),
+        loc_tnames: Vec.with_capacity(64),
+        loc_len: 0,
+        break_lbls: Vec.with_capacity(16),
+        cont_lbls: Vec.with_capacity(16),
+        loop_len: 0,
+        last_tag: 0,
+        last_tname: "i64",
+        test_names: Vec.with_capacity(64),
+        test_fn_names: Vec.with_capacity(64),
+        cur_fn_throws: 0,
+        defer_nodes: Vec.with_capacity(32),
+        defer_is_err: Vec.with_capacity(32),
+        defer_depth: Vec.with_capacity(32),
+        defer_len: 0,
+        block_depth: 0,
+        loop_defer_depth: Vec.with_capacity(16),
+        fn_nparams: HashMap.with_capacity(512),
+        fn_param_ref: HashMap.with_capacity(512),
+        fn_ret_ref: HashMap.with_capacity(512),
+        fn_rname_idx: HashMap.with_capacity(512),
+        tname_pool: Vec.with_capacity(256),
+        loc_is_ref: Vec.with_capacity(64),
+        cur_fn_name: "",
+        cur_fn_tail_lbl: "",
+        cur_fn_param_slots: Vec.with_capacity(16),
+        cur_fn_ret_ref: 0,
+        clos_nodes: Vec.with_capacity(32),
+        clos_names: Vec.with_capacity(32),
+        clos_thunks: Vec.with_capacity(32),
+        clos_thunk_np: Vec.with_capacity(32),
+        clos_cap_st: Vec.with_capacity(32),
+        clos_cap_ln: Vec.with_capacity(32),
+        clos_cap_names: Vec.with_capacity(64),
+        clos_cap_tags: Vec.with_capacity(64),
+        clos_cap_tnames: Vec.with_capacity(64),
+        clos_seq: 0,
+    }
+}
+
+pub fn gl_key2(a: str, b_s: str) -> i64 {
+    let sb = StrBuf.new()
+    sb.push_str(a)
+    sb.push_str(".")
+    sb.push_str(b_s)
+    hash_str(sb.to_str())
+}
+
+pub fn gl_prim_size(ty: str) -> i64 {
+    if str.eq(ty, "u8") == 1 || str.eq(ty, "i8") == 1 || str.eq(ty, "bool") == 1 { return 1 }
+    if str.eq(ty, "u16") == 1 || str.eq(ty, "i16") == 1 { return 2 }
+    if str.eq(ty, "u32") == 1 || str.eq(ty, "i32") == 1 || str.eq(ty, "f32") == 1 { return 4 }
+    if str.eq(ty, "u8x16") == 1 || str.eq(ty, "i32x4") == 1 { return 16 }
+    if str.eq(ty, "u8x32") == 1 || str.eq(ty, "m8x32") == 1 || str.eq(ty, "i32x8") == 1 || str.eq(ty, "i64x4") == 1 || str.eq(ty, "f64x4") == 1 { return 32 }
+    8
+}
+
+pub fn gl_type_size(c: GLowerCtx, ty: str) -> i64 {
+    let h = hash_str(ty)
+    let si = c.struct_idx.get_or(h, -1)
+    if si >= 0 { return c.struct_size[si] }
+    gl_prim_size(ty)
+}
+
+pub fn gl_type_align(c: GLowerCtx, ty: str) -> i64 {
+    let h = hash_str(ty)
+    let si = c.struct_idx.get_or(h, -1)
+    if si >= 0 { return c.struct_align[si] }
+    let sz = gl_prim_size(ty)
+    if sz > 16 { return 32 }
+    sz
+}
+
+pub fn gl_eval_const(c: GLowerCtx, nid: i64) -> i64 {
+    let k = c.p.kind[nid]
+    if k == 40 || k == 43 || k == 44 { return c.p.ival[nid] }
+    if k == 56 { return gl_type_size(c, c.p.sval[nid]) }
+    if k == 57 { return gl_type_align(c, c.p.sval[nid]) }
+    if k == 45 { return c.const_vals.get_or(hash_str(c.p.sval[nid]), 0) }
+    if k == 47 && c.p.ival[nid] == 51 { return 0 - gl_eval_const(c, c.p.a[nid]) }
+    if k == 46 {
+        let lv = gl_eval_const(c, c.p.a[nid])
+        let rv = gl_eval_const(c, c.p.b[nid])
+        let op = c.p.ival[nid]
+        if op == 50 { return lv + rv }
+        if op == 51 { return lv - rv }
+        if op == 52 { return lv * rv }
+        if op == 53 && rv != 0 { return lv / rv }
+    }
+    0
+}
+
+pub fn gl_register_items(c: GLowerCtx, root: i64) -> i64 {
+    let st = c.p.c_start[root]
+    let ln = c.p.c_len[root]
+    // Pass 1: structs & enums
+    var i: i64 = 0
+    while i < ln {
+        let it = c.p.children[st + i]
+        let k = c.p.kind[it]
+        if k == 4 {
+            // Struct layout computation (C-ABI or @packed)
+            let sname = c.p.sval[it]
+            let is_packed = c.p.ival[it] & 1
+            let fst = c.p.c_start[it]
+            let fln = c.p.c_len[it]
+            var off: i64 = 0
+            var max_al: i64 = 1
+            var fi: i64 = 0
+            while fi < fln {
+                let fnid = c.p.children[fst + fi]
+                let fname = c.p.sval[fnid]
+                let fty = c.p.ty[fnid]
+                let fsz = gl_type_size(c, fty)
+                var fal: i64 = gl_type_align(c, fty)
+                if is_packed == 1 { fal = 1 }
+                if fal > max_al { max_al = fal }
+                if fal > 1 {
+                    let rem = off % fal
+                    if rem != 0 { off = off + (fal - rem) }
+                }
+                let fk = gl_key2(sname, fname)
+                c.field_off.insert(fk, off)
+                var fkind: i64 = 8
+                if str.eq(fty, "u8") == 1 || str.eq(fty, "bool") == 1 { fkind = 1 }
+                else if str.eq(fty, "i8") == 1 { fkind = 2 }
+                else if str.eq(fty, "u16") == 1 { fkind = 3 }
+                else if str.eq(fty, "i16") == 1 { fkind = 4 }
+                else if str.eq(fty, "u32") == 1 { fkind = 5 }
+                else if str.eq(fty, "i32") == 1 { fkind = 6 }
+                else if str.eq(fty, "f32") == 1 { fkind = 7 }
+                else if str.eq(fty, "f64") == 1 { fkind = 9 }
+                c.field_size.insert(fk, fkind)
+                c.field_tag.insert(fk, grace_type_tag(fty))
+                let fti = c.tname_pool.len()
+                c.tname_pool.push(fty)
+                c.field_tname.insert(fk, fti + 1)
+                off = off + fsz
+                fi += 1
+            }
+            if is_packed == 0 && max_al > 1 {
+                let rem = off % max_al
+                if rem != 0 { off = off + (max_al - rem) }
+            }
+            let idx = c.struct_size.len()
+            c.struct_idx.insert(hash_str(sname), idx)
+            c.struct_size.push(off)
+            c.struct_align.push(max_al)
+            c.struct_packed.push(is_packed)
+        } else if k == 5 {
+            let ename = c.p.sval[it]
+            c.enum_names.insert(hash_str(ename), 1)
+            let vst = c.p.c_start[it]
+            let vln = c.p.c_len[it]
+            var vi: i64 = 0
+            while vi < vln {
+                let vn = c.p.children[vst + vi]
+                let vname = c.p.sval[vn]
+                let vtag = c.p.ival[vn]
+                let varity = c.p.a[vn]
+                c.var_tag.insert(gl_key2(ename, vname), vtag)
+                c.var_arity.insert(gl_key2(ename, vname), varity)
+                c.var_tag.insert(hash_str(vname), vtag)
+                c.var_arity.insert(hash_str(vname), varity)
+                vi += 1
+            }
+        }
+        i += 1
+    }
+    // Pass 2: consts, statics, functions, impl methods
+    i = 0
+    while i < ln {
+        let it = c.p.children[st + i]
+        let k = c.p.kind[it]
+        if k == 2 {
+            let cname = c.p.sval[it]
+            let ch = hash_str(cname)
+            let vn = c.p.a[it]
+            if c.p.kind[vn] == 42 {
+                c.const_is_str.insert(ch, 1)
+                let idx = c.const_strs.len()
+                c.const_strs.push(unescape_str(c.p.sval[vn]))
+                c.const_vals.insert(ch, idx)
+            } else {
+                c.const_vals.insert(ch, gl_eval_const(c, vn))
+            }
+        } else if k == 3 {
+            let gname = c.p.sval[it]
+            let gty = c.p.ty[it]
+            let gh = hash_str(gname)
+            if c.glob_tags.get_or(gh, 0) == 0 {
+                c.glob_tags.insert(gh, grace_type_tag(gty) + 1)
+                let init_v = gl_eval_const(c, c.p.a[it])
+                let gsym = StrBuf.new()
+                gsym.push_str("gr_g_")
+                gsym.push_str(gname)
+                gb_global_i64(c.b, gsym.to_str(), init_v)
+            }
+        } else if k == 7 {
+            let fname = c.p.sval[it]
+            let fh = hash_str(fname)
+            let rty = c.p.ty[it]
+            c.fn_ret_tag.insert(fh, grace_type_tag(rty))
+            c.fn_is_throws.insert(fh, c.p.b[it])
+            c.fn_nparams.insert(fh, c.p.c_len[it])
+            let rti = c.tname_pool.len(); c.tname_pool.push(rty); c.fn_rname_idx.insert(fh, rti + 1)
+            if str.starts_with(rty, "ref ") == 1 || str.starts_with(rty, "&") == 1 { c.fn_ret_ref.insert(fh, 1) }
+            var rmask: i64 = 0
+            let fpst = c.p.c_start[it]
+            let fpln = c.p.c_len[it]
+            var fpi: i64 = 0
+            while fpi < fpln {
+                let fpn = c.p.children[fpst + fpi]
+                let fpf = c.p.ival[fpn]
+                let fpt = c.p.ty[fpn]
+                if (fpf & 1) != 0 || (fpf & 4) != 0 || str.starts_with(fpt, "ref ") == 1 || str.starts_with(fpt, "&") == 1 {
+                    rmask = rmask | (1 << fpi)
+                }
+                fpi += 1
+            }
+            if rmask != 0 { c.fn_param_ref.insert(fh, rmask) }
+        } else if k == 6 {
+            let owner = c.p.sval[it]
+            let mst = c.p.c_start[it]
+            let mln = c.p.c_len[it]
+            var mi: i64 = 0
+            while mi < mln {
+                let mn = c.p.children[mst + mi]
+                let sb = StrBuf.new()
+                sb.push_str(owner)
+                sb.push_str("__")
+                sb.push_str(c.p.sval[mn])
+                let fh = hash_str(sb.to_str())
+                let rty = c.p.ty[mn]
+                c.fn_ret_tag.insert(fh, grace_type_tag(rty))
+                c.fn_is_throws.insert(fh, c.p.b[mn])
+                let rti = c.tname_pool.len(); c.tname_pool.push(rty); c.fn_rname_idx.insert(fh, rti + 1)
+                mi += 1
+            }
+        }
+        i += 1
+    }
+    0
+}
+
+pub fn gl_find_local(c: GLowerCtx, name: str) -> i64 {
+    var i: i64 = c.loc_len - 1
+    while i >= 0 {
+        if str.eq(c.loc_names[i], name) == 1 { return i }
+        i -= 1
+    }
+    -1
+}
+
+pub fn gl_push_local_ex(c: GLowerCtx, name: str, ptr_reg: str, tag: i64, tname: str, is_ref: i64) -> i64 {
+    if c.loc_len < c.loc_names.len() {
+        c.loc_names[c.loc_len] = name
+        c.loc_ptrs[c.loc_len] = ptr_reg
+        c.loc_tags[c.loc_len] = tag
+        c.loc_tnames[c.loc_len] = tname
+        c.loc_is_ref[c.loc_len] = is_ref
+    } else {
+        c.loc_names.push(name)
+        c.loc_ptrs.push(ptr_reg)
+        c.loc_tags.push(tag)
+        c.loc_tnames.push(tname)
+        c.loc_is_ref.push(is_ref)
+    }
+    c.loc_len = c.loc_len + 1
+    0
+}
+pub fn gl_push_local(c: GLowerCtx, name: str, ptr_reg: str, tag: i64, tname: str) -> i64 {
+    gl_push_local_ex(c, name, ptr_reg, tag, tname, 0)
+}
+pub fn gl_tuple_elem_ty(tt: str, idx: i64) -> str {
+    if str.starts_with(tt, "tuple:") == 0 { return "i64" }
+    let n = str.len(tt)
+    var pos: i64 = 6
+    var cur: i64 = 0
+    var st: i64 = 6
+    while pos <= n {
+        if pos == n || str.byte_at(tt, pos) == 44 {
+            if cur == idx { return str.slice(tt, st, pos) }
+            cur += 1
+            st = pos + 1
+        }
+        pos += 1
+    }
+    "i64"
+}
+pub fn gl_emit_lvalue_addr(c: GLowerCtx, nid: i64) -> str {
+    let k = c.p.kind[nid]
+    if k == 45 {
+        let vname = c.p.sval[nid]
+        let li = gl_find_local(c, vname)
+        if li >= 0 {
+            if c.loc_is_ref[li] == 1 { return gb_load(c.b, "i64", c.loc_ptrs[li]) }
+            return gb_ptrtoint(c.b, c.loc_ptrs[li])
+        }
+        let gsb = StrBuf.new(); gsb.push_str("@gr_g_"); gsb.push_str(vname)
+        return gb_ptrtoint(c.b, gsb.to_str())
+    }
+    if k == 49 {
+        let obj_v = gl_emit_expr(c, c.p.a[nid])
+        let tname = c.last_tname
+        let fname = c.p.sval[nid]
+        let off = c.field_off.get_or(gl_key2(tname, fname), 0)
+        let base = gb_inttoptr(c.b, obj_v)
+        let fp = gb_gep(c.b, "i8", base, str.from_i64(off))
+        return gb_ptrtoint(c.b, fp)
+    }
+    if k == 50 {
+        let obj_v = gl_emit_expr(c, c.p.a[nid])
+        let idx_v = gl_emit_expr(c, c.p.b[nid])
+        let vp = gb_inttoptr(c.b, obj_v)
+        let data_p = gb_load(c.b, "ptr", vp)
+        let ep = gb_gep(c.b, "i64", data_p, idx_v)
+        return gb_ptrtoint(c.b, ep)
+    }
+    if k == 48 {
+        let callee = c.p.a[nid]
+        if c.p.ival[nid] == 0 && c.p.kind[callee] == 45 {
+            let cname = c.p.sval[callee]
+            let fh = hash_str(cname)
+            if c.fn_ret_ref.get_or(fh, 0) == 1 {
+                let rmask = c.fn_param_ref.get_or(fh, 0)
+                let ast = c.p.c_start[nid]
+                let aln = c.p.c_len[nid]
+                let asb = StrBuf.new()
+                var ai: i64 = 0
+                while ai < aln {
+                    if ai > 0 { asb.push_str(", ") }
+                    var av: str = "0"
+                    if (rmask & (1 << ai)) != 0 { av = gl_emit_lvalue_addr(c, c.p.children[ast + ai]) }
+                    else { av = gl_emit_expr(c, c.p.children[ast + ai]) }
+                    asb.push_str("i64 "); asb.push_str(av)
+                    ai += 1
+                }
+                let fsb = StrBuf.new(); fsb.push_str("gr_u_"); fsb.push_str(cname)
+                return gb_call(c.b, "i64", fsb.to_str(), asb.to_str())
+            }
+        }
+    }
+    let v = gl_emit_expr(c, nid)
+    let tmp = gb_alloca(c.b, "i64")
+    gb_store(c.b, "i64", v, tmp)
+    gb_ptrtoint(c.b, tmp)
+}
+pub fn gl_push_loop(c: GLowerCtx, bl: str, cl: str) -> i64 {
+    if c.loop_len < c.break_lbls.len() {
+        c.break_lbls[c.loop_len] = bl
+        c.cont_lbls[c.loop_len] = cl
+        c.loop_defer_depth[c.loop_len] = c.block_depth
+    } else {
+        c.break_lbls.push(bl)
+        c.cont_lbls.push(cl)
+        c.loop_defer_depth.push(c.block_depth)
+    }
+    c.loop_len = c.loop_len + 1
+    0
+}
+
+pub fn gl_push_defer(c: GLowerCtx, nid: i64, is_err: i64) -> i64 {
+    if c.defer_len < c.defer_nodes.len() {
+        c.defer_nodes[c.defer_len] = nid
+        c.defer_is_err[c.defer_len] = is_err
+        c.defer_depth[c.defer_len] = c.block_depth
+    } else {
+        c.defer_nodes.push(nid)
+        c.defer_is_err.push(is_err)
+        c.defer_depth.push(c.block_depth)
+    }
+    c.defer_len = c.defer_len + 1
+    0
+}
+
+pub fn gl_run_defers(c: GLowerCtx, min_depth: i64, is_err: i64, pop_them: i64) -> i64 {
+    var i: i64 = c.defer_len - 1
+    var new_len: i64 = c.defer_len
+    while i >= 0 {
+        if c.defer_depth[i] < min_depth { break }
+        let dn = c.defer_nodes[i]
+        let de = c.defer_is_err[i]
+        if pop_them == 1 { new_len = i }
+        if de == 0 || is_err == 1 {
+            let saved_dlen = c.defer_len
+            c.defer_len = i
+            gl_emit_stmt(c, dn)
+            c.defer_len = saved_dlen
+        }
+        i = i - 1
+    }
+    if pop_them == 1 { c.defer_len = new_len }
+    0
+}
+
+pub fn gl_scan_free_vars(c: GLowerCtx, nid: i64, bound: HashMap, seen: HashMap, c_names: Vec, c_slots: Vec, c_tags: Vec, c_tnames: Vec) -> i64 {
+    if nid <= 0 || nid >= c.p.kind.len() { return 0 }
+    let k = c.p.kind[nid]
+    if k == 40 || k == 41 || k == 43 || k == 44 || k == 30 || k == 31 { return 0 }
+    if k == 42 {
+        // Scan $ident interpolations inside string literal for free captured vars
+        let raw = c.p.sval[nid]
+        let rn = str.len(raw)
+        var ri: i64 = 0
+        while ri < rn {
+            if str.byte_at(raw, ri) == 36 && ri + 1 < rn {
+                var st: i64 = ri + 1
+                var braced: i64 = 0
+                if str.byte_at(raw, st) == 123 { st += 1; braced = 1 }
+                var en: i64 = st
+                while en < rn {
+                    let ch = str.byte_at(raw, en)
+                    if (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || (ch >= 48 && ch <= 57) || ch == 95 { en += 1 }
+                    else { break }
+                }
+                if en > st {
+                    let vname = str.slice(raw, st, en)
+                    let vh = hash_str(vname)
+                    if bound.get_or(vh, 0) == 0 && seen.get_or(vh, 0) == 0 {
+                        let li = gl_find_local(c, vname)
+                        if li >= 0 {
+                            seen.insert(vh, 1)
+                            c_names.push(vname)
+                            c_slots.push(c.loc_ptrs[li])
+                            c_tags.push(c.loc_tags[li])
+                            c_tnames.push(c.loc_tnames[li])
+                        }
+                    }
+                }
+                ri = en
+                continue
+            }
+            ri += 1
+        }
+        return 0
+    }
+    if k == 45 {
+        let vname = c.p.sval[nid]
+        let vh = hash_str(vname)
+        if bound.get_or(vh, 0) == 0 && seen.get_or(vh, 0) == 0 {
+            let li = gl_find_local(c, vname)
+            if li >= 0 {
+                seen.insert(vh, 1)
+                c_names.push(vname)
+                c_slots.push(c.loc_ptrs[li])
+                c_tags.push(c.loc_tags[li])
+                c_tnames.push(c.loc_tnames[li])
+            }
+        }
+        return 0
+    }
+    if k == 21 || k == 22 {
+        gl_scan_free_vars(c, c.p.a[nid], bound, seen, c_names, c_slots, c_tags, c_tnames)
+        bound.insert(hash_str(c.p.sval[nid]), 1)
+        return 0
+    }
+    if k == 26 {
+        // FOR loop: a=start/coll, b=end, c=body, sval=iter var
+        gl_scan_free_vars(c, c.p.a[nid], bound, seen, c_names, c_slots, c_tags, c_tnames)
+        gl_scan_free_vars(c, c.p.b[nid], bound, seen, c_names, c_slots, c_tags, c_tnames)
+        bound.insert(hash_str(c.p.sval[nid]), 1)
+        gl_scan_free_vars(c, c.p.c[nid], bound, seen, c_names, c_slots, c_tags, c_tnames)
+        return 0
+    }
+    if k == 65 {
+        let pst = c.p.c_start[nid]
+        let pln = c.p.c_len[nid]
+        var pi: i64 = 0
+        while pi < pln {
+            bound.insert(hash_str(c.p.sval[c.p.children[pst + pi]]), 1)
+            pi += 1
+        }
+        gl_scan_free_vars(c, c.p.a[nid], bound, seen, c_names, c_slots, c_tags, c_tnames)
+        return 0
+    }
+    // Only recurse into a/b/c for kinds where those fields are child node IDs
+    if k == 23 || k == 24 || k == 25 || k == 27 || k == 28 || k == 29 || k == 32 || k == 33 || k == 35 || k == 36 || k == 46 || k == 47 || k == 48 || k == 49 || k == 50 || k == 53 || k == 54 || k == 55 || k == 63 || k == 66 || k == 68 {
+        if c.p.a[nid] > 0 && c.p.a[nid] != nid { gl_scan_free_vars(c, c.p.a[nid], bound, seen, c_names, c_slots, c_tags, c_tnames) }
+    }
+    if k == 23 || k == 24 || k == 25 || k == 32 || k == 46 || k == 50 || k == 55 || k == 63 {
+        if c.p.b[nid] > 0 && c.p.b[nid] != nid { gl_scan_free_vars(c, c.p.b[nid], bound, seen, c_names, c_slots, c_tags, c_tnames) }
+    }
+    if k == 24 || k == 63 {
+        if c.p.c[nid] > 0 && c.p.c[nid] != nid { gl_scan_free_vars(c, c.p.c[nid], bound, seen, c_names, c_slots, c_tags, c_tnames) }
+    }
+    let st = c.p.c_start[nid]
+    let ln = c.p.c_len[nid]
+    var i: i64 = 0
+    while i < ln {
+        let ch = c.p.children[st + i]
+        if ch > 0 && ch != nid {
+            gl_scan_free_vars(c, ch, bound, seen, c_names, c_slots, c_tags, c_tnames)
+        }
+        i += 1
+    }
+    0
+}
+
+pub fn gl_emit_queued_closures(c: GLowerCtx) -> i64 {
+    var ci: i64 = 0
+    while ci < c.clos_nodes.len() {
+        let cid = c.clos_nodes[ci]
+        let cname = c.clos_names[ci]
+        let ttarget = c.clos_thunks[ci]
+        if cid < 0 {
+            // Thunk wrapping a named top-level function
+            let np = c.clos_thunk_np[ci]
+            let psb = StrBuf.new()
+            psb.push_str("ptr %_env")
+            let asb = StrBuf.new()
+            var pi: i64 = 0
+            while pi < np {
+                psb.push_str(", i64 %arg_"); psb.push_i64(pi)
+                if pi > 0 { asb.push_str(", ") }
+                asb.push_str("i64 %arg_"); asb.push_i64(pi)
+                pi += 1
+            }
+            gb_fn_begin(c.b, "internal", "i64", cname, psb.to_str(), "")
+            let rv = gb_call(c.b, "i64", ttarget, asb.to_str())
+            gb_ret(c.b, "i64", rv)
+            gb_fn_end(c.b, "i64")
+            ci += 1
+            continue
+        }
+        let pst = c.p.c_start[cid]
+        let pln = c.p.c_len[cid]
+        let psb = StrBuf.new()
+        psb.push_str("ptr %_env")
+        var pi: i64 = 0
+        while pi < pln {
+            psb.push_str(", i64 %arg_"); psb.push_i64(pi)
+            pi += 1
+        }
+        gb_fn_begin(c.b, "internal", "i64", cname, psb.to_str(), "")
+        c.loc_len = 0
+        c.loop_len = 0
+        c.defer_len = 0
+        c.block_depth = 0
+        c.cur_fn_ret_ref = 0
+        // Unpack captured outer locals from %_env
+        let cap_st = c.clos_cap_st[ci]
+        let cap_ln = c.clos_cap_ln[ci]
+        var ki: i64 = 0
+        while ki < cap_ln {
+            let cap_gep = gb_gep(c.b, "i8", "%_env", str.from_i64(ki * 8))
+            let cap_val = gb_load(c.b, "i64", cap_gep)
+            let cap_slot = gb_alloca(c.b, "i64")
+            gb_store(c.b, "i64", cap_val, cap_slot)
+            gl_push_local(c, c.clos_cap_names[cap_st + ki], cap_slot, c.clos_cap_tags[cap_st + ki], c.clos_cap_tnames[cap_st + ki])
+            ki += 1
+        }
+        pi = 0
+        while pi < pln {
+            let pn = c.p.children[pst + pi]
+            let pname = c.p.sval[pn]
+            var pty: str = c.p.ty[pn]
+            var ptag: i64 = grace_type_tag(pty)
+            if ptag == 0 && (str.eq(pname, "req") == 1 || str.eq(pname, "request") == 1) {
+                ptag = 34; pty = "Request"
+            }
+            let slot = gb_alloca(c.b, "i64")
+            let areg = StrBuf.new(); areg.push_str("%arg_"); areg.push_i64(pi)
+            gb_store(c.b, "i64", areg.to_str(), slot)
+            gl_push_local(c, pname, slot, ptag, pty)
+            pi += 1
+        }
+        let cbody = c.p.a[cid]
+        let rv = gl_emit_expr(c, cbody)
+        if c.b.in_term == 0 {
+            gl_run_defers(c, 0, 0, 1)
+            gb_ret(c.b, "i64", rv)
+        }
+        gb_fn_end(c.b, "i64")
+        ci += 1
+    }
+    c.clos_nodes = Vec.with_capacity(8)
+    c.clos_names = Vec.with_capacity(8)
+    c.clos_thunks = Vec.with_capacity(8)
+    c.clos_thunk_np = Vec.with_capacity(8)
+    c.clos_cap_st = Vec.with_capacity(8)
+    c.clos_cap_ln = Vec.with_capacity(8)
+    c.clos_cap_names = Vec.with_capacity(16)
+    c.clos_cap_tags = Vec.with_capacity(16)
+    c.clos_cap_tnames = Vec.with_capacity(16)
+    0
+}
+
+pub fn gl_emit_fn(c: GLowerCtx, fid: i64, override_name: str) -> i64 {
+    let owner = c.p.op[fid]
+    var fname: str = override_name
+    if str.len(fname) == 0 {
+        if str.len(owner) > 0 {
+            let sb = StrBuf.new()
+            sb.push_str("gr_u_")
+            sb.push_str(owner)
+            sb.push_str("__")
+            sb.push_str(c.p.sval[fid])
+            fname = sb.to_str()
+        } else {
+            let sb = StrBuf.new()
+            sb.push_str("gr_u_")
+            sb.push_str(c.p.sval[fid])
+            fname = sb.to_str()
+        }
+    }
+    let af = c.p.ival[fid]
+    var attrs: str = ""
+    if (af & 2) != 0 { attrs = "inlinehint" }
+    else if (af & 4) != 0 { attrs = "cold" }
+    else if (af & 8) != 0 { attrs = "hot" }
+
+    let pst = c.p.c_start[fid]
+    let pln = c.p.c_len[fid]
+    let psb = StrBuf.new()
+    var pi: i64 = 0
+    while pi < pln {
+        if pi > 0 { psb.push_str(", ") }
+        psb.push_str("i64 %arg_")
+        psb.push_i64(pi)
+        pi += 1
+    }
+
+    c.loc_len = 0
+    c.cur_fn_throws = c.p.b[fid]
+    c.cur_fn_name = c.p.sval[fid]
+    c.cur_fn_param_slots = Vec.with_capacity(16)
+    let frty = c.p.ty[fid]
+    c.cur_fn_ret_ref = 0
+    if str.starts_with(frty, "ref ") == 1 || str.starts_with(frty, "&") == 1 { c.cur_fn_ret_ref = 1 }
+
+    gb_fn_begin(c.b, "internal", "i64", fname, psb.to_str(), attrs)
+    pi = 0
+    while pi < pln {
+        let pn = c.p.children[pst + pi]
+        let pname = c.p.sval[pn]
+        let pty = c.p.ty[pn]
+        let pflags = c.p.ival[pn]
+        var is_ref_p: i64 = 0
+        if (pflags & 1) != 0 || (pflags & 4) != 0 || str.starts_with(pty, "ref ") == 1 || str.starts_with(pty, "&") == 1 {
+            is_ref_p = 1
+        }
+        let slot = gb_alloca(c.b, "i64")
+        c.cur_fn_param_slots.push(slot)
+        let areg = StrBuf.new()
+        areg.push_str("%arg_")
+        areg.push_i64(pi)
+        gb_store(c.b, "i64", areg.to_str(), slot)
+        gl_push_local_ex(c, pname, slot, grace_type_tag(pty), pty, is_ref_p)
+        pi += 1
+    }
+    let tail_lbl = gb_lbl_name("tail_loop_", gb_next_lbl(c.b))
+    c.cur_fn_tail_lbl = tail_lbl
+    gb_br(c.b, tail_lbl)
+    gb_label(c.b, tail_lbl)
+    c.defer_len = 0
+    c.block_depth = 0
+    let body_id = c.p.a[fid]
+    let rv = gl_emit_block(c, body_id)
+    if c.b.in_term == 0 {
+        gb_ret(c.b, "i64", rv)
+    }
+    gb_fn_end(c.b, "i64")
+    if c.clos_nodes.len() > 0 { gl_emit_queued_closures(c) }
+    0
+}
+
+pub fn gl_emit_block(c: GLowerCtx, bid: i64) -> str {
+    let saved_loc = c.loc_len
+    let saved_dlen = c.defer_len
+    c.block_depth = c.block_depth + 1
+    let my_depth = c.block_depth
+    let st = c.p.c_start[bid]
+    let ln = c.p.c_len[bid]
+    var last_v: str = "0"
+    var last_tag: i64 = 0
+    var last_tname: str = "i64"
+    var i: i64 = 0
+    while i < ln {
+        if c.b.in_term == 1 { break }
+        last_v = gl_emit_stmt(c, c.p.children[st + i])
+        last_tag = c.last_tag
+        last_tname = c.last_tname
+        i += 1
+    }
+    if c.b.in_term == 0 {
+        gl_run_defers(c, my_depth, 0, 1)
+    } else {
+        c.defer_len = saved_dlen
+    }
+    c.block_depth = c.block_depth - 1
+    c.loc_len = saved_loc
+    c.last_tag = last_tag
+    c.last_tname = last_tname
+    last_v
+}
+
+pub fn gl_emit_stmt(c: GLowerCtx, sid: i64) -> str {
+    let k = c.p.kind[sid]
+    if k == 20 { return gl_emit_block(c, sid) }
+    if k == 21 || k == 22 {
+        let mode = c.p.ival[sid]
+        if mode == 2 {
+            let init_v = gl_emit_expr(c, c.p.a[sid])
+            let tt = c.last_tname
+            let base = gb_inttoptr(c.b, init_v)
+            let dst = c.p.c_start[sid]
+            let dln = c.p.c_len[sid]
+            var di: i64 = 0
+            while di < dln {
+                let dn = c.p.sval[c.p.children[dst + di]]
+                if str.eq(dn, "_") == 0 {
+                    let ep = gb_gep(c.b, "i8", base, str.from_i64(di * 8))
+                    let ev = gb_load(c.b, "i64", ep)
+                    let ety = gl_tuple_elem_ty(tt, di)
+                    let slot = gb_alloca(c.b, "i64")
+                    gb_store(c.b, "i64", ev, slot)
+                    gl_push_local(c, dn, slot, grace_type_tag(ety), ety)
+                }
+                di += 1
+            }
+            return "0"
+        }
+        if mode == 1 {
+            let vname = c.p.sval[sid]
+            let addr_v = gl_emit_lvalue_addr(c, c.p.a[sid])
+            let slot = gb_alloca(c.b, "i64")
+            gb_store(c.b, "i64", addr_v, slot)
+            gl_push_local_ex(c, vname, slot, 0, "i64", 1)
+            return "0"
+        }
+        let vname = c.p.sval[sid]
+        let ann_ty = c.p.ty[sid]
+        let init_v = gl_emit_expr(c, c.p.a[sid])
+        var vtag: i64 = c.last_tag
+        var vtname: str = c.last_tname
+        if str.len(ann_ty) > 0 {
+            vtag = grace_type_tag(ann_ty)
+            vtname = ann_ty
+        }
+        if str.eq(vname, "_") == 0 {
+            let slot = gb_alloca(c.b, "i64")
+            gb_store(c.b, "i64", init_v, slot)
+            gl_push_local(c, vname, slot, vtag, vtname)
+        }
+        return "0"
+    }
+    if k == 23 {
+        // Assignment (=, +=, -=, ...)
+        let ak = c.p.ival[sid]
+        let lhs = c.p.a[sid]
+        let rhs_v = gl_emit_expr(c, c.p.b[sid])
+        let lk = c.p.kind[lhs]
+        if lk == 45 {
+            let vname = c.p.sval[lhs]
+            let li = gl_find_local(c, vname)
+            var ptr_r: str = ""
+            if li >= 0 {
+                if c.loc_is_ref[li] == 1 {
+                    ptr_r = gb_inttoptr(c.b, gb_load(c.b, "i64", c.loc_ptrs[li]))
+                } else {
+                    ptr_r = c.loc_ptrs[li]
+                }
+            } else {
+                let gsb = StrBuf.new()
+                gsb.push_str("@gr_g_")
+                gsb.push_str(vname)
+                ptr_r = gsb.to_str()
+            }
+            let rhs_tag = c.last_tag
+            var lhs_tag: i64 = 0
+            if li >= 0 { lhs_tag = c.loc_tags[li] }
+            else {
+                let gt = c.glob_tags.get_or(hash_str(vname), 0)
+                if gt > 0 { lhs_tag = gt - 1 }
+            }
+            var new_v: str = rhs_v
+            if ak != 61 {
+                let old_v = gb_load(c.b, "i64", ptr_r)
+                if ak == 62 && (lhs_tag == 1 || rhs_tag == 1) {
+                    let lp = gb_inttoptr(c.b, old_v)
+                    let rp = gb_inttoptr(c.b, rhs_v)
+                    let csb = StrBuf.new(); csb.push_str("ptr "); csb.push_str(lp); csb.push_str(", ptr "); csb.push_str(rp)
+                    new_v = gb_call_ptr_ret(c.b, "grace_str_concat", csb.to_str())
+                } else if lhs_tag == 13 || rhs_tag == 13 {
+                    var fl: str = old_v; var fr: str = rhs_v
+                    if lhs_tag != 13 { fl = gb_sitofp(c.b, old_v) }
+                    if rhs_tag != 13 { fr = gb_sitofp(c.b, rhs_v) }
+                    if ak == 62 { new_v = gb_fbinop(c.b, "fadd", fl, fr) }
+                    else if ak == 63 { new_v = gb_fbinop(c.b, "fsub", fl, fr) }
+                    else if ak == 64 { new_v = gb_fbinop(c.b, "fmul", fl, fr) }
+                    else if ak == 65 { new_v = gb_fbinop(c.b, "fdiv", fl, fr) }
+                } else {
+                    new_v = gl_apply_compound(c, ak, old_v, rhs_v)
+                }
+            }
+            gb_store(c.b, "i64", new_v, ptr_r)
+            return "0"
+        }
+        if lk == 50 {
+            let rhs_tag = c.last_tag
+            let obj_v = gl_emit_expr(c, c.p.a[lhs])
+            let obj_tag = c.last_tag
+            let idx_v = gl_emit_expr(c, c.p.b[lhs])
+            if obj_tag == 6 {
+                let op = gb_inttoptr(c.b, obj_v); let kp = gb_inttoptr(c.b, idx_v); let vp = gb_inttoptr(c.b, rhs_v)
+                let sb = StrBuf.new(); sb.push_str("ptr "); sb.push_str(op); sb.push_str(", ptr "); sb.push_str(kp); sb.push_str(", ptr "); sb.push_str(vp)
+                gb_call(c.b, "void", "grace_dict_set", sb.to_str())
+                return "0"
+            }
+            if obj_tag == 4 {
+                let op = gb_inttoptr(c.b, obj_v); let vp = gb_inttoptr(c.b, rhs_v)
+                let sb = StrBuf.new(); sb.push_str("ptr "); sb.push_str(op); sb.push_str(", i64 "); sb.push_str(idx_v); sb.push_str(", ptr "); sb.push_str(vp)
+                gb_call(c.b, "void", "grace_strvec_set", sb.to_str())
+                return "0"
+            }
+            if obj_tag == 11 {
+                let op = gb_inttoptr(c.b, obj_v)
+                var nv: str = rhs_v
+                if ak != 61 {
+                    let gsb = StrBuf.new(); gsb.push_str("ptr "); gsb.push_str(op); gsb.push_str(", i64 "); gsb.push_str(idx_v); gsb.push_str(", i64 0")
+                    let ov = gb_call(c.b, "i64", "grace_map_get_or", gsb.to_str())
+                    nv = gl_apply_compound(c, ak, ov, rhs_v)
+                }
+                let ssb = StrBuf.new(); ssb.push_str("ptr "); ssb.push_str(op); ssb.push_str(", i64 "); ssb.push_str(idx_v); ssb.push_str(", i64 "); ssb.push_str(nv)
+                gb_call(c.b, "void", "grace_map_insert", ssb.to_str())
+                return "0"
+            }
+            if obj_tag == 5 {
+                let op = gb_inttoptr(c.b, obj_v); let kp = gb_inttoptr(c.b, idx_v)
+                var nv: str = rhs_v
+                if ak != 61 {
+                    let gsb = StrBuf.new(); gsb.push_str("ptr "); gsb.push_str(op); gsb.push_str(", ptr "); gsb.push_str(kp); gsb.push_str(", i64 0")
+                    let ov = gb_call(c.b, "i64", "grace_strmap_get_or", gsb.to_str())
+                    nv = gl_apply_compound(c, ak, ov, rhs_v)
+                }
+                let ssb = StrBuf.new(); ssb.push_str("ptr "); ssb.push_str(op); ssb.push_str(", ptr "); ssb.push_str(kp); ssb.push_str(", i64 "); ssb.push_str(nv)
+                gb_call(c.b, "void", "grace_strmap_insert", ssb.to_str())
+                return "0"
+            }
+            var nv: str = rhs_v
+            if ak != 61 {
+                let gsb = StrBuf.new()
+                gsb.push_str("i64 "); gsb.push_str(obj_v); gsb.push_str(", i64 "); gsb.push_str(idx_v)
+                var ov: str = "0"
+                if obj_tag == 3 { ov = gb_call(c.b, "i64", "gr_bytes_get", gsb.to_str()) }
+                else { ov = gb_call(c.b, "i64", "gr_vec_get", gsb.to_str()) }
+                if rhs_tag == 13 {
+                    if ak == 62 { nv = gb_fbinop(c.b, "fadd", ov, rhs_v) }
+                    else if ak == 63 { nv = gb_fbinop(c.b, "fsub", ov, rhs_v) }
+                } else {
+                    nv = gl_apply_compound(c, ak, ov, rhs_v)
+                }
+            }
+            let asb = StrBuf.new()
+            asb.push_str("i64 "); asb.push_str(obj_v); asb.push_str(", i64 "); asb.push_str(idx_v); asb.push_str(", i64 "); asb.push_str(nv)
+            if obj_tag == 3 { gb_call(c.b, "void", "gr_bytes_set", asb.to_str()) }
+            else { gb_call(c.b, "void", "gr_vec_set", asb.to_str()) }
+            return "0"
+        }
+        if lk == 49 {
+            // obj.field = / += / |= rhs
+            let obj_v = gl_emit_expr(c, c.p.a[lhs])
+            let tname = c.last_tname
+            let fname = c.p.sval[lhs]
+            let off = c.field_off.get_or(gl_key2(tname, fname), 0)
+            let fk = c.field_size.get_or(gl_key2(tname, fname), 8)
+            let base = gb_inttoptr(c.b, obj_v)
+            let fp = gb_gep(c.b, "i8", base, str.from_i64(off))
+            var nv: str = rhs_v
+            if ak != 61 {
+                var ov: str = "0"
+                if fk == 1 { ov = gb_zext(c.b, "i8", gb_load(c.b, "i8", fp), "i64") }
+                else if fk == 2 { ov = gb_sext(c.b, "i8", gb_load(c.b, "i8", fp), "i64") }
+                else if fk == 3 { ov = gb_zext(c.b, "i16", gb_load(c.b, "i16", fp), "i64") }
+                else if fk == 4 { ov = gb_sext(c.b, "i16", gb_load(c.b, "i16", fp), "i64") }
+                else if fk == 5 { ov = gb_zext(c.b, "i32", gb_load(c.b, "i32", fp), "i64") }
+                else if fk == 6 { ov = gb_sext(c.b, "i32", gb_load(c.b, "i32", fp), "i64") }
+                else if fk == 7 { ov = gb_f32_to_f64(c.b, gb_load(c.b, "float", fp)) }
+                else { ov = gb_load(c.b, "i64", fp) }
+                if fk == 7 || fk == 9 {
+                    if ak == 62 { nv = gb_fbinop(c.b, "fadd", ov, rhs_v) }
+                    else if ak == 63 { nv = gb_fbinop(c.b, "fsub", ov, rhs_v) }
+                    else if ak == 64 { nv = gb_fbinop(c.b, "fmul", ov, rhs_v) }
+                    else if ak == 65 { nv = gb_fbinop(c.b, "fdiv", ov, rhs_v) }
+                } else {
+                    nv = gl_apply_compound(c, ak, ov, rhs_v)
+                }
+            }
+            if fk == 1 || fk == 2 { gb_store(c.b, "i8", gb_trunc(c.b, "i64", nv, "i8"), fp) }
+            else if fk == 3 || fk == 4 { gb_store(c.b, "i16", gb_trunc(c.b, "i64", nv, "i16"), fp) }
+            else if fk == 5 || fk == 6 { gb_store(c.b, "i32", gb_trunc(c.b, "i64", nv, "i32"), fp) }
+            else if fk == 7 { gb_store(c.b, "float", gb_f64_to_f32(c.b, nv), fp) }
+            else { gb_store(c.b, "i64", nv, fp) }
+            return "0"
+        }
+        return "0"
+    }
+    if k == 24 { return gl_emit_if(c, sid) }
+    if k == 25 {
+        let l_cond = gb_lbl_name("wcond_", gb_next_lbl(c.b))
+        let l_body = gb_lbl_name("wbody_", gb_next_lbl(c.b))
+        let l_end = gb_lbl_name("wend_", gb_next_lbl(c.b))
+        gl_push_loop(c, l_end, l_cond)
+        gb_br(c.b, l_cond)
+        gb_label(c.b, l_cond)
+        let cv = gl_emit_expr(c, c.p.a[sid])
+        gb_cbr(c.b, cv, l_body, l_end)
+        gb_label(c.b, l_body)
+        gl_emit_block(c, c.p.b[sid])
+        gb_br(c.b, l_cond)
+        gb_label(c.b, l_end)
+        c.loop_len = c.loop_len - 1
+        return "0"
+    }
+    if k == 26 {
+        // for vname in start..end { body } OR for item in coll { body }
+        let vname = c.p.sval[sid]
+        let incl = c.p.ival[sid]
+        if c.p.b[sid] == 0 {
+            let coll_v = gl_emit_expr(c, c.p.a[sid])
+            let coll_tag = c.last_tag
+            let coll_tn = c.last_tname
+            let coll_p = gb_inttoptr(c.b, coll_v)
+            var clen: str = "0"
+            if coll_tag == 1 { clen = gb_call(c.b, "i64", "grace_str_len", str.concat("ptr ", coll_p)) }
+            else if coll_tag == 3 { clen = gb_call(c.b, "i64", "grace_bytes_len", str.concat("ptr ", coll_p)) }
+            else if coll_tag == 4 { clen = gb_call(c.b, "i64", "grace_strvec_len", str.concat("ptr ", coll_p)) }
+            else { clen = gb_call(c.b, "i64", "grace_vec_len", str.concat("ptr ", coll_p)) }
+            var ety: str = "i64"
+            if coll_tag == 4 { ety = "str" }
+            else if str.starts_with(coll_tn, "Vec[") == 1 && str.len(coll_tn) > 5 {
+                ety = str.slice(coll_tn, 4, str.len(coll_tn) - 1)
+            }
+            let saved_loc = c.loc_len
+            let iv_slot = gb_alloca(c.b, "i64")
+            let it_slot = gb_alloca(c.b, "i64")
+            gb_store(c.b, "i64", "0", iv_slot)
+            gl_push_local(c, vname, it_slot, grace_type_tag(ety), ety)
+            let l_cond = gb_lbl_name("fcc_", gb_next_lbl(c.b))
+            let l_body = gb_lbl_name("fcb_", gb_next_lbl(c.b))
+            let l_step = gb_lbl_name("fcs_", gb_next_lbl(c.b))
+            let l_end = gb_lbl_name("fce_", gb_next_lbl(c.b))
+            gl_push_loop(c, l_end, l_step)
+            gb_br(c.b, l_cond); gb_label(c.b, l_cond)
+            let cur = gb_load(c.b, "i64", iv_slot)
+            let cmp = gb_icmp(c.b, "slt", "i64", cur, clen)
+            gb_cbr(c.b, cmp, l_body, l_end)
+            gb_label(c.b, l_body)
+            var elem_v: str = "0"
+            if coll_tag == 1 {
+                let gsb = StrBuf.new(); gsb.push_str("ptr "); gsb.push_str(coll_p); gsb.push_str(", i64 "); gsb.push_str(cur)
+                elem_v = gb_call(c.b, "i64", "grace_str_byte_at", gsb.to_str())
+            } else if coll_tag == 3 {
+                let gsb = StrBuf.new(); gsb.push_str("i64 "); gsb.push_str(coll_v); gsb.push_str(", i64 "); gsb.push_str(cur)
+                elem_v = gb_call(c.b, "i64", "gr_bytes_get", gsb.to_str())
+            } else if coll_tag == 4 {
+                let gsb = StrBuf.new(); gsb.push_str("ptr "); gsb.push_str(coll_p); gsb.push_str(", i64 "); gsb.push_str(cur)
+                elem_v = gb_call_ptr_ret(c.b, "grace_strvec_get", gsb.to_str())
+            } else {
+                let gsb = StrBuf.new(); gsb.push_str("i64 "); gsb.push_str(coll_v); gsb.push_str(", i64 "); gsb.push_str(cur)
+                elem_v = gb_call(c.b, "i64", "gr_vec_get", gsb.to_str())
+            }
+            gb_store(c.b, "i64", elem_v, it_slot)
+            gl_emit_block(c, c.p.c[sid])
+            gb_br(c.b, l_step); gb_label(c.b, l_step)
+            let cur2 = gb_load(c.b, "i64", iv_slot)
+            gb_store(c.b, "i64", gb_binop(c.b, "add nsw", "i64", cur2, "1"), iv_slot)
+            gb_br(c.b, l_cond); gb_label(c.b, l_end)
+            c.loop_len = c.loop_len - 1
+            c.loc_len = saved_loc
+            return "0"
+        }
+        let sv = gl_emit_expr(c, c.p.a[sid])
+        let ev = gl_emit_expr(c, c.p.b[sid])
+        let saved_loc = c.loc_len
+        let iv_slot = gb_alloca(c.b, "i64")
+        gb_store(c.b, "i64", sv, iv_slot)
+        gl_push_local(c, vname, iv_slot, 0, "i64")
+        let l_cond = gb_lbl_name("fcond_", gb_next_lbl(c.b))
+        let l_body = gb_lbl_name("fbody_", gb_next_lbl(c.b))
+        let l_step = gb_lbl_name("fstep_", gb_next_lbl(c.b))
+        let l_end = gb_lbl_name("fend_", gb_next_lbl(c.b))
+        gl_push_loop(c, l_end, l_step)
+        gb_br(c.b, l_cond)
+        gb_label(c.b, l_cond)
+        let cur = gb_load(c.b, "i64", iv_slot)
+        var pred: str = "slt"
+        if incl == 1 { pred = "sle" }
+        let cmp = gb_icmp(c.b, pred, "i64", cur, ev)
+        gb_cbr(c.b, cmp, l_body, l_end)
+        gb_label(c.b, l_body)
+        gl_emit_block(c, c.p.c[sid])
+        gb_br(c.b, l_step)
+        gb_label(c.b, l_step)
+        let cur2 = gb_load(c.b, "i64", iv_slot)
+        let nxt = gb_binop(c.b, "add nsw", "i64", cur2, "1")
+        gb_store(c.b, "i64", nxt, iv_slot)
+        gb_br(c.b, l_cond)
+        gb_label(c.b, l_end)
+        c.loop_len = c.loop_len - 1
+        c.loc_len = saved_loc
+        return "0"
+    }
+    if k == 27 {
+        let l_body = gb_lbl_name("lbody_", gb_next_lbl(c.b))
+        let l_end = gb_lbl_name("lend_", gb_next_lbl(c.b))
+        gl_push_loop(c, l_end, l_body)
+        gb_br(c.b, l_body)
+        gb_label(c.b, l_body)
+        gl_emit_block(c, c.p.a[sid])
+        gb_br(c.b, l_body)
+        gb_label(c.b, l_end)
+        c.loop_len = c.loop_len - 1
+        return "0"
+    }
+    if k == 28 {
+        var rv: str = "0"
+        if c.p.a[sid] > 0 { rv = gl_emit_expr(c, c.p.a[sid]) }
+        gl_run_defers(c, 1, 0, 0)
+        gb_ret(c.b, "i64", rv)
+        return "0"
+    }
+    if k == 29 {
+        let ce = c.p.a[sid]
+        let callee_n = c.p.a[ce]
+        let cname = c.p.sval[callee_n]
+        let ast = c.p.c_start[ce]
+        let aln = c.p.c_len[ce]
+        if str.eq(cname, c.cur_fn_name) == 1 && aln == c.cur_fn_param_slots.len() {
+            let tmp_vals = Vec.with_capacity(aln)
+            var ai: i64 = 0
+            while ai < aln {
+                tmp_vals.push(gl_emit_expr(c, c.p.children[ast + ai]))
+                ai += 1
+            }
+            ai = 0
+            while ai < aln {
+                gb_store(c.b, "i64", tmp_vals[ai], c.cur_fn_param_slots[ai])
+                ai += 1
+            }
+            gb_br(c.b, c.cur_fn_tail_lbl)
+            return "0"
+        }
+        let asb = StrBuf.new()
+        var ai: i64 = 0
+        while ai < aln {
+            if ai > 0 { asb.push_str(", ") }
+            let av = gl_emit_expr(c, c.p.children[ast + ai])
+            asb.push_str("i64 ")
+            asb.push_str(av)
+            ai += 1
+        }
+        let fn_sb = StrBuf.new()
+        fn_sb.push_str("gr_u_")
+        fn_sb.push_str(cname)
+        gb_musttail_call_ret(c.b, fn_sb.to_str(), asb.to_str())
+        return "0"
+    }
+    if k == 30 {
+        if c.loop_len > 0 {
+            let ldepth = c.loop_defer_depth[c.loop_len - 1]
+            gl_run_defers(c, ldepth + 1, 0, 0)
+            gb_br(c.b, c.break_lbls[c.loop_len - 1])
+        }
+        return "0"
+    }
+    if k == 31 {
+        if c.loop_len > 0 { gb_br(c.b, c.cont_lbls[c.loop_len - 1]) }
+        return "0"
+    }
+    if k == 32 {
+        // assert cond [, msg]
+        let cv = gl_emit_expr(c, c.p.a[sid])
+        let l_ok = gb_lbl_name("aok_", gb_next_lbl(c.b))
+        let l_fail = gb_lbl_name("afail_", gb_next_lbl(c.b))
+        gb_cbr(c.b, cv, l_ok, l_fail)
+        gb_label(c.b, l_fail)
+        var msg_s: str = "assertion failed"
+        if c.p.b[sid] > 0 && c.p.kind[c.p.b[sid]] == 42 {
+            msg_s = unescape_str(c.p.sval[c.p.b[sid]])
+        }
+        let ms = gb_str_const(c.b, msg_s)
+        let mp = gb_inttoptr(c.b, ms)
+        let asb = StrBuf.new()
+        asb.push_str("ptr ")
+        asb.push_str(mp)
+        gb_call(c.b, "void", "grace_assert_fail", asb.to_str())
+        gb_br(c.b, l_ok)
+        gb_label(c.b, l_ok)
+        return "0"
+    }
+    if k == 33 {
+        // throw expr
+        let ev = gl_emit_expr(c, c.p.a[sid])
+        gl_run_defers(c, 1, 1, 0)
+        gb_store(c.b, "i64", "1", "@gr_err_flag")
+        gb_store(c.b, "i64", ev, "@gr_err_val")
+        gb_ret(c.b, "i64", "0")
+        return "0"
+    }
+    if k == 35 {
+        gl_push_defer(c, c.p.a[sid], 0)
+        return "0"
+    }
+    if k == 36 {
+        gl_push_defer(c, c.p.a[sid], 1)
+        return "0"
+    }
+    if k == 34 {
+        let ctx_e = c.p.a[sid]
+        if c.p.kind[ctx_e] == 48 && c.p.ival[ctx_e] == 1 && str.eq(c.p.sval[ctx_e], "deterministic") == 1 {
+            var seed_v: str = "0"
+            if c.p.c_len[ctx_e] > 0 { seed_v = gl_emit_expr(c, c.p.children[c.p.c_start[ctx_e]]) }
+            gb_call(c.b, "void", "grace_sim_enter", str.concat("i64 ", seed_v))
+            let rv = gl_emit_block(c, c.p.b[sid])
+            if c.b.in_term == 0 { gb_call(c.b, "void", "grace_sim_leave", "") }
+            return rv
+        }
+        gb_call(c.b, "void", "grace_arena_push", "")
+        let rv = gl_emit_block(c, c.p.b[sid])
+        if c.b.in_term == 0 {
+            gb_call(c.b, "void", "grace_arena_pop", "")
+        }
+        return rv
+    }
+    gl_emit_expr(c, sid)
+}
+
+pub fn gl_apply_compound(c: GLowerCtx, ak: i64, old_v: str, rhs_v: str) -> str {
+    if ak == 62 { return gb_binop(c.b, "add nsw", "i64", old_v, rhs_v) }
+    if ak == 63 { return gb_binop(c.b, "sub nsw", "i64", old_v, rhs_v) }
+    if ak == 64 { return gb_binop(c.b, "mul nsw", "i64", old_v, rhs_v) }
+    if ak == 65 { return gb_binop(c.b, "sdiv", "i64", old_v, rhs_v) }
+    if ak == 66 { return gb_binop(c.b, "srem", "i64", old_v, rhs_v) }
+    if ak == 67 { return gb_binop(c.b, "and", "i64", old_v, rhs_v) }
+    if ak == 68 { return gb_binop(c.b, "or", "i64", old_v, rhs_v) }
+    if ak == 69 { return gb_binop(c.b, "xor", "i64", old_v, rhs_v) }
+    if ak == 81 { return gb_binop(c.b, "shl", "i64", old_v, rhs_v) }
+    if ak == 82 { return gb_binop(c.b, "ashr", "i64", old_v, rhs_v) }
+    rhs_v
+}
+
+pub fn gl_emit_if(c: GLowerCtx, nid: i64) -> str {
+    let cv = gl_emit_expr(c, c.p.a[nid])
+    let res_slot = gb_alloca(c.b, "i64")
+    gb_store(c.b, "i64", "0", res_slot)
+    let l_then = gb_lbl_name("ithen_", gb_next_lbl(c.b))
+    let l_else = gb_lbl_name("ielse_", gb_next_lbl(c.b))
+    let l_end = gb_lbl_name("iend_", gb_next_lbl(c.b))
+    var res_tag: i64 = 0
+    var res_tname: str = "i64"
+    if c.p.c[nid] > 0 {
+        gb_cbr(c.b, cv, l_then, l_else)
+        gb_label(c.b, l_then)
+        let tv = gl_emit_block(c, c.p.b[nid])
+        res_tag = c.last_tag
+        res_tname = c.last_tname
+        if c.b.in_term == 0 {
+            gb_store(c.b, "i64", tv, res_slot)
+            gb_br(c.b, l_end)
+        }
+        gb_label(c.b, l_else)
+        let eb = c.p.c[nid]
+        var ev: str = "0"
+        if c.p.kind[eb] == 24 { ev = gl_emit_if(c, eb) } else { ev = gl_emit_block(c, eb) }
+        if c.b.in_term == 0 {
+            gb_store(c.b, "i64", ev, res_slot)
+            gb_br(c.b, l_end)
+        }
+        gb_label(c.b, l_end)
+    } else {
+        gb_cbr(c.b, cv, l_then, l_end)
+        gb_label(c.b, l_then)
+        gl_emit_block(c, c.p.b[nid])
+        gb_br(c.b, l_end)
+        gb_label(c.b, l_end)
+    }
+    c.last_tag = res_tag
+    c.last_tname = res_tname
+    gb_load(c.b, "i64", res_slot)
+}
+
+// Interpolated string lowering: supports $ident, ${expr}, and $$ -> $
+pub fn gl_emit_interp_str(c: GLowerCtx, raw: str) -> str {
+    // Fast check: does raw contain '$' (36)?
+    let n = str.len(raw)
+    var has_dollar: i64 = 0
+    var i: i64 = 0
+    while i < n {
+        if str.byte_at(raw, i) == 36 {
+            if i == 0 || str.byte_at(raw, i - 1) != 92 { has_dollar = 1; break }
+        }
+        i += 1
+    }
+    if has_dollar == 0 {
+        c.last_tag = 1
+        c.last_tname = "str"
+        return gb_str_const(c.b, unescape_str(raw))
+    }
+    // Build via StringBuilder
+    let sbp = gb_call(c.b, "ptr", "grace_sb_new", "")
+    var seg_start: i64 = 0
+    i = 0
+    while i < n {
+        let ch = str.byte_at(raw, i)
+        if ch == 92 { i += 2; continue }
+        if ch == 36 && i + 1 < n {
+            // Flush literal prefix
+            if i > seg_start {
+                let seg = unescape_str(str.slice(raw, seg_start, i))
+                let sr = gb_str_const(c.b, seg)
+                let sp = gb_inttoptr(c.b, sr)
+                let asb = StrBuf.new()
+                asb.push_str("ptr "); asb.push_str(sbp); asb.push_str(", ptr "); asb.push_str(sp)
+                gb_call(c.b, "void", "grace_sb_push_str", asb.to_str())
+            }
+            let nx = str.byte_at(raw, i + 1)
+            if nx == 36 {
+                // $$ -> literal "$"
+                let sr = gb_str_const(c.b, "$")
+                let sp = gb_inttoptr(c.b, sr)
+                let asb = StrBuf.new()
+                asb.push_str("ptr "); asb.push_str(sbp); asb.push_str(", ptr "); asb.push_str(sp)
+                gb_call(c.b, "void", "grace_sb_push_str", asb.to_str())
+                i += 2
+                seg_start = i
+                continue
+            }
+            if nx == 123 {
+                // ${expr}
+                var j: i64 = i + 2
+                var depth: i64 = 1
+                while j < n && depth > 0 {
+                    let bc = str.byte_at(raw, j)
+                    if bc == 123 { depth += 1 } else if bc == 125 { depth -= 1 }
+                    if depth > 0 { j += 1 }
+                }
+                let esrc = str.slice(raw, i + 2, j)
+                let etk = Vec.with_capacity(32)
+                let ets = Vec.with_capacity(32)
+                let ete = Vec.with_capacity(32)
+                lex_grace(esrc, etk, ets, ete)
+                let ep = gp_new(esrc, etk, ets, ete)
+                let enid = gp_parse_expr(ep)
+                let saved_p = c.p
+                c.p = ep
+                let ev = gl_emit_expr(c, enid)
+                let etag = c.last_tag
+                let etname = c.last_tname
+                c.p = saved_p
+                let asb = StrBuf.new()
+                asb.push_str("ptr "); asb.push_str(sbp)
+                if etag == 1 {
+                    let vp = gb_inttoptr(c.b, ev)
+                    asb.push_str(", ptr "); asb.push_str(vp)
+                    gb_call(c.b, "void", "grace_sb_push_str", asb.to_str())
+                } else if etag == 13 {
+                    let fsb = StrBuf.new(); fsb.push_str("i64 "); fsb.push_str(ev); fsb.push_str(", i64 -1")
+                    let fp = gb_call(c.b, "ptr", "grace_str_from_f64", fsb.to_str())
+                    asb.push_str(", ptr "); asb.push_str(fp)
+                    gb_call(c.b, "void", "grace_sb_push_str", asb.to_str())
+                } else if str.eq(etname, "bool") == 1 {
+                    let ts = gb_inttoptr(c.b, gb_str_const(c.b, "true"))
+                    let fs = gb_inttoptr(c.b, gb_str_const(c.b, "false"))
+                    let cond1 = gb_trunc(c.b, "i64", gb_icmp(c.b, "ne", "i64", ev, "0"), "i1")
+                    let bp = gb_select(c.b, "i1", cond1, "ptr", ts, fs)
+                    asb.push_str(", ptr "); asb.push_str(bp)
+                    gb_call(c.b, "void", "grace_sb_push_str", asb.to_str())
+                } else {
+                    asb.push_str(", i64 "); asb.push_str(ev)
+                    gb_call(c.b, "void", "grace_sb_push_i64", asb.to_str())
+                }
+                i = j + 1
+                seg_start = i
+                continue
+            }
+            if is_alpha(nx) == 1 {
+                // $ident
+                var j: i64 = i + 1
+                while j < n && (is_alpha(str.byte_at(raw, j)) == 1 || is_digit(str.byte_at(raw, j)) == 1) { j += 1 }
+                let id_name = str.slice(raw, i + 1, j)
+                let li = gl_find_local(c, id_name)
+                if li >= 0 {
+                    let lv = gb_load(c.b, "i64", c.loc_ptrs[li])
+                    let ltag = c.loc_tags[li]
+                    let asb = StrBuf.new()
+                    asb.push_str("ptr "); asb.push_str(sbp)
+                    if ltag == 1 {
+                        let vp = gb_inttoptr(c.b, lv)
+                        asb.push_str(", ptr "); asb.push_str(vp)
+                        gb_call(c.b, "void", "grace_sb_push_str", asb.to_str())
+                    } else if ltag == 13 {
+                        let fsb = StrBuf.new(); fsb.push_str("i64 "); fsb.push_str(lv); fsb.push_str(", i64 -1")
+                        let fp = gb_call(c.b, "ptr", "grace_str_from_f64", fsb.to_str())
+                        asb.push_str(", ptr "); asb.push_str(fp)
+                        gb_call(c.b, "void", "grace_sb_push_str", asb.to_str())
+                    } else if str.eq(c.loc_tnames[li], "bool") == 1 {
+                        let ts = gb_inttoptr(c.b, gb_str_const(c.b, "true"))
+                        let fs = gb_inttoptr(c.b, gb_str_const(c.b, "false"))
+                        let cond1 = gb_trunc(c.b, "i64", gb_icmp(c.b, "ne", "i64", lv, "0"), "i1")
+                        let bp = gb_select(c.b, "i1", cond1, "ptr", ts, fs)
+                        asb.push_str(", ptr "); asb.push_str(bp)
+                        gb_call(c.b, "void", "grace_sb_push_str", asb.to_str())
+                    } else {
+                        asb.push_str(", i64 "); asb.push_str(lv)
+                        gb_call(c.b, "void", "grace_sb_push_i64", asb.to_str())
+                    }
+                }
+                i = j
+                seg_start = i
+                continue
+            }
+        }
+        i += 1
+    }
+    if n > seg_start {
+        let seg = unescape_str(str.slice(raw, seg_start, n))
+        let sr = gb_str_const(c.b, seg)
+        let sp = gb_inttoptr(c.b, sr)
+        let asb = StrBuf.new()
+        asb.push_str("ptr "); asb.push_str(sbp); asb.push_str(", ptr "); asb.push_str(sp)
+        gb_call(c.b, "void", "grace_sb_push_str", asb.to_str())
+    }
+    let fin_a = StrBuf.new()
+    fin_a.push_str("ptr "); fin_a.push_str(sbp)
+    let res = gb_call_ptr_ret(c.b, "grace_sb_finish", fin_a.to_str())
+    c.last_tag = 1
+    c.last_tname = "str"
+    res
+}
+
+pub fn gl_emit_expr(c: GLowerCtx, nid: i64) -> str {
+    let k = c.p.kind[nid]
+    c.last_tag = 0
+    c.last_tname = "i64"
+    if k == 43 { c.last_tname = "bool"; return str.from_i64(c.p.ival[nid]) }
+    if k == 40 || k == 44 { return str.from_i64(c.p.ival[nid]) }
+    if k == 41 {
+        // Float literal -> call grace_str_parse_f64_bits
+        let fs = gb_str_const(c.b, c.p.sval[nid])
+        let fp = gb_inttoptr(c.b, fs)
+        let asb = StrBuf.new()
+        asb.push_str("ptr "); asb.push_str(fp)
+        let bits = gb_call(c.b, "i64", "grace_str_parse_f64_bits", asb.to_str())
+        c.last_tag = 13
+        c.last_tname = "f64"
+        return bits
+    }
+    if k == 42 { return gl_emit_interp_str(c, c.p.sval[nid]) }
+    if k == 56 { return str.from_i64(gl_type_size(c, c.p.sval[nid])) }
+    if k == 57 { return str.from_i64(gl_type_align(c, c.p.sval[nid])) }
+    if k == 24 { return gl_emit_if(c, nid) }
+    if k == 20 { return gl_emit_block(c, nid) }
+    if k == 58 { return gl_emit_html_root(c, nid) }
+    if k == 59 { return gl_emit_ui_root(c, nid) }
+    if k == 45 {
+        let name = c.p.sval[nid]
+        let li = gl_find_local(c, name)
+        if li >= 0 {
+            c.last_tag = c.loc_tags[li]
+            c.last_tname = c.loc_tnames[li]
+            let lv = gb_load(c.b, "i64", c.loc_ptrs[li])
+            if c.loc_is_ref[li] == 1 {
+                if c.cur_fn_ret_ref == 1 { return lv }
+                return gb_load(c.b, "i64", gb_inttoptr(c.b, lv))
+            }
+            return lv
+        }
+        let h = hash_str(name)
+        if c.const_is_str.get_or(h, 0) == 1 {
+            c.last_tag = 1
+            c.last_tname = "str"
+            return gb_str_const(c.b, c.const_strs[c.const_vals.get_or(h, 0)])
+        }
+        if c.const_vals.get_or(h, -9223372036854775807) != -9223372036854775807 {
+            return str.from_i64(c.const_vals.get_or(h, 0))
+        }
+        let gt = c.glob_tags.get_or(h, 0)
+        if gt > 0 {
+            c.last_tag = gt - 1
+            let gsb = StrBuf.new()
+            gsb.push_str("@gr_g_")
+            gsb.push_str(name)
+            return gb_load(c.b, "i64", gsb.to_str())
+        }
+        if c.fn_ret_tag.get_or(h, -1) >= 0 {
+            let fsb = StrBuf.new(); fsb.push_str("gr_u_"); fsb.push_str(name)
+            let tsb = StrBuf.new(); tsb.push_str("gr_thunk_"); tsb.push_i64(c.clos_seq)
+            c.clos_seq = c.clos_seq + 1
+            let tname = tsb.to_str()
+            c.clos_nodes.push(-1)
+            c.clos_names.push(tname)
+            c.clos_thunks.push(fsb.to_str())
+            c.clos_thunk_np.push(c.fn_nparams.get_or(h, 0))
+            c.clos_cap_st.push(c.clos_cap_names.len())
+            c.clos_cap_ln.push(0)
+            c.last_tag = 0; c.last_tname = "fn"
+            return gb_pack_closure(c.b, tname, "null")
+        }
+        return "0"
+    }
+    if k == 65 {
+        let csb = StrBuf.new(); csb.push_str("gr_clos_"); csb.push_i64(c.clos_seq)
+        c.clos_seq = c.clos_seq + 1
+        let cname = csb.to_str()
+        let bound = HashMap.with_capacity(16)
+        let seen = HashMap.with_capacity(16)
+        let pst = c.p.c_start[nid]
+        let pln = c.p.c_len[nid]
+        var pi: i64 = 0
+        while pi < pln {
+            bound.insert(hash_str(c.p.sval[c.p.children[pst + pi]]), 1)
+            pi += 1
+        }
+        let c_names = Vec.with_capacity(8)
+        let c_slots = Vec.with_capacity(8)
+        let c_tags = Vec.with_capacity(8)
+        let c_tnames = Vec.with_capacity(8)
+        gl_scan_free_vars(c, c.p.a[nid], bound, seen, c_names, c_slots, c_tags, c_tnames)
+        let ncap = c_names.len()
+        var env_ptr: str = "null"
+        let cap_st = c.clos_cap_names.len()
+        if ncap > 0 {
+            env_ptr = gb_call(c.b, "ptr", "grace_alloc_struct_slow", str.concat("i64 ", str.from_i64(ncap * 8)))
+            var ki: i64 = 0
+            while ki < ncap {
+                let cv = gb_load(c.b, "i64", c_slots[ki])
+                let ep = gb_gep(c.b, "i8", env_ptr, str.from_i64(ki * 8))
+                gb_store(c.b, "i64", cv, ep)
+                c.clos_cap_names.push(c_names[ki])
+                c.clos_cap_tags.push(c_tags[ki])
+                c.clos_cap_tnames.push(c_tnames[ki])
+                ki += 1
+            }
+        }
+        c.clos_nodes.push(nid)
+        c.clos_names.push(cname)
+        c.clos_thunks.push("")
+        c.clos_thunk_np.push(0)
+        c.clos_cap_st.push(cap_st)
+        c.clos_cap_ln.push(ncap)
+        c.last_tag = 0; c.last_tname = "fn"
+        return gb_pack_closure(c.b, cname, env_ptr)
+    }
+    if k == 47 {
+        let op = c.p.ival[nid]
+        let sub = gl_emit_expr(c, c.p.a[nid])
+        let stag = c.last_tag
+        if op == 51 {
+            if stag == 13 {
+                c.last_tag = 13; c.last_tname = "f64"
+                return gb_fbinop(c.b, "fsub", "0", sub)
+            }
+            return gb_binop(c.b, "sub nsw", "i64", "0", sub)
+        }
+        if op == 60 { return gb_icmp(c.b, "eq", "i64", sub, "0") }
+        if op == 80 { return gb_binop(c.b, "xor", "i64", sub, "-1") }
+        return sub
+    }
+    if k == 70 {
+        let est = c.p.c_start[nid]
+        let eln = c.p.c_len[nid]
+        var sz: i64 = eln * 8
+        if sz < 8 { sz = 8 }
+        let ptr = gb_call(c.b, "ptr", "grace_alloc_struct_slow", str.concat("i64 ", str.from_i64(sz)))
+        let tsb = StrBuf.new(); tsb.push_str("tuple:")
+        var ei: i64 = 0
+        while ei < eln {
+            let ev = gl_emit_expr(c, c.p.children[est + ei])
+            if ei > 0 { tsb.push_str(",") }
+            if c.last_tag == 1 { tsb.push_str("str") }
+            else if c.last_tag == 13 { tsb.push_str("f64") }
+            else { tsb.push_str(c.last_tname) }
+            let ep = gb_gep(c.b, "i8", ptr, str.from_i64(ei * 8))
+            gb_store(c.b, "i64", ev, ep)
+            ei += 1
+        }
+        c.last_tag = 0; c.last_tname = tsb.to_str()
+        return gb_ptrtoint(c.b, ptr)
+    }
+    if k == 71 {
+        let est = c.p.c_start[nid]
+        let eln = c.p.c_len[nid]
+        let evals = Vec.with_capacity(eln)
+        var is_str_arr: i64 = 0
+        var ei: i64 = 0
+        while ei < eln {
+            let ev = gl_emit_expr(c, c.p.children[est + ei])
+            if ei == 0 && c.last_tag == 1 { is_str_arr = 1 }
+            evals.push(ev)
+            ei += 1
+        }
+        if is_str_arr == 1 {
+            let vp = gb_call(c.b, "ptr", "grace_strvec_new", "")
+            ei = 0
+            while ei < eln {
+                let sp = gb_inttoptr(c.b, evals[ei])
+                let psb = StrBuf.new(); psb.push_str("ptr "); psb.push_str(vp); psb.push_str(", ptr "); psb.push_str(sp)
+                gb_call(c.b, "void", "grace_strvec_push", psb.to_str())
+                ei += 1
+            }
+            c.last_tag = 4; c.last_tname = "StrVec"
+            return gb_ptrtoint(c.b, vp)
+        }
+        let vp = gb_call(c.b, "ptr", "grace_vec_new", "")
+        ei = 0
+        while ei < eln {
+            let psb = StrBuf.new(); psb.push_str("ptr "); psb.push_str(vp); psb.push_str(", i64 "); psb.push_str(evals[ei])
+            gb_call(c.b, "void", "grace_vec_push", psb.to_str())
+            ei += 1
+        }
+        c.last_tag = 2; c.last_tname = "Vec"
+        return gb_ptrtoint(c.b, vp)
+    }
+    if k == 46 { return gl_emit_binop(c, nid) }
+    if k == 48 { return gl_emit_call(c, nid) }
+    if k == 49 { return gl_emit_field(c, nid) }
+    if k == 50 {
+        // obj[idx]
+        let obj_v = gl_emit_expr(c, c.p.a[nid])
+        let obj_tag = c.last_tag
+        let obj_tn = c.last_tname
+        let idx_v = gl_emit_expr(c, c.p.b[nid])
+        let asb = StrBuf.new()
+        asb.push_str("i64 "); asb.push_str(obj_v); asb.push_str(", i64 "); asb.push_str(idx_v)
+        c.last_tag = 0; c.last_tname = "i64"
+        if obj_tag == 1 {
+            let sp = gb_inttoptr(c.b, obj_v)
+            let sb1 = StrBuf.new()
+            sb1.push_str("ptr "); sb1.push_str(sp); sb1.push_str(", i64 "); sb1.push_str(idx_v)
+            return gb_call(c.b, "i64", "grace_str_byte_at", sb1.to_str())
+        }
+        if obj_tag == 3 { return gb_call(c.b, "i64", "gr_bytes_get", asb.to_str()) }
+        if obj_tag == 6 {
+            let dp = gb_inttoptr(c.b, obj_v); let kp = gb_inttoptr(c.b, idx_v)
+            let sb2 = StrBuf.new(); sb2.push_str("ptr "); sb2.push_str(dp); sb2.push_str(", ptr "); sb2.push_str(kp)
+            c.last_tag = 1; c.last_tname = "str"
+            return gb_call_ptr_ret(c.b, "grace_dict_get", sb2.to_str())
+        }
+        if obj_tag == 11 {
+            let mp = gb_inttoptr(c.b, obj_v)
+            let sb2 = StrBuf.new(); sb2.push_str("ptr "); sb2.push_str(mp); sb2.push_str(", i64 "); sb2.push_str(idx_v); sb2.push_str(", i64 0")
+            return gb_call(c.b, "i64", "grace_map_get_or", sb2.to_str())
+        }
+        if obj_tag == 5 {
+            let mp = gb_inttoptr(c.b, obj_v); let kp = gb_inttoptr(c.b, idx_v)
+            let sb2 = StrBuf.new(); sb2.push_str("ptr "); sb2.push_str(mp); sb2.push_str(", ptr "); sb2.push_str(kp); sb2.push_str(", i64 0")
+            return gb_call(c.b, "i64", "grace_strmap_get_or", sb2.to_str())
+        }
+        if obj_tag == 4 {
+            let vp = gb_inttoptr(c.b, obj_v)
+            let sb2 = StrBuf.new()
+            sb2.push_str("ptr "); sb2.push_str(vp); sb2.push_str(", i64 "); sb2.push_str(idx_v)
+            c.last_tag = 1; c.last_tname = "str"
+            return gb_call_ptr_ret(c.b, "grace_strvec_get", sb2.to_str())
+        }
+        let rv_i = gb_call(c.b, "i64", "gr_vec_get", asb.to_str())
+        if str.starts_with(obj_tn, "Vec[") == 1 && str.len(obj_tn) > 5 {
+            let ety = str.slice(obj_tn, 4, str.len(obj_tn) - 1)
+            c.last_tname = ety
+            c.last_tag = grace_type_tag(ety)
+        }
+        return rv_i
+    }
+    if k == 51 {
+        // Struct literal: Name { f1: e1, ... }
+        let sname = c.p.sval[nid]
+        var sz: i64 = gl_type_size(c, sname)
+        if sz < 8 { sz = 8 }
+        let asb = StrBuf.new()
+        asb.push_str("i64 "); asb.push_str(str.from_i64(sz))
+        let ptr = gb_call(c.b, "ptr", "grace_alloc_struct_slow", asb.to_str())
+        let fst = c.p.c_start[nid]
+        let fln = c.p.c_len[nid]
+        var fi: i64 = 0
+        while fi < fln {
+            let fnid = c.p.children[fst + fi]
+            let fname = c.p.sval[fnid]
+            let fv = gl_emit_expr(c, c.p.a[fnid])
+            let off = c.field_off.get_or(gl_key2(sname, fname), fi * 8)
+            let fk = c.field_size.get_or(gl_key2(sname, fname), 8)
+            let fp = gb_gep(c.b, "i8", ptr, str.from_i64(off))
+            if fk == 1 || fk == 2 { gb_store(c.b, "i8", gb_trunc(c.b, "i64", fv, "i8"), fp) }
+            else if fk == 3 || fk == 4 { gb_store(c.b, "i16", gb_trunc(c.b, "i64", fv, "i16"), fp) }
+            else if fk == 5 || fk == 6 { gb_store(c.b, "i32", gb_trunc(c.b, "i64", fv, "i32"), fp) }
+            else if fk == 7 { gb_store(c.b, "float", gb_f64_to_f32(c.b, fv), fp) }
+            else { gb_store(c.b, "i64", fv, fp) }
+            fi += 1
+        }
+        c.last_tag = 0
+        c.last_tname = sname
+        return gb_ptrtoint(c.b, ptr)
+    }
+    if k == 53 { return gl_emit_match(c, nid) }
+    if k == 54 {
+        // expr? (propagate throws error)
+        let ev = gl_emit_expr(c, c.p.a[nid])
+        let etag = c.last_tag
+        let etname = c.last_tname
+        let flg = gb_load(c.b, "i64", "@gr_err_flag")
+        let l_err = gb_lbl_name("try_err_", gb_next_lbl(c.b))
+        let l_ok = gb_lbl_name("try_ok_", gb_next_lbl(c.b))
+        gb_cbr(c.b, flg, l_err, l_ok)
+        gb_label(c.b, l_err)
+        gb_ret(c.b, "i64", "0")
+        gb_label(c.b, l_ok)
+        c.last_tag = etag
+        c.last_tname = etname
+        return ev
+    }
+    if k == 55 {
+        // expr catch pat => handler
+        gb_store(c.b, "i64", "0", "@gr_err_flag")
+        let ev = gl_emit_expr(c, c.p.a[nid])
+        let res_slot = gb_alloca(c.b, "i64")
+        gb_store(c.b, "i64", ev, res_slot)
+        let flg = gb_load(c.b, "i64", "@gr_err_flag")
+        let l_catch = gb_lbl_name("catch_", gb_next_lbl(c.b))
+        let l_done = gb_lbl_name("cdone_", gb_next_lbl(c.b))
+        gb_cbr(c.b, flg, l_catch, l_done)
+        gb_label(c.b, l_catch)
+        gb_store(c.b, "i64", "0", "@gr_err_flag")
+        let err_v = gb_load(c.b, "i64", "@gr_err_val")
+        let pat = c.p.sval[nid]
+        let saved_loc = c.loc_len
+        if str.eq(pat, "_") == 0 {
+            let eslot = gb_alloca(c.b, "i64")
+            gb_store(c.b, "i64", err_v, eslot)
+            gl_push_local(c, pat, eslot, 0, "i64")
+        }
+        let hv = gl_emit_expr(c, c.p.b[nid])
+        gb_store(c.b, "i64", hv, res_slot)
+        c.loc_len = saved_loc
+        gb_br(c.b, l_done)
+        gb_label(c.b, l_done)
+        return gb_load(c.b, "i64", res_slot)
+    }
+    "0"
+}
+
+pub fn gl_emit_binop(c: GLowerCtx, nid: i64) -> str {
+    let op = c.p.ival[nid]
+    // Short-circuit coalesce ?? (op == 48)
+    if op == 48 {
+        let res_slot = gb_alloca(c.b, "i64")
+        let lv = gl_emit_expr(c, c.p.a[nid])
+        let lt = c.last_tag
+        let ltn = c.last_tname
+        gb_store(c.b, "i64", lv, res_slot)
+        var non_empty: str = "0"
+        if lt == 1 {
+            let lp = gb_inttoptr(c.b, lv)
+            let slen = gb_call(c.b, "i64", "grace_str_len", str.concat("ptr ", lp))
+            non_empty = gb_icmp(c.b, "ne", "i64", slen, "0")
+        } else {
+            non_empty = gb_icmp(c.b, "ne", "i64", lv, "0")
+        }
+        let l_end = gb_lbl_name("coal_e_", gb_next_lbl(c.b))
+        let l_rhs = gb_lbl_name("coal_r_", gb_next_lbl(c.b))
+        gb_cbr(c.b, non_empty, l_end, l_rhs)
+        gb_label(c.b, l_rhs)
+        let rv = gl_emit_expr(c, c.p.b[nid])
+        gb_store(c.b, "i64", rv, res_slot)
+        gb_br(c.b, l_end)
+        gb_label(c.b, l_end)
+        c.last_tag = lt; c.last_tname = ltn
+        return gb_load(c.b, "i64", res_slot)
+    }
+    // Short-circuit && and ||
+    if op == 76 {
+        let res_slot = gb_alloca(c.b, "i64")
+        gb_store(c.b, "i64", "0", res_slot)
+        let lv = gl_emit_expr(c, c.p.a[nid])
+        let l_rhs = gb_lbl_name("and_r_", gb_next_lbl(c.b))
+        let l_end = gb_lbl_name("and_e_", gb_next_lbl(c.b))
+        gb_cbr(c.b, lv, l_rhs, l_end)
+        gb_label(c.b, l_rhs)
+        let rv = gl_emit_expr(c, c.p.b[nid])
+        let rbool = gb_icmp(c.b, "ne", "i64", rv, "0")
+        gb_store(c.b, "i64", rbool, res_slot)
+        gb_br(c.b, l_end)
+        gb_label(c.b, l_end)
+        c.last_tag = 0; c.last_tname = "bool"
+        return gb_load(c.b, "i64", res_slot)
+    }
+    if op == 77 {
+        let res_slot = gb_alloca(c.b, "i64")
+        gb_store(c.b, "i64", "1", res_slot)
+        let lv = gl_emit_expr(c, c.p.a[nid])
+        let l_end = gb_lbl_name("or_e_", gb_next_lbl(c.b))
+        let l_rhs = gb_lbl_name("or_r_", gb_next_lbl(c.b))
+        gb_cbr(c.b, lv, l_end, l_rhs)
+        gb_label(c.b, l_rhs)
+        let rv = gl_emit_expr(c, c.p.b[nid])
+        let rbool = gb_icmp(c.b, "ne", "i64", rv, "0")
+        gb_store(c.b, "i64", rbool, res_slot)
+        gb_br(c.b, l_end)
+        gb_label(c.b, l_end)
+        c.last_tag = 0; c.last_tname = "bool"
+        return gb_load(c.b, "i64", res_slot)
+    }
+    if op == 29 {
+        // as cast
+        let lv = gl_emit_expr(c, c.p.a[nid])
+        let lt = c.last_tag
+        let dst = c.p.ty[nid]
+        let dt = grace_type_tag(dst)
+        c.last_tag = dt; c.last_tname = dst
+        if lt != 13 && dt == 13 { return gb_sitofp(c.b, lv) }
+        if lt == 13 && dt != 13 { return gb_fptosi(c.b, lv) }
+        return lv
+    }
+    let lv = gl_emit_expr(c, c.p.a[nid])
+    let lt = c.last_tag
+    let rv = gl_emit_expr(c, c.p.b[nid])
+    let rt = c.last_tag
+
+    // String + / == / !=
+    if lt == 1 || rt == 1 {
+        if op == 50 {
+            let lp = gb_inttoptr(c.b, lv)
+            let rp = gb_inttoptr(c.b, rv)
+            let asb = StrBuf.new()
+            asb.push_str("ptr "); asb.push_str(lp); asb.push_str(", ptr "); asb.push_str(rp)
+            c.last_tag = 1; c.last_tname = "str"
+            return gb_call_ptr_ret(c.b, "grace_str_concat", asb.to_str())
+        }
+        if op == 70 || op == 71 {
+            let lp = gb_inttoptr(c.b, lv)
+            let rp = gb_inttoptr(c.b, rv)
+            let asb = StrBuf.new()
+            asb.push_str("ptr "); asb.push_str(lp); asb.push_str(", ptr "); asb.push_str(rp)
+            let eq = gb_call(c.b, "i64", "grace_str_eq", asb.to_str())
+            c.last_tag = 0; c.last_tname = "bool"
+            if op == 71 { return gb_icmp(c.b, "eq", "i64", eq, "0") }
+            return eq
+        }
+        if op >= 72 && op <= 75 {
+            let lp = gb_inttoptr(c.b, lv)
+            let rp = gb_inttoptr(c.b, rv)
+            let asb = StrBuf.new()
+            asb.push_str("ptr "); asb.push_str(lp); asb.push_str(", ptr "); asb.push_str(rp)
+            let cv = gb_call(c.b, "i64", "grace_str_cmp", asb.to_str())
+            c.last_tag = 0; c.last_tname = "bool"
+            if op == 72 { return gb_icmp(c.b, "slt", "i64", cv, "0") }
+            if op == 73 { return gb_icmp(c.b, "sle", "i64", cv, "0") }
+            if op == 74 { return gb_icmp(c.b, "sgt", "i64", cv, "0") }
+            return gb_icmp(c.b, "sge", "i64", cv, "0")
+        }
+    }
+    // SIMD vector & mask binary ops
+    if lt == 26 && rt == 26 {
+        let vl = gb_simd_unbox(c.b, "<32 x i8>", lv)
+        let vr = gb_simd_unbox(c.b, "<32 x i8>", rv)
+        var vop: str = "add"
+        if op == 51 { vop = "sub" }
+        else if op == 55 { vop = "and" }
+        else if op == 56 { vop = "or" }
+        else if op == 57 { vop = "xor" }
+        let res_v = gb_binop(c.b, vop, "<32 x i8>", vl, vr)
+        c.last_tag = 26; c.last_tname = "u8x32"
+        return gb_simd_box(c.b, "<32 x i8>", res_v, 32)
+    }
+    if lt == 28 && rt == 28 {
+        var mop: str = "or"
+        if op == 55 { mop = "and" }
+        else if op == 57 { mop = "xor" }
+        c.last_tag = 28; c.last_tname = "m8x32"
+        return gb_binop(c.b, mop, "i64", lv, rv)
+    }
+    if lt == 29 && rt == 29 {
+        let vl = gb_simd_unbox(c.b, "<8 x i32>", lv)
+        let vr = gb_simd_unbox(c.b, "<8 x i32>", rv)
+        var vop: str = "add"
+        if op == 51 { vop = "sub" }
+        else if op == 52 { vop = "mul" }
+        let res_v = gb_binop(c.b, vop, "<8 x i32>", vl, vr)
+        c.last_tag = 29; c.last_tname = "i32x8"
+        return gb_simd_box(c.b, "<8 x i32>", res_v, 32)
+    }
+    if lt == 30 && rt == 30 {
+        let vl = gb_simd_unbox(c.b, "<4 x i64>", lv)
+        let vr = gb_simd_unbox(c.b, "<4 x i64>", rv)
+        var vop: str = "add"
+        if op == 51 { vop = "sub" }
+        else if op == 52 { vop = "mul" }
+        let res_v = gb_binop(c.b, vop, "<4 x i64>", vl, vr)
+        c.last_tag = 30; c.last_tname = "i64x4"
+        return gb_simd_box(c.b, "<4 x i64>", res_v, 32)
+    }
+    if lt == 31 && rt == 31 {
+        let vl = gb_simd_unbox(c.b, "<4 x double>", lv)
+        let vr = gb_simd_unbox(c.b, "<4 x double>", rv)
+        var vop: str = "fadd"
+        if op == 51 { vop = "fsub" }
+        else if op == 52 { vop = "fmul" }
+        else if op == 53 { vop = "fdiv" }
+        let res_v = gb_binop(c.b, vop, "<4 x double>", vl, vr)
+        c.last_tag = 31; c.last_tname = "f64x4"
+        return gb_simd_box(c.b, "<4 x double>", res_v, 32)
+    }
+    // f64 arithmetic & comparison
+    if lt == 13 || rt == 13 {
+        var fl: str = lv
+        var fr: str = rv
+        if lt != 13 { fl = gb_sitofp(c.b, lv) }
+        if rt != 13 { fr = gb_sitofp(c.b, rv) }
+        if op == 50 { c.last_tag = 13; c.last_tname = "f64"; return gb_fbinop(c.b, "fadd", fl, fr) }
+        if op == 51 { c.last_tag = 13; c.last_tname = "f64"; return gb_fbinop(c.b, "fsub", fl, fr) }
+        if op == 52 { c.last_tag = 13; c.last_tname = "f64"; return gb_fbinop(c.b, "fmul", fl, fr) }
+        if op == 53 { c.last_tag = 13; c.last_tname = "f64"; return gb_fbinop(c.b, "fdiv", fl, fr) }
+        c.last_tag = 0; c.last_tname = "bool"
+        if op == 70 { return gb_fcmp(c.b, "oeq", fl, fr) }
+        if op == 71 { return gb_fcmp(c.b, "one", fl, fr) }
+        if op == 72 { return gb_fcmp(c.b, "olt", fl, fr) }
+        if op == 73 { return gb_fcmp(c.b, "ole", fl, fr) }
+        if op == 74 { return gb_fcmp(c.b, "ogt", fl, fr) }
+        if op == 75 { return gb_fcmp(c.b, "oge", fl, fr) }
+    }
+    // i64 arithmetic & comparison
+    c.last_tag = 0; c.last_tname = "i64"
+    if op == 50 { return gb_binop(c.b, "add nsw", "i64", lv, rv) }
+    if op == 51 { return gb_binop(c.b, "sub nsw", "i64", lv, rv) }
+    if op == 52 { return gb_binop(c.b, "mul nsw", "i64", lv, rv) }
+    if op == 53 { return gb_binop(c.b, "sdiv", "i64", lv, rv) }
+    if op == 54 { return gb_binop(c.b, "srem", "i64", lv, rv) }
+    if op == 55 { return gb_binop(c.b, "and", "i64", lv, rv) }
+    if op == 56 { return gb_binop(c.b, "or", "i64", lv, rv) }
+    if op == 57 { return gb_binop(c.b, "xor", "i64", lv, rv) }
+    if op == 58 { return gb_binop(c.b, "shl", "i64", lv, rv) }
+    if op == 59 { return gb_binop(c.b, "ashr", "i64", lv, rv) }
+    if op == 70 { c.last_tname = "bool"; return gb_icmp(c.b, "eq", "i64", lv, rv) }
+    if op == 71 { c.last_tname = "bool"; return gb_icmp(c.b, "ne", "i64", lv, rv) }
+    if op == 72 { c.last_tname = "bool"; return gb_icmp(c.b, "slt", "i64", lv, rv) }
+    if op == 73 { c.last_tname = "bool"; return gb_icmp(c.b, "sle", "i64", lv, rv) }
+    if op == 74 { c.last_tname = "bool"; return gb_icmp(c.b, "sgt", "i64", lv, rv) }
+    if op == 75 { c.last_tname = "bool"; return gb_icmp(c.b, "sge", "i64", lv, rv) }
+    lv
+}
+
+pub fn gl_emit_field(c: GLowerCtx, nid: i64) -> str {
+    let recv = c.p.a[nid]
+    let fname = c.p.sval[nid]
+    // Unit enum variant: Enum.Variant
+    var qual_rname: str = ""
+    if c.p.kind[recv] == 45 {
+        qual_rname = c.p.sval[recv]
+    } else if c.p.kind[recv] == 49 && c.p.kind[c.p.a[recv]] == 45 {
+        let mod_n = c.p.sval[c.p.a[recv]]
+        if str.eq(mod_n, "collections") == 1 || str.eq(mod_n, "cli") == 1 || str.eq(mod_n, "http") == 1 || str.eq(mod_n, "json") == 1 || str.eq(mod_n, "regex") == 1 || str.eq(mod_n, "std") == 1 {
+            qual_rname = c.p.sval[recv]
+        }
+    }
+    if str.len(qual_rname) > 0 {
+        let rname = qual_rname
+        if c.enum_names.get_or(hash_str(rname), 0) == 1 {
+            let tag = c.var_tag.get_or(gl_key2(rname, fname), 0)
+            let ptr = gb_call(c.b, "ptr", "grace_alloc_struct_slow", "i64 24")
+            gb_store(c.b, "i64", str.from_i64(tag), ptr)
+            c.last_tag = 0; c.last_tname = rname
+            return gb_ptrtoint(c.b, ptr)
+        }
+    }
+    let obj_v = gl_emit_expr(c, recv)
+    let tname = c.last_tname
+    if str.eq(fname, "ms") == 1 {
+        c.last_tag = 0; c.last_tname = "i64"
+        return gb_binop(c.b, "mul nsw", "i64", obj_v, "1000000")
+    }
+    if str.len(fname) > 0 && str.byte_at(fname, 0) >= 48 && str.byte_at(fname, 0) <= 57 {
+        let tidx = str.byte_at(fname, 0) - 48
+        let base = gb_inttoptr(c.b, obj_v)
+        let fp = gb_gep(c.b, "i8", base, str.from_i64(tidx * 8))
+        let ety = gl_tuple_elem_ty(tname, tidx)
+        c.last_tag = grace_type_tag(ety)
+        c.last_tname = ety
+        return gb_load(c.b, "i64", fp)
+    }
+    let off = c.field_off.get_or(gl_key2(tname, fname), 0)
+    let fk = c.field_size.get_or(gl_key2(tname, fname), 8)
+    let ftag = c.field_tag.get_or(gl_key2(tname, fname), 0)
+    let base = gb_inttoptr(c.b, obj_v)
+    let fp = gb_gep(c.b, "i8", base, str.from_i64(off))
+    c.last_tag = ftag
+    let fti = c.field_tname.get_or(gl_key2(tname, fname), 0)
+    if fti > 0 { c.last_tname = c.tname_pool[fti - 1] }
+    else { c.last_tname = "i64" }
+    if fk == 1 { return gb_zext(c.b, "i8", gb_load(c.b, "i8", fp), "i64") }
+    if fk == 2 { return gb_sext(c.b, "i8", gb_load(c.b, "i8", fp), "i64") }
+    if fk == 3 { return gb_zext(c.b, "i16", gb_load(c.b, "i16", fp), "i64") }
+    if fk == 4 { return gb_sext(c.b, "i16", gb_load(c.b, "i16", fp), "i64") }
+    if fk == 5 { return gb_zext(c.b, "i32", gb_load(c.b, "i32", fp), "i64") }
+    if fk == 6 { return gb_sext(c.b, "i32", gb_load(c.b, "i32", fp), "i64") }
+    if fk == 7 { c.last_tag = 13; c.last_tname = "f64"; return gb_f32_to_f64(c.b, gb_load(c.b, "float", fp)) }
+    if fk == 9 { c.last_tag = 13; c.last_tname = "f64" }
+    gb_load(c.b, "i64", fp)
+}
+
+pub fn gl_emit_match(c: GLowerCtx, nid: i64) -> str {
+    let sv = gl_emit_expr(c, c.p.a[nid])
+    let stag = c.last_tag
+    let res_slot = gb_alloca(c.b, "i64")
+    gb_store(c.b, "i64", "0", res_slot)
+    let l_end = gb_lbl_name("mend_", gb_next_lbl(c.b))
+    let ast = c.p.c_start[nid]
+    let aln = c.p.c_len[nid]
+    var res_tag: i64 = 0
+    var res_tn: str = "i64"
+    var i: i64 = 0
+    while i < aln {
+        let arm = c.p.children[ast + i]
+        let pk = c.p.ival[arm]
+        let ps = c.p.sval[arm]
+        let l_hit = gb_lbl_name("mhit_", gb_next_lbl(c.b))
+        let l_next = gb_lbl_name("mnxt_", gb_next_lbl(c.b))
+        if pk == 2 {
+            gb_br(c.b, l_hit)
+        } else if pk == 1 {
+            // Enum variant tag check: *(i64*)sv == tag
+            let vtag = c.var_tag.get_or(hash_str(ps), 0)
+            let sp = gb_inttoptr(c.b, sv)
+            let tag_v = gb_load(c.b, "i64", sp)
+            let eq = gb_icmp(c.b, "eq", "i64", tag_v, str.from_i64(vtag))
+            gb_cbr(c.b, eq, l_hit, l_next)
+        } else if pk == 3 {
+            let eq = gb_icmp(c.b, "eq", "i64", sv, str.from_i64(c.p.b[arm]))
+            gb_cbr(c.b, eq, l_hit, l_next)
+        } else if pk == 4 {
+            let lp = gb_inttoptr(c.b, sv)
+            let rp = gb_inttoptr(c.b, gb_str_const(c.b, ps))
+            let asb = StrBuf.new()
+            asb.push_str("ptr "); asb.push_str(lp); asb.push_str(", ptr "); asb.push_str(rp)
+            let eq = gb_call(c.b, "i64", "grace_str_eq", asb.to_str())
+            gb_cbr(c.b, eq, l_hit, l_next)
+        } else if pk == 5 {
+            let ge_lo = gb_icmp(c.b, "sge", "i64", sv, str.from_i64(c.p.b[arm]))
+            let le_hi = gb_icmp(c.b, "sle", "i64", sv, str.from_i64(c.p.c[arm]))
+            let in_r = gb_binop(c.b, "and", "i64", ge_lo, le_hi)
+            gb_cbr(c.b, in_r, l_hit, l_next)
+        } else {
+            gb_br(c.b, l_hit)
+        }
+        gb_label(c.b, l_hit)
+        let saved_loc = c.loc_len
+        // Bind payload fields for .Variant(a, b)
+        let bst = c.p.c_start[arm]
+        let bln = c.p.c_len[arm]
+        if bln > 0 {
+            let sp = gb_inttoptr(c.b, sv)
+            var bi: i64 = 0
+            while bi < bln {
+                let bn = c.p.children[bst + bi]
+                let bname = c.p.sval[bn]
+                let fp = gb_gep(c.b, "i64", sp, str.from_i64(bi + 1))
+                let fv = gb_load(c.b, "i64", fp)
+                let slot = gb_alloca(c.b, "i64")
+                gb_store(c.b, "i64", fv, slot)
+                gl_push_local(c, bname, slot, 0, "i64")
+                bi += 1
+            }
+        }
+        let av = gl_emit_expr(c, c.p.a[arm])
+        if c.last_tag != 0 { res_tag = c.last_tag; res_tn = c.last_tname }
+        if c.b.in_term == 0 {
+            gb_store(c.b, "i64", av, res_slot)
+            gb_br(c.b, l_end)
+        }
+        c.loc_len = saved_loc
+        gb_label(c.b, l_next)
+        i += 1
+    }
+    gb_br(c.b, l_end)
+    gb_label(c.b, l_end)
+    c.last_tag = res_tag
+    c.last_tname = res_tn
+    gb_load(c.b, "i64", res_slot)
+}
+
+// Helper for calling C runtime functions cleanly with ptr/i64 args
+pub fn gl_rt_call(c: GLowerCtx, ret_kind: i64, rt_name: str, arg_vals: Vec, arg_is_ptr: Vec) -> str {
+    let asb = StrBuf.new()
+    var i: i64 = 0
+    while i < arg_vals.len() {
+        if i > 0 { asb.push_str(", ") }
+        if arg_is_ptr[i] == 1 {
+            let p = gb_inttoptr(c.b, arg_vals[i])
+            asb.push_str("ptr "); asb.push_str(p)
+        } else {
+            asb.push_str("i64 "); asb.push_str(arg_vals[i])
+        }
+        i += 1
+    }
+    if ret_kind == -1 {
+        gb_call(c.b, "void", rt_name, asb.to_str())
+        c.last_tag = 0; c.last_tname = "void"
+        return "0"
+    }
+    if ret_kind >= 1 && ret_kind != 13 {
+        c.last_tag = ret_kind
+        c.last_tname = "ptr"
+        return gb_call_ptr_ret(c.b, rt_name, asb.to_str())
+    }
+    c.last_tag = ret_kind
+    if ret_kind == 13 { c.last_tname = "f64" } else { c.last_tname = "i64" }
+    gb_call(c.b, "i64", rt_name, asb.to_str())
+}
+
+pub fn gl_emit_call(c: GLowerCtx, nid: i64) -> str {
+    let is_method = c.p.ival[nid]
+    let ast = c.p.c_start[nid]
+    let aln = c.p.c_len[nid]
+    let avals = Vec.with_capacity(8)
+    let atags = Vec.with_capacity(8)
+    var skip_pre_eval: i64 = 0
+    if is_method == 1 && str.eq(c.p.sval[nid], "race") == 1 && c.p.kind[c.p.a[nid]] == 45 && str.eq(c.p.sval[c.p.a[nid]], "task") == 1 {
+        skip_pre_eval = 1
+    }
+    var i: i64 = 0
+    while i < aln && skip_pre_eval == 0 {
+        avals.push(gl_emit_expr(c, c.p.children[ast + i]))
+        atags.push(c.last_tag)
+        i += 1
+    }
+    if is_method == 0 {
+        let callee_n = c.p.a[nid]
+        let cname = c.p.sval[callee_n]
+        // Builtin print/println/eprintln
+        if str.eq(cname, "include_str") == 1 && aln >= 1 {
+            let arg0 = c.p.children[ast]
+            let rel = unescape_str(c.p.sval[arg0])
+            var fpath: str = rel
+            if fs.exists(fpath) == 0 {
+                let p2 = str.concat("/tmp/egoist_grace/", rel)
+                if fs.exists(p2) == 1 { fpath = p2 }
+            }
+            var content: str = ""
+            if fs.exists(fpath) == 1 { content = fs.read_text(fpath) }
+            c.last_tag = 1; c.last_tname = "str"
+            return gb_str_const(c.b, content)
+        }
+        if str.eq(cname, "println") == 1 && aln >= 1 {
+            let pflags = Vec.with_capacity(1)
+            if atags[0] == 1 { pflags.push(1); return gl_rt_call(c, -1, "grace_println_str", avals, pflags) }
+            pflags.push(0); return gl_rt_call(c, -1, "grace_println_i64", avals, pflags)
+        }
+        if str.eq(cname, "print") == 1 && aln >= 1 {
+            let pflags = Vec.with_capacity(1)
+            if atags[0] == 1 { pflags.push(1); return gl_rt_call(c, -1, "grace_print_str", avals, pflags) }
+            pflags.push(0); return gl_rt_call(c, -1, "grace_print_i64", avals, pflags)
+        }
+        // Local fn-pointer indirect call OR direct user function call
+        let asb = StrBuf.new()
+        i = 0
+        while i < aln {
+            if i > 0 { asb.push_str(", ") }
+            asb.push_str("i64 "); asb.push_str(avals[i])
+            i += 1
+        }
+        let loc_i = gl_find_local(c, cname)
+        if loc_i >= 0 {
+            let fn_v = gb_load(c.b, "i64", c.loc_ptrs[loc_i])
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_call_indirect(c.b, fn_v, asb.to_str())
+        }
+        let cfh = hash_str(cname)
+        let rmask = c.fn_param_ref.get_or(cfh, 0)
+        var call_args_s: str = asb.to_str()
+        if rmask != 0 {
+            let rasb = StrBuf.new()
+            i = 0
+            while i < aln {
+                if i > 0 { rasb.push_str(", ") }
+                var av_r: str = avals[i]
+                if (rmask & (1 << i)) != 0 { av_r = gl_emit_lvalue_addr(c, c.p.children[ast + i]) }
+                rasb.push_str("i64 "); rasb.push_str(av_r)
+                i += 1
+            }
+            call_args_s = rasb.to_str()
+        }
+        let fn_sb = StrBuf.new()
+        fn_sb.push_str("gr_u_")
+        fn_sb.push_str(cname)
+        var r: str = gb_call(c.b, "i64", fn_sb.to_str(), call_args_s)
+        if c.fn_ret_ref.get_or(cfh, 0) == 1 {
+            r = gb_load(c.b, "i64", gb_inttoptr(c.b, r))
+        }
+        c.last_tag = c.fn_ret_tag.get_or(cfh, 0)
+        let rni = c.fn_rname_idx.get_or(cfh, 0)
+        if rni > 0 { c.last_tname = c.tname_pool[rni - 1] }
+        else { c.last_tname = "i64" }
+        return r
+    }
+
+    // Method or module/type static call: recv.mname(avals...)
+    let recv = c.p.a[nid]
+    let mname = c.p.sval[nid]
+    var qual_rname: str = ""
+    if c.p.kind[recv] == 45 {
+        qual_rname = c.p.sval[recv]
+    } else if c.p.kind[recv] == 49 && c.p.kind[c.p.a[recv]] == 45 {
+        let mod_n = c.p.sval[c.p.a[recv]]
+        if str.eq(mod_n, "collections") == 1 || str.eq(mod_n, "cli") == 1 || str.eq(mod_n, "http") == 1 || str.eq(mod_n, "json") == 1 || str.eq(mod_n, "regex") == 1 || str.eq(mod_n, "std") == 1 {
+            qual_rname = c.p.sval[recv]
+        }
+    }
+    if str.len(qual_rname) > 0 {
+        let rname = qual_rname
+        if str.eq(rname, "Clock") == 1 && str.eq(mname, "now") == 1 {
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_call(c.b, "i64", "grace_clock_now_ns", "")
+        }
+        if str.eq(rname, "task") == 1 && str.eq(mname, "sleep") == 1 {
+            gb_call(c.b, "void", "grace_task_sleep_ns", str.concat("i64 ", avals[0]))
+            c.last_tag = 0; c.last_tname = "i64"
+            return "0"
+        }
+        if str.eq(rname, "task") == 1 && str.eq(mname, "race") == 1 && aln >= 2 {
+            let b0 = c.p.children[ast]
+            let b1 = c.p.children[ast + 1]
+            var d0_v: str = "0"
+            var d1_v: str = "0"
+            var v0_n: i64 = b0
+            var v1_n: i64 = b1
+            if c.p.kind[b0] == 20 && c.p.c_len[b0] >= 2 {
+                let s0 = c.p.children[c.p.c_start[b0]]
+                if c.p.kind[s0] == 48 && c.p.ival[s0] == 1 && str.eq(c.p.sval[s0], "sleep") == 1 && c.p.c_len[s0] > 0 {
+                    d0_v = gl_emit_expr(c, c.p.children[c.p.c_start[s0]])
+                }
+                v0_n = c.p.children[c.p.c_start[b0] + c.p.c_len[b0] - 1]
+            }
+            if c.p.kind[b1] == 20 && c.p.c_len[b1] >= 2 {
+                let s1 = c.p.children[c.p.c_start[b1]]
+                if c.p.kind[s1] == 48 && c.p.ival[s1] == 1 && str.eq(c.p.sval[s1], "sleep") == 1 && c.p.c_len[s1] > 0 {
+                    d1_v = gl_emit_expr(c, c.p.children[c.p.c_start[s1]])
+                }
+                v1_n = c.p.children[c.p.c_start[b1] + c.p.c_len[b1] - 1]
+            }
+            let rslot = gb_alloca(c.b, "i64")
+            let cmp = gb_icmp(c.b, "sle", "i64", d0_v, d1_v)
+            let l0 = gb_lbl_name("race0_", gb_next_lbl(c.b))
+            let l1 = gb_lbl_name("race1_", gb_next_lbl(c.b))
+            let ldone = gb_lbl_name("raced_", gb_next_lbl(c.b))
+            gb_cbr(c.b, cmp, l0, l1)
+            gb_label(c.b, l0)
+            gb_call(c.b, "void", "grace_task_sleep_ns", str.concat("i64 ", d0_v))
+            let r0 = gl_emit_expr(c, v0_n)
+            gb_store(c.b, "i64", r0, rslot)
+            gb_br(c.b, ldone)
+            gb_label(c.b, l1)
+            gb_call(c.b, "void", "grace_task_sleep_ns", str.concat("i64 ", d1_v))
+            let r1 = gl_emit_expr(c, v1_n)
+            gb_store(c.b, "i64", r1, rslot)
+            gb_br(c.b, ldone)
+            gb_label(c.b, ldone)
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_load(c.b, "i64", rslot)
+        }
+        // Enum variant constructor: Enum.Variant(a, b)
+        if c.enum_names.get_or(hash_str(rname), 0) == 1 {
+            let tag = c.var_tag.get_or(gl_key2(rname, mname), 0)
+            let sz = (aln + 1) * 8
+            let ptr = gb_call(c.b, "ptr", "grace_alloc_struct_slow", str.concat("i64 ", str.from_i64(sz)))
+            gb_store(c.b, "i64", str.from_i64(tag), ptr)
+            i = 0
+            while i < aln {
+                let fp = gb_gep(c.b, "i64", ptr, str.from_i64(i + 1))
+                gb_store(c.b, "i64", avals[i], fp)
+                i += 1
+            }
+            c.last_tag = 0; c.last_tname = rname
+            return gb_ptrtoint(c.b, ptr)
+        }
+        // Static type / module calls
+        let st_r = gl_dispatch_static(c, rname, mname, avals)
+        if str.len(st_r) > 0 { return st_r }
+        // User-defined struct static impl method: Type.method(args...)
+        if c.struct_idx.get_or(hash_str(rname), -1) >= 0 {
+            let asb = StrBuf.new()
+            i = 0
+            while i < aln {
+                if i > 0 { asb.push_str(", ") }
+                asb.push_str("i64 "); asb.push_str(avals[i])
+                i += 1
+            }
+            let fn_sb = StrBuf.new()
+            fn_sb.push_str("gr_u_"); fn_sb.push_str(rname); fn_sb.push_str("__"); fn_sb.push_str(mname)
+            let r = gb_call(c.b, "i64", fn_sb.to_str(), asb.to_str())
+            let mkey = StrBuf.new(); mkey.push_str(rname); mkey.push_str("__"); mkey.push_str(mname)
+            let imh = hash_str(mkey.to_str())
+            c.last_tag = c.fn_ret_tag.get_or(imh, 0)
+            let irni = c.fn_rname_idx.get_or(imh, 0)
+            if irni > 0 { c.last_tname = c.tname_pool[irni - 1] }
+            else { c.last_tname = rname }
+            return r
+        }
+    }
+
+    // Instance method call: evaluate receiver
+    let rv = gl_emit_expr(c, recv)
+    let rtag = c.last_tag
+    let rtname = c.last_tname
+    // User impl method?
+    if c.struct_idx.get_or(hash_str(rtname), -1) >= 0 {
+        let asb = StrBuf.new()
+        asb.push_str("i64 "); asb.push_str(rv)
+        i = 0
+        while i < aln {
+            asb.push_str(", i64 "); asb.push_str(avals[i])
+            i += 1
+        }
+        let fn_sb = StrBuf.new()
+        fn_sb.push_str("gr_u_")
+        fn_sb.push_str(rtname)
+        fn_sb.push_str("__")
+        fn_sb.push_str(mname)
+        let r = gb_call(c.b, "i64", fn_sb.to_str(), asb.to_str())
+        let mkey = StrBuf.new()
+        mkey.push_str(rtname); mkey.push_str("__"); mkey.push_str(mname)
+        let imh = hash_str(mkey.to_str())
+        c.last_tag = c.fn_ret_tag.get_or(imh, 0)
+        let irni = c.fn_rname_idx.get_or(imh, 0)
+        if irni > 0 { c.last_tname = c.tname_pool[irni - 1] }
+        else { c.last_tname = "i64" }
+        return r
+    }
+    gl_dispatch_method(c, rtag, rv, mname, avals)
+}
+
+pub fn gl_dispatch_static(c: GLowerCtx, rname: str, m: str, avals: Vec) -> str {
+    let pf = Vec.with_capacity(4)
+    if str.eq(rname, "Vec") == 1 || str.starts_with(rname, "Vec[") == 1 {
+        var r_v: str = ""
+        if str.eq(m, "new") == 1 { r_v = gl_rt_call(c, 2, "grace_vec_new", avals, pf) }
+        else if str.eq(m, "with_capacity") == 1 { pf.push(0); r_v = gl_rt_call(c, 2, "grace_vec_with_capacity", avals, pf) }
+        else if str.eq(m, "zeroed") == 1 { pf.push(0); r_v = gl_rt_call(c, 2, "grace_vec_zeroed", avals, pf) }
+        if str.len(r_v) > 0 { c.last_tname = rname; return r_v }
+    }
+    if str.eq(rname, "Bytes") == 1 {
+        if str.eq(m, "new") == 1 { return gl_rt_call(c, 3, "grace_bytes_new", avals, pf) }
+        if str.eq(m, "with_capacity") == 1 { pf.push(0); return gl_rt_call(c, 3, "grace_bytes_with_capacity", avals, pf) }
+        if str.eq(m, "zeroed") == 1 { pf.push(0); return gl_rt_call(c, 3, "grace_bytes_zeroed", avals, pf) }
+        if str.eq(m, "from_str") == 1 { pf.push(1); return gl_rt_call(c, 3, "grace_bytes_from_str", avals, pf) }
+    }
+    if str.eq(rname, "StrVec") == 1 {
+        if str.eq(m, "new") == 1 { return gl_rt_call(c, 4, "grace_strvec_new", avals, pf) }
+        if str.eq(m, "with_capacity") == 1 { pf.push(0); return gl_rt_call(c, 4, "grace_strvec_with_capacity", avals, pf) }
+    }
+    if str.eq(rname, "StringBuilder") == 1 {
+        if str.eq(m, "new") == 1 { return gl_rt_call(c, 8, "grace_sb_new", avals, pf) }
+        if str.eq(m, "with_capacity") == 1 { pf.push(0); return gl_rt_call(c, 8, "grace_sb_with_capacity", avals, pf) }
+    }
+    if str.eq(rname, "HashMap") == 1 {
+        if str.eq(m, "new") == 1 { return gl_rt_call(c, 11, "grace_map_new", avals, pf) }
+        if str.eq(m, "with_capacity") == 1 { pf.push(0); return gl_rt_call(c, 11, "grace_map_with_capacity", avals, pf) }
+    }
+    if str.eq(rname, "SecureMap") == 1 {
+        if str.eq(m, "new") == 1 { return gl_rt_call(c, 11, "grace_smap_new", avals, pf) }
+    }
+    if str.eq(rname, "HashSet") == 1 {
+        if str.eq(m, "new") == 1 { return gl_rt_call(c, 7, "grace_set_new", avals, pf) }
+        if str.eq(m, "with_capacity") == 1 { pf.push(0); return gl_rt_call(c, 7, "grace_set_with_capacity", avals, pf) }
+    }
+    if str.eq(rname, "StrMap") == 1 {
+        if str.eq(m, "new") == 1 { return gl_rt_call(c, 5, "grace_strmap_new", avals, pf) }
+        if str.eq(m, "with_capacity") == 1 { pf.push(0); return gl_rt_call(c, 5, "grace_strmap_with_capacity", avals, pf) }
+    }
+    if str.eq(rname, "Dict") == 1 {
+        if str.eq(m, "new") == 1 { return gl_rt_call(c, 6, "grace_dict_new", avals, pf) }
+        if str.eq(m, "with_capacity") == 1 { pf.push(0); return gl_rt_call(c, 6, "grace_dict_with_capacity", avals, pf) }
+    }
+    if str.eq(rname, "BinaryHeap") == 1 {
+        if str.eq(m, "new") == 1 { return gl_rt_call(c, 12, "grace_heap_new", avals, pf) }
+        if str.eq(m, "with_capacity") == 1 { pf.push(0); return gl_rt_call(c, 12, "grace_heap_with_capacity", avals, pf) }
+    }
+    if str.eq(rname, "Deque") == 1 {
+        if str.eq(m, "new") == 1 { return gl_rt_call(c, 20, "grace_deque_new", avals, pf) }
+        if str.eq(m, "with_capacity") == 1 { pf.push(0); return gl_rt_call(c, 20, "grace_deque_with_capacity", avals, pf) }
+    }
+    if str.eq(rname, "BitSet") == 1 {
+        if str.eq(m, "new") == 1 { pf.push(0); return gl_rt_call(c, 19, "grace_bitset_new", avals, pf) }
+    }
+    if str.eq(rname, "Rng") == 1 {
+        if str.eq(m, "seeded") == 1 { pf.push(0); return gl_rt_call(c, 21, "grace_rng_seeded", avals, pf) }
+    }
+    if str.eq(rname, "AtomicI64") == 1 {
+        if str.eq(m, "new") == 1 { pf.push(0); return gl_rt_call(c, 22, "grace_atomic_new", avals, pf) }
+    }
+    if str.eq(rname, "JsonDoc") == 1 {
+        if str.eq(m, "parse") == 1 { pf.push(1); return gl_rt_call(c, 10, "grace_json_parse", avals, pf) }
+    }
+    if str.eq(rname, "JsonBuilder") == 1 {
+        if str.eq(m, "new") == 1 { return gl_rt_call(c, 9, "grace_jb_new", avals, pf) }
+    }
+    if str.eq(rname, "TomlDoc") == 1 || str.eq(rname, "toml") == 1 {
+        if str.eq(m, "parse") == 1 { pf.push(1); return gl_rt_call(c, 14, "grace_toml_parse", avals, pf) }
+        if str.eq(m, "validate") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_toml_validate", avals, pf) }
+        if str.eq(m, "to_json") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_toml_str_to_json", avals, pf) }
+    }
+    if str.eq(rname, "TomlBuilder") == 1 {
+        if str.eq(m, "new") == 1 { return gl_rt_call(c, 15, "grace_tb_new", avals, pf) }
+    }
+    if str.eq(rname, "YamlBuilder") == 1 {
+        if str.eq(m, "new") == 1 { return gl_rt_call(c, 17, "grace_yb_new", avals, pf) }
+    }
+    if str.eq(rname, "YamlDoc") == 1 || str.eq(rname, "yaml") == 1 {
+        if str.eq(m, "parse") == 1 { pf.push(1); return gl_rt_call(c, 16, "grace_yaml_parse", avals, pf) }
+    }
+    if str.eq(rname, "str") == 1 {
+        if str.eq(m, "len") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_str_len", avals, pf) }
+        if str.eq(m, "eq") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 0, "grace_str_eq", avals, pf) }
+        if str.eq(m, "cmp") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 0, "grace_str_cmp", avals, pf) }
+        if str.eq(m, "find") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 0, "grace_str_find", avals, pf) }
+        if str.eq(m, "find_from") == 1 { pf.push(1); pf.push(1); pf.push(0); return gl_rt_call(c, 0, "grace_str_find_from", avals, pf) }
+        if str.eq(m, "contains") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 0, "gr_str_contains", avals, pf) }
+        if str.eq(m, "starts_with") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 0, "grace_str_starts_with", avals, pf) }
+        if str.eq(m, "ends_with") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 0, "grace_str_ends_with", avals, pf) }
+        if str.eq(m, "count_byte") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, 0, "grace_str_count_byte", avals, pf) }
+        if str.eq(m, "is_valid_utf8") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_str_is_valid_utf8", avals, pf) }
+        if str.eq(m, "parse_i64_or") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, 0, "grace_str_parse_i64_or", avals, pf) }
+        if str.eq(m, "trim") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_str_trim", avals, pf) }
+        if str.eq(m, "to_lower") == 1 || str.eq(m, "to_ascii_lower") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_str_to_ascii_lower", avals, pf) }
+        if str.eq(m, "to_upper") == 1 || str.eq(m, "to_ascii_upper") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_str_to_ascii_upper", avals, pf) }
+        if str.eq(m, "from_i64") == 1 { pf.push(0); return gl_rt_call(c, 1, "grace_str_from_i64", avals, pf) }
+        if str.eq(m, "byte_at") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, 0, "grace_str_byte_at", avals, pf) }
+        if str.eq(m, "slice") == 1 { pf.push(1); pf.push(0); pf.push(0); return gl_rt_call(c, 1, "grace_str_slice", avals, pf) }
+        if str.eq(m, "concat") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 1, "grace_str_concat", avals, pf) }
+        if str.eq(m, "from_byte") == 1 { pf.push(0); return gl_rt_call(c, 1, "grace_str_from_byte", avals, pf) }
+        if str.eq(m, "replace_all") == 1 { pf.push(1); pf.push(1); pf.push(1); return gl_rt_call(c, 1, "grace_str_replace_all", avals, pf) }
+        if str.eq(m, "split") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 4, "grace_str_split", avals, pf) }
+        if str.eq(m, "lines") == 1 { pf.push(1); return gl_rt_call(c, 4, "grace_str_lines", avals, pf) }
+        if str.eq(m, "pad_left") == 1 { pf.push(1); pf.push(0); pf.push(1); return gl_rt_call(c, 1, "grace_str_pad_left", avals, pf) }
+        if str.eq(m, "pad_right") == 1 { pf.push(1); pf.push(0); pf.push(1); return gl_rt_call(c, 1, "grace_str_pad_right", avals, pf) }
+        if str.eq(m, "is_empty") == 1 {
+            pf.push(1)
+            let sl = gl_rt_call(c, 0, "grace_str_len", avals, pf)
+            c.last_tag = 0; c.last_tname = "bool"
+            return gb_icmp(c.b, "eq", "i64", sl, "0")
+        }
+        if str.eq(m, "from_f64") == 1 { pf.push(0); pf.push(0); return gl_rt_call(c, 1, "grace_str_from_f64", avals, pf) }
+        if str.eq(m, "parse_f64") == 1 { pf.push(1); return gl_rt_call(c, 13, "grace_str_parse_f64_bits", avals, pf) }
+        if str.eq(m, "parse_f64_bits") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_str_parse_f64_bits", avals, pf) }
+        if str.eq(m, "parse_f64_or") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, 13, "grace_str_parse_f64_or", avals, pf) }
+        if str.eq(m, "parse_i64") == 1 {
+            let a2 = Vec.with_capacity(2); a2.push(avals[0]); a2.push("0")
+            pf.push(1); pf.push(0); return gl_rt_call(c, 0, "grace_str_parse_i64_or", a2, pf)
+        }
+        if str.eq(m, "parse_i64_or") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, 0, "grace_str_parse_i64_or", avals, pf) }
+        if str.eq(m, "strip_prefix") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 1, "grace_str_strip_prefix", avals, pf) }
+        if str.eq(m, "strip_suffix") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 1, "grace_str_strip_suffix", avals, pf) }
+        if str.eq(m, "repeat") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, 1, "grace_str_repeat", avals, pf) }
+        if str.eq(m, "rfind") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 0, "grace_str_rfind", avals, pf) }
+    }
+    if str.eq(rname, "io") == 1 {
+        if str.eq(m, "print") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_io_print", avals, pf) }
+        if str.eq(m, "println") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_io_println", avals, pf) }
+        if str.eq(m, "eprint") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_io_eprint", avals, pf) }
+        if str.eq(m, "eprintln") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_io_eprintln", avals, pf) }
+        if str.eq(m, "flush") == 1 { return gl_rt_call(c, -1, "grace_io_flush", avals, pf) }
+    }
+    if str.eq(rname, "fs") == 1 {
+        if str.eq(m, "read_text") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_fs_read_text", avals, pf) }
+        if str.eq(m, "write_text") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 0, "grace_fs_write_text", avals, pf) }
+        if str.eq(m, "exists") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_fs_exists", avals, pf) }
+        if str.eq(m, "is_file") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_fs_is_file", avals, pf) }
+        if str.eq(m, "is_dir") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_fs_is_dir", avals, pf) }
+        if str.eq(m, "mkdir_all") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_fs_mkdir_all", avals, pf) }
+        if str.eq(m, "remove") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_fs_remove", avals, pf) }
+        if str.eq(m, "remove_all") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_fs_remove_all", avals, pf) }
+        if str.eq(m, "path_join") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 1, "grace_fs_path_join", avals, pf) }
+        if str.eq(m, "path_stem") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_fs_path_stem", avals, pf) }
+        if str.eq(m, "path_ext") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_fs_path_ext", avals, pf) }
+        if str.eq(m, "path_parent") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_fs_path_parent", avals, pf) }
+        if str.eq(m, "list_dir") == 1 { pf.push(1); return gl_rt_call(c, 4, "grace_fs_list_dir", avals, pf) }
+        if str.eq(m, "glob_match") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 0, "grace_fs_glob_match", avals, pf) }
+        if str.eq(m, "append_text") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 0, "grace_fs_append_text", avals, pf) }
+        if str.eq(m, "read_lines") == 1 { pf.push(1); return gl_rt_call(c, 4, "grace_fs_read_lines", avals, pf) }
+        if str.eq(m, "walk_dir") == 1 { pf.push(1); return gl_rt_call(c, 4, "grace_fs_walk_dir", avals, pf) }
+        if str.eq(m, "abs_path") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_fs_abs_path", avals, pf) }
+        if str.eq(m, "file_size") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_fs_file_size", avals, pf) }
+        if str.eq(m, "chmod_exec") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_fs_chmod_exec", avals, pf) }
+        if str.eq(m, "copy_file") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 0, "grace_fs_copy_file", avals, pf) }
+        if str.eq(m, "hard_link") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 0, "grace_fs_hard_link", avals, pf) }
+        if str.eq(m, "mtime_sec") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_fs_mtime_sec", avals, pf) }
+        if str.eq(m, "read_bytes") == 1 { pf.push(1); return gl_rt_call(c, 3, "grace_fs_read_bytes", avals, pf) }
+        if str.eq(m, "write_bytes") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 0, "grace_fs_write_bytes", avals, pf) }
+        if str.eq(m, "rename") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 0, "grace_fs_rename", avals, pf) }
+    }
+    if str.eq(rname, "sys") == 1 {
+        if str.eq(m, "env") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_sys_env", avals, pf) }
+        if str.eq(m, "temp_dir") == 1 { return gl_rt_call(c, 1, "grace_sys_temp_dir", avals, pf) }
+        if str.eq(m, "exec_capture") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_sys_exec_capture", avals, pf) }
+        if str.eq(m, "last_stdout") == 1 { return gl_rt_call(c, 1, "grace_sys_last_stdout", avals, pf) }
+        if str.eq(m, "last_stderr") == 1 { return gl_rt_call(c, 1, "grace_sys_last_stderr", avals, pf) }
+        if str.eq(m, "argc") == 1 { return gl_rt_call(c, 0, "grace_sys_argc", avals, pf) }
+        if str.eq(m, "arg") == 1 { pf.push(0); return gl_rt_call(c, 1, "grace_sys_arg", avals, pf) }
+        if str.eq(m, "exit") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_sys_exit", avals, pf) }
+        if str.eq(m, "os") == 1 { return gl_rt_call(c, 1, "grace_sys_os", avals, pf) }
+        if str.eq(m, "arch") == 1 { return gl_rt_call(c, 1, "grace_sys_arch", avals, pf) }
+        if str.eq(m, "cwd") == 1 { return gl_rt_call(c, 1, "grace_sys_cwd", avals, pf) }
+        if str.eq(m, "pid") == 1 { return gl_rt_call(c, 0, "grace_sys_pid", avals, pf) }
+        if str.eq(m, "set_env") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 0, "grace_sys_set_env", avals, pf) }
+        if str.eq(m, "unset_env") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_sys_unset_env", avals, pf) }
+        if str.eq(m, "has_env") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_sys_has_env", avals, pf) }
+        if str.eq(m, "chdir") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_sys_chdir", avals, pf) }
+        if str.eq(m, "exec_argv") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_sys_exec_argv", avals, pf) }
+        if str.eq(m, "exec_capture_stdin") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 0, "grace_sys_exec_capture_stdin", avals, pf) }
+        if str.eq(m, "exec_parallel") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, 0, "grace_sys_exec_parallel", avals, pf) }
+        if str.eq(m, "find_in_path") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_sys_find_in_path", avals, pf) }
+        if str.eq(m, "read_stdin_all") == 1 { return gl_rt_call(c, 1, "grace_sys_read_stdin_all", avals, pf) }
+        if str.eq(m, "read_stdin_bytes") == 1 { pf.push(0); return gl_rt_call(c, 1, "grace_sys_read_stdin_bytes", avals, pf) }
+        if str.eq(m, "read_stdin_line") == 1 { return gl_rt_call(c, 1, "grace_sys_read_stdin_line", avals, pf) }
+        if str.eq(m, "stdin_eof") == 1 { return gl_rt_call(c, 0, "grace_sys_stdin_eof", avals, pf) }
+        if str.eq(m, "cpu_count") == 1 { return gl_rt_call(c, 0, "grace_sys_cpu_count", avals, pf) }
+        if str.eq(m, "home_dir") == 1 { return gl_rt_call(c, 1, "grace_sys_home_dir", avals, pf) }
+    }
+    if str.eq(rname, "math") == 1 {
+        if str.eq(m, "popcnt") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_math_popcnt", avals, pf) }
+        if str.eq(m, "clz") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_math_clz", avals, pf) }
+        if str.eq(m, "ctz") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_math_ctz", avals, pf) }
+        if str.eq(m, "rotl") == 1 { pf.push(0); pf.push(0); return gl_rt_call(c, 0, "grace_math_rotl", avals, pf) }
+        if str.eq(m, "rotr") == 1 { pf.push(0); pf.push(0); return gl_rt_call(c, 0, "grace_math_rotr", avals, pf) }
+        if str.eq(m, "saturating_add") == 1 { pf.push(0); pf.push(0); return gl_rt_call(c, 0, "grace_math_saturating_add", avals, pf) }
+        if str.eq(m, "saturating_sub") == 1 { pf.push(0); pf.push(0); return gl_rt_call(c, 0, "grace_math_saturating_sub", avals, pf) }
+        if str.eq(m, "gcd") == 1 { pf.push(0); pf.push(0); return gl_rt_call(c, 0, "gr_math_gcd", avals, pf) }
+        if str.eq(m, "lcm") == 1 { pf.push(0); pf.push(0); return gl_rt_call(c, 0, "gr_math_lcm", avals, pf) }
+        if str.eq(m, "isqrt") == 1 { pf.push(0); return gl_rt_call(c, 0, "gr_math_isqrt", avals, pf) }
+        if str.eq(m, "clamp") == 1 { pf.push(0); pf.push(0); pf.push(0); return gl_rt_call(c, 0, "gr_math_clamp", avals, pf) }
+    }
+    if str.eq(rname, "bits") == 1 {
+        if str.eq(m, "zigzag_encode") == 1 {
+            let s1 = gb_binop(c.b, "shl", "i64", avals[0], "1")
+            let s2 = gb_binop(c.b, "ashr", "i64", avals[0], "63")
+            return gb_binop(c.b, "xor", "i64", s1, s2)
+        }
+        if str.eq(m, "zigzag_decode") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_bits_zigzag_decode", avals, pf) }
+        if str.eq(m, "varint_len") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_bits_varint_len", avals, pf) }
+        if str.eq(m, "bswap32") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_bits_bswap32", avals, pf) }
+        if str.eq(m, "bswap64") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_bits_bswap64", avals, pf) }
+        if str.eq(m, "bswap16") == 1 {
+            let t16 = gb_trunc(c.b, "i64", avals[0], "i16")
+            let sw = gb_call(c.b, "i16", "llvm.bswap.i16", str.concat("i16 ", t16))
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_zext(c.b, "i16", sw, "i64")
+        }
+        if str.eq(m, "ctz") == 1 {
+            let sb = StrBuf.new(); sb.push_str("i64 "); sb.push_str(avals[0]); sb.push_str(", i1 false")
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_call(c.b, "i64", "llvm.cttz.i64", sb.to_str())
+        }
+        if str.eq(m, "clz") == 1 {
+            let sb = StrBuf.new(); sb.push_str("i64 "); sb.push_str(avals[0]); sb.push_str(", i1 false")
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_call(c.b, "i64", "llvm.ctlz.i64", sb.to_str())
+        }
+        if str.eq(m, "popcnt") == 1 {
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_call(c.b, "i64", "llvm.ctpop.i64", str.concat("i64 ", avals[0]))
+        }
+        if str.eq(m, "blsr") == 1 {
+            let m1 = gb_binop(c.b, "sub", "i64", avals[0], "1")
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_binop(c.b, "and", "i64", avals[0], m1)
+        }
+        if str.eq(m, "blsi") == 1 {
+            let neg = gb_binop(c.b, "sub", "i64", "0", avals[0])
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_binop(c.b, "and", "i64", avals[0], neg)
+        }
+    }
+    if str.eq(rname, "hint") == 1 {
+        if str.eq(m, "unlikely") == 1 || str.eq(m, "likely") == 1 || str.eq(m, "black_box") == 1 {
+            c.last_tag = 0; c.last_tname = "i64"
+            return avals[0]
+        }
+        if str.eq(m, "prefetch_read") == 1 { c.last_tag = 0; c.last_tname = "i64"; return "0" }
+    }
+    if str.eq(rname, "u8x32") == 1 {
+        if str.eq(m, "splat") == 1 {
+            let b8 = gb_trunc(c.b, "i64", avals[0], "i8")
+            let v0 = gb_insertelement(c.b, "<32 x i8>", "poison", "i8", b8, "0")
+            let vs = gb_shufflevector_splat(c.b, "<32 x i8>", v0, 32)
+            c.last_tag = 26; c.last_tname = "u8x32"
+            return gb_simd_box(c.b, "<32 x i8>", vs, 32)
+        }
+        if str.eq(m, "load") == 1 {
+            let bp = gb_inttoptr(c.b, avals[0])
+            let dp = gb_load(c.b, "ptr", bp)
+            let ep = gb_gep(c.b, "i8", dp, avals[1])
+            let lv = gb_load_align(c.b, "<32 x i8>", ep, 1)
+            c.last_tag = 26; c.last_tname = "u8x32"
+            return gb_simd_box(c.b, "<32 x i8>", lv, 32)
+        }
+    }
+    if str.eq(rname, "u8x16") == 1 {
+        if str.eq(m, "load") == 1 {
+            let bp = gb_inttoptr(c.b, avals[0])
+            let dp = gb_load(c.b, "ptr", bp)
+            let ep = gb_gep(c.b, "i8", dp, avals[1])
+            let lv = gb_load_align(c.b, "<16 x i8>", ep, 1)
+            c.last_tag = 27; c.last_tname = "u8x16"
+            return gb_simd_box(c.b, "<16 x i8>", lv, 16)
+        }
+    }
+    if str.eq(rname, "i32x8") == 1 {
+        if str.eq(m, "load_vec") == 1 {
+            let vp = gb_inttoptr(c.b, avals[0])
+            let dp = gb_load(c.b, "ptr", vp)
+            var vec_r: str = "poison"
+            var li: i64 = 0
+            while li < 8 {
+                let idx_r = gb_binop(c.b, "add", "i64", avals[1], str.from_i64(li))
+                let ep = gb_gep(c.b, "i64", dp, idx_r)
+                let v64 = gb_load(c.b, "i64", ep)
+                let v32 = gb_trunc(c.b, "i64", v64, "i32")
+                vec_r = gb_insertelement(c.b, "<8 x i32>", vec_r, "i32", v32, str.from_i64(li))
+                li += 1
+            }
+            c.last_tag = 29; c.last_tname = "i32x8"
+            return gb_simd_box(c.b, "<8 x i32>", vec_r, 32)
+        }
+    }
+    if str.eq(rname, "i64x4") == 1 {
+        if str.eq(m, "splat") == 1 {
+            let v0 = gb_insertelement(c.b, "<4 x i64>", "poison", "i64", avals[0], "0")
+            let vs = gb_shufflevector_splat(c.b, "<4 x i64>", v0, 4)
+            c.last_tag = 30; c.last_tname = "i64x4"
+            return gb_simd_box(c.b, "<4 x i64>", vs, 32)
+        }
+    }
+    if str.eq(rname, "f64x4") == 1 {
+        if str.eq(m, "splat") == 1 {
+            let df = gb_bitcast(c.b, "i64", avals[0], "double")
+            let v0 = gb_insertelement(c.b, "<4 x double>", "poison", "double", df, "0")
+            let vs = gb_shufflevector_splat(c.b, "<4 x double>", v0, 4)
+            c.last_tag = 31; c.last_tname = "f64x4"
+            return gb_simd_box(c.b, "<4 x double>", vs, 32)
+        }
+    }
+    if str.eq(rname, "crypto") == 1 {
+        if str.eq(m, "sha256_str") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_crypto_sha256_str", avals, pf) }
+        if str.eq(m, "sha256_bytes") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_crypto_sha256_bytes", avals, pf) }
+        if str.eq(m, "ct_eq_str") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 0, "grace_crypto_ct_eq_str", avals, pf) }
+        if str.eq(m, "hmac_sha256_str") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 1, "grace_crypto_hmac_sha256_str", avals, pf) }
+    }
+    if str.eq(rname, "hash") == 1 {
+        if str.eq(m, "crc32c_bytes") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_hash_crc32c_bytes", avals, pf) }
+        if str.eq(m, "crc32c_str") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_hash_crc32c_str", avals, pf) }
+        if str.eq(m, "wyhash_u64") == 1 { pf.push(0); pf.push(0); return gl_rt_call(c, 0, "grace_hash_wyhash_u64", avals, pf) }
+    }
+    if str.eq(rname, "enc") == 1 {
+        if str.eq(m, "base64_encode_bytes") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_enc_base64_encode_bytes", avals, pf) }
+        if str.eq(m, "base64_encode_str") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_enc_base64_encode_str", avals, pf) }
+        if str.eq(m, "base64url_encode_bytes") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_enc_base64url_encode_bytes", avals, pf) }
+        if str.eq(m, "base64_decode") == 1 { pf.push(1); return gl_rt_call(c, 3, "grace_enc_base64_decode", avals, pf) }
+        if str.eq(m, "hex_encode_str") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_enc_hex_encode_str", avals, pf) }
+        if str.eq(m, "hex_decode") == 1 { pf.push(1); return gl_rt_call(c, 3, "grace_enc_hex_decode", avals, pf) }
+    }
+    if str.eq(rname, "sort") == 1 {
+        if str.eq(m, "i64_asc") == 1 || str.eq(m, "asc") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_sort_i64_asc", avals, pf) }
+        if str.eq(m, "i64_desc") == 1 || str.eq(m, "desc") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_sort_i64_desc", avals, pf) }
+    }
+    if str.eq(rname, "json") == 1 {
+        if str.eq(m, "validate") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_json_validate", avals, pf) }
+        if str.eq(m, "parse") == 1 { pf.push(1); return gl_rt_call(c, 10, "grace_json_parse", avals, pf) }
+    }
+    if str.eq(rname, "time") == 1 {
+        if str.eq(m, "now_ns") == 1 { return gl_rt_call(c, 0, "grace_time_now_ns", avals, pf) }
+        if str.eq(m, "unix_sec") == 1 { return gl_rt_call(c, 0, "grace_time_unix_sec", avals, pf) }
+        if str.eq(m, "unix_ms") == 1 { return gl_rt_call(c, 0, "grace_time_unix_ms", avals, pf) }
+        if str.eq(m, "format_iso8601") == 1 { pf.push(0); return gl_rt_call(c, 1, "grace_time_format_iso8601", avals, pf) }
+        if str.eq(m, "format_http_date") == 1 { pf.push(0); return gl_rt_call(c, 1, "grace_time_format_http_date", avals, pf) }
+        if str.eq(m, "sleep_ms") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_time_sleep_ms", avals, pf) }
+    }
+    if str.eq(rname, "Dict") == 1 {
+        if str.eq(m, "new") == 1 { return gl_rt_call(c, 6, "grace_dict_new", avals, pf) }
+        if str.eq(m, "with_capacity") == 1 { pf.push(0); return gl_rt_call(c, 6, "grace_dict_with_capacity", avals, pf) }
+    }
+    if str.eq(rname, "JsonBuilder") == 1 {
+        if str.eq(m, "new") == 1 { return gl_rt_call(c, 9, "grace_jb_new", avals, pf) }
+    }
+    if str.eq(rname, "Regex") == 1 {
+        if str.eq(m, "compile") == 1 { pf.push(1); return gl_rt_call(c, 23, "grace_regex_compile", avals, pf) }
+    }
+    if str.eq(rname, "regex") == 1 {
+        if str.eq(m, "is_match") == 1 {
+            let rp = gb_call(c.b, "ptr", "grace_regex_compile", str.concat("ptr ", gb_inttoptr(c.b, avals[0])))
+            let sb = StrBuf.new(); sb.push_str("ptr "); sb.push_str(rp); sb.push_str(", ptr "); sb.push_str(gb_inttoptr(c.b, avals[1]))
+            c.last_tag = 0; c.last_tname = "bool"
+            return gb_call(c.b, "i64", "grace_regex_is_match", sb.to_str())
+        }
+        if str.eq(m, "replace_all") == 1 {
+            let rp = gb_call(c.b, "ptr", "grace_regex_compile", str.concat("ptr ", gb_inttoptr(c.b, avals[0])))
+            let sb = StrBuf.new(); sb.push_str("ptr "); sb.push_str(rp); sb.push_str(", ptr "); sb.push_str(gb_inttoptr(c.b, avals[1])); sb.push_str(", ptr "); sb.push_str(gb_inttoptr(c.b, avals[2]))
+            c.last_tag = 1; c.last_tname = "str"
+            return gb_call_ptr_ret(c.b, "grace_regex_replace_all", sb.to_str())
+        }
+    }
+    if str.eq(rname, "Cli") == 1 {
+        if str.eq(m, "new") == 1 { pf.push(1); pf.push(1); pf.push(1); return gl_rt_call(c, 24, "grace_cli_new", avals, pf) }
+    }
+    if str.eq(rname, "cli") == 1 {
+        if str.eq(m, "strip_ansi") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_ansi_strip", avals, pf) }
+        var code_s: str = ""
+        if str.eq(m, "red") == 1 { code_s = "31" }
+        else if str.eq(m, "green") == 1 { code_s = "32" }
+        else if str.eq(m, "yellow") == 1 { code_s = "33" }
+        else if str.eq(m, "blue") == 1 { code_s = "34" }
+        else if str.eq(m, "bold") == 1 { code_s = "1" }
+        else if str.eq(m, "dim") == 1 { code_s = "2" }
+        if str.len(code_s) > 0 {
+            let cs = gb_inttoptr(c.b, gb_str_const(c.b, code_s))
+            let ts = gb_inttoptr(c.b, avals[0])
+            let sb = StrBuf.new(); sb.push_str("ptr "); sb.push_str(cs); sb.push_str(", ptr "); sb.push_str(ts)
+            c.last_tag = 1; c.last_tname = "str"
+            return gb_call_ptr_ret(c.b, "grace_ansi_wrap", sb.to_str())
+        }
+    }
+    if str.eq(rname, "HttpServer") == 1 {
+        if str.eq(m, "new") == 1 { return gl_rt_call(c, 33, "grace_http_new", avals, pf) }
+    }
+    if str.eq(rname, "Response") == 1 {
+        if str.eq(m, "json") == 1 {
+            let a2 = Vec.with_capacity(2)
+            if avals.len() == 1 { a2.push("200"); a2.push(avals[0]) } else { a2.push(avals[0]); a2.push(avals[1]) }
+            pf.push(0); pf.push(1); return gl_rt_call(c, 35, "grace_http_resp_json", a2, pf)
+        }
+        if str.eq(m, "text") == 1 {
+            let a2 = Vec.with_capacity(2)
+            if avals.len() == 1 { a2.push("200"); a2.push(avals[0]) } else { a2.push(avals[0]); a2.push(avals[1]) }
+            pf.push(0); pf.push(1); return gl_rt_call(c, 35, "grace_http_resp_text", a2, pf)
+        }
+        if str.eq(m, "html") == 1 {
+            let a2 = Vec.with_capacity(2)
+            if avals.len() == 1 { a2.push("200"); a2.push(avals[0]) } else { a2.push(avals[0]); a2.push(avals[1]) }
+            pf.push(0); pf.push(1); return gl_rt_call(c, 35, "grace_http_resp_html", a2, pf)
+        }
+        if str.eq(m, "empty") == 1 { pf.push(0); return gl_rt_call(c, 35, "grace_http_resp_empty", avals, pf) }
+        if str.eq(m, "redirect") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, 35, "grace_http_resp_redirect", avals, pf) }
+        if str.eq(m, "new") == 1 { pf.push(0); pf.push(1); pf.push(1); return gl_rt_call(c, 35, "grace_http_resp_new", avals, pf) }
+    }
+    if str.eq(rname, "http") == 1 {
+        if str.eq(m, "url_encode") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_url_encode", avals, pf) }
+        if str.eq(m, "url_decode") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_url_decode", avals, pf) }
+        if str.eq(m, "get") == 1 {
+            let a5 = Vec.with_capacity(5)
+            a5.push(gb_str_const(c.b, "GET")); a5.push(avals[0]); a5.push(gb_str_const(c.b, "")); a5.push(gb_str_const(c.b, "")); a5.push(gb_str_const(c.b, ""))
+            pf.push(1); pf.push(1); pf.push(1); pf.push(1); pf.push(1)
+            return gl_rt_call(c, 36, "grace_http_client_request", a5, pf)
+        }
+        if str.eq(m, "post_json") == 1 {
+            let a5 = Vec.with_capacity(5)
+            a5.push(gb_str_const(c.b, "POST")); a5.push(avals[0]); a5.push(avals[1]); a5.push(gb_str_const(c.b, "application/json")); a5.push(gb_str_const(c.b, ""))
+            pf.push(1); pf.push(1); pf.push(1); pf.push(1); pf.push(1)
+            return gl_rt_call(c, 36, "grace_http_client_request", a5, pf)
+        }
+        if str.eq(m, "request") == 1 {
+            pf.push(1); pf.push(1); pf.push(1); pf.push(1); pf.push(1)
+            return gl_rt_call(c, 36, "grace_http_client_request", avals, pf)
+        }
+    }
+    if str.eq(rname, "web") == 1 {
+        if str.eq(m, "escape_html") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_web_escape_html", avals, pf) }
+        if str.eq(m, "slugify") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_web_slugify", avals, pf) }
+        if str.eq(m, "markdown_to_html") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_web_markdown_to_html", avals, pf) }
+        if str.eq(m, "islands_runtime_js") == 1 { return gl_rt_call(c, 1, "grace_web_islands_runtime_js", avals, pf) }
+        if str.eq(m, "escape_attr") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_web_escape_attr", avals, pf) }
+        if str.eq(m, "minify_css") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_web_minify_css", avals, pf) }
+        if str.eq(m, "highlight_grace") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_web_highlight_grace", avals, pf) }
+        if str.eq(m, "document") == 1 { pf.push(1); pf.push(1); pf.push(1); pf.push(1); pf.push(1); return gl_rt_call(c, 1, "grace_web_document", avals, pf) }
+        if str.eq(m, "island_tag") == 1 { pf.push(1); pf.push(1); pf.push(1); pf.push(1); pf.push(1); return gl_rt_call(c, 1, "grace_web_island_tag", avals, pf) }
+    }
+    ""
+}
+
+pub fn gl_dispatch_method(c: GLowerCtx, rtag: i64, rv: str, m: str, avals: Vec) -> str {
+    let args = Vec.with_capacity(8)
+    let pf = Vec.with_capacity(8)
+    args.push(rv)
+    pf.push(1)
+    var i: i64 = 0
+    while i < avals.len() { args.push(avals[i]); i += 1 }
+
+    // str (1)
+    if rtag == 1 {
+        if str.eq(m, "len") == 1 { return gl_rt_call(c, 0, "grace_str_len", args, pf) }
+        if str.eq(m, "is_empty") == 1 {
+            let sl = gl_rt_call(c, 0, "grace_str_len", args, pf)
+            c.last_tag = 0; c.last_tname = "bool"
+            return gb_icmp(c.b, "eq", "i64", sl, "0")
+        }
+        if str.eq(m, "trim") == 1 { return gl_rt_call(c, 1, "grace_str_trim", args, pf) }
+        if str.eq(m, "to_lower") == 1 || str.eq(m, "to_ascii_lower") == 1 { return gl_rt_call(c, 1, "grace_str_to_ascii_lower", args, pf) }
+        if str.eq(m, "to_upper") == 1 || str.eq(m, "to_ascii_upper") == 1 { return gl_rt_call(c, 1, "grace_str_to_ascii_upper", args, pf) }
+        if str.eq(m, "contains") == 1 { pf.push(1); return gl_rt_call(c, 0, "gr_str_contains", args, pf) }
+        if str.eq(m, "starts_with") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_str_starts_with", args, pf) }
+        if str.eq(m, "ends_with") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_str_ends_with", args, pf) }
+        if str.eq(m, "replace") == 1 || str.eq(m, "replace_all") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 1, "grace_str_replace_all", args, pf) }
+        if str.eq(m, "strip_prefix") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_str_strip_prefix", args, pf) }
+        if str.eq(m, "strip_suffix") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_str_strip_suffix", args, pf) }
+        if str.eq(m, "repeat") == 1 { pf.push(0); return gl_rt_call(c, 1, "grace_str_repeat", args, pf) }
+        if str.eq(m, "slice") == 1 { pf.push(0); pf.push(0); return gl_rt_call(c, 1, "grace_str_slice", args, pf) }
+        if str.eq(m, "find") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_str_find", args, pf) }
+        if str.eq(m, "rfind") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_str_rfind", args, pf) }
+        if str.eq(m, "parse_i64") == 1 { args.push("0"); pf.push(0); return gl_rt_call(c, 0, "grace_str_parse_i64_or", args, pf) }
+        if str.eq(m, "parse_i64_or") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_str_parse_i64_or", args, pf) }
+        if str.eq(m, "parse_f64") == 1 { return gl_rt_call(c, 13, "grace_str_parse_f64_bits", args, pf) }
+        if str.eq(m, "parse_f64_or") == 1 { pf.push(0); return gl_rt_call(c, 13, "grace_str_parse_f64_or", args, pf) }
+        if str.eq(m, "split") == 1 { pf.push(1); return gl_rt_call(c, 4, "grace_str_split", args, pf) }
+        if str.eq(m, "lines") == 1 { return gl_rt_call(c, 4, "grace_str_lines", args, pf) }
+        if str.eq(m, "byte_at") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_str_byte_at", args, pf) }
+    }
+    // Dict (6)
+    if rtag == 6 {
+        if str.eq(m, "set") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, -1, "grace_dict_set", args, pf) }
+        if str.eq(m, "get") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_dict_get", args, pf) }
+        if str.eq(m, "get_or") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 1, "grace_dict_get_or", args, pf) }
+        if str.eq(m, "contains") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_dict_contains", args, pf) }
+        if str.eq(m, "remove") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_dict_remove", args, pf) }
+        if str.eq(m, "len") == 1 { return gl_rt_call(c, 0, "grace_dict_len", args, pf) }
+        if str.eq(m, "keys") == 1 { return gl_rt_call(c, 4, "grace_dict_keys", args, pf) }
+        if str.eq(m, "clear") == 1 { return gl_rt_call(c, -1, "grace_dict_clear", args, pf) }
+    }
+    // JsonBuilder (9)
+    if rtag == 9 {
+        if str.eq(m, "begin_obj") == 1 { return gl_rt_call(c, -1, "grace_jb_begin_obj", args, pf) }
+        if str.eq(m, "end_obj") == 1 { return gl_rt_call(c, -1, "grace_jb_end_obj", args, pf) }
+        if str.eq(m, "begin_arr") == 1 { return gl_rt_call(c, -1, "grace_jb_begin_arr", args, pf) }
+        if str.eq(m, "end_arr") == 1 { return gl_rt_call(c, -1, "grace_jb_end_arr", args, pf) }
+        if str.eq(m, "key") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_jb_key", args, pf) }
+        if str.eq(m, "kv_str") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, -1, "grace_jb_kv_str", args, pf) }
+        if str.eq(m, "kv_i64") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, -1, "grace_jb_kv_i64", args, pf) }
+        if str.eq(m, "kv_f64") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, -1, "grace_jb_kv_f64", args, pf) }
+        if str.eq(m, "kv_bool") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, -1, "grace_jb_kv_bool", args, pf) }
+        if str.eq(m, "kv_null") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_jb_kv_null", args, pf) }
+        if str.eq(m, "push_str") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_jb_push_str", args, pf) }
+        if str.eq(m, "push_i64") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_jb_push_i64", args, pf) }
+        if str.eq(m, "finish") == 1 { return gl_rt_call(c, 1, "grace_jb_finish", args, pf) }
+    }
+    // JsonDoc (10)
+    if rtag == 10 {
+        if str.eq(m, "is_valid") == 1 { return gl_rt_call(c, 0, "grace_json_is_valid", args, pf) }
+        if str.eq(m, "has_key") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_json_has_key", args, pf) }
+        if str.eq(m, "get_str") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_json_get_str", args, pf) }
+        if str.eq(m, "get_i64") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_json_get_i64", args, pf) }
+        if str.eq(m, "get_bool") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_json_get_bool", args, pf) }
+        if str.eq(m, "get_path") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_json_get_path", args, pf) }
+        if str.eq(m, "get_path_i64") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_json_get_path_i64", args, pf) }
+    }
+    // Regex (23)
+    if rtag == 23 {
+        if str.eq(m, "is_valid") == 1 { return gl_rt_call(c, 0, "grace_regex_is_valid", args, pf) }
+        if str.eq(m, "is_match") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_regex_is_match", args, pf) }
+        if str.eq(m, "find") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_regex_find", args, pf) }
+        if str.eq(m, "find_start") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_regex_find_start", args, pf) }
+        if str.eq(m, "find_end") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_regex_find_end", args, pf) }
+        if str.eq(m, "group") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, 1, "grace_regex_group", args, pf) }
+        if str.eq(m, "find_all") == 1 { pf.push(1); return gl_rt_call(c, 4, "grace_regex_find_all", args, pf) }
+        if str.eq(m, "replace_all") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 1, "grace_regex_replace_all", args, pf) }
+    }
+    // Cli (24)
+    if rtag == 24 {
+        if str.eq(m, "flag") == 1 { pf.push(1); pf.push(1); pf.push(1); return gl_rt_call(c, -1, "grace_cli_flag", args, pf) }
+        if str.eq(m, "opt") == 1 { pf.push(1); pf.push(1); pf.push(1); pf.push(1); return gl_rt_call(c, -1, "grace_cli_opt", args, pf) }
+        if str.eq(m, "parse_args") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_cli_parse_args", args, pf) }
+        if str.eq(m, "subcommand") == 1 { return gl_rt_call(c, 1, "grace_cli_subcommand", args, pf) }
+        if str.eq(m, "has") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_cli_has", args, pf) }
+        if str.eq(m, "get") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_cli_get", args, pf) }
+        if str.eq(m, "get_i64") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, 0, "grace_cli_get_i64", args, pf) }
+        if str.eq(m, "pos_count") == 1 { return gl_rt_call(c, 0, "grace_cli_pos_count", args, pf) }
+        if str.eq(m, "pos") == 1 { pf.push(0); return gl_rt_call(c, 1, "grace_cli_pos", args, pf) }
+        if str.eq(m, "wants_help") == 1 { return gl_rt_call(c, 0, "grace_cli_wants_help", args, pf) }
+        if str.eq(m, "wants_version") == 1 { return gl_rt_call(c, 0, "grace_cli_wants_version", args, pf) }
+        if str.eq(m, "help_text") == 1 { return gl_rt_call(c, 1, "grace_cli_help_text", args, pf) }
+    }
+    // HttpServer (33)
+    if rtag == 33 {
+        if str.eq(m, "cors") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_http_cors", args, pf) }
+        if str.eq(m, "start_bg") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_http_start_bg", args, pf) }
+        if str.eq(m, "stop") == 1 { return gl_rt_call(c, -1, "grace_http_stop", args, pf) }
+        var hm: str = ""
+        if str.eq(m, "get") == 1 { hm = "GET" }
+        else if str.eq(m, "post") == 1 { hm = "POST" }
+        else if str.eq(m, "put") == 1 { hm = "PUT" }
+        else if str.eq(m, "delete") == 1 { hm = "DELETE" }
+        else if str.eq(m, "patch") == 1 { hm = "PATCH" }
+        if str.len(hm) > 0 {
+            let a4 = Vec.with_capacity(4); let pf4 = Vec.with_capacity(4)
+            a4.push(rv); pf4.push(1)
+            a4.push(gb_str_const(c.b, hm)); pf4.push(1)
+            a4.push(avals[0]); pf4.push(1)
+            a4.push(avals[1]); pf4.push(0)
+            return gl_rt_call(c, -1, "grace_http_route", a4, pf4)
+        }
+    }
+    // Request (34)
+    if rtag == 34 {
+        if str.eq(m, "param") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_http_req_param", args, pf) }
+        if str.eq(m, "query") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_http_req_query", args, pf) }
+        if str.eq(m, "query_or") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 1, "grace_http_req_query_or", args, pf) }
+        if str.eq(m, "query_i64") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, 0, "grace_http_req_query_i64", args, pf) }
+        if str.eq(m, "header") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_http_req_header", args, pf) }
+        if str.eq(m, "cookie") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_http_req_cookie", args, pf) }
+        if str.eq(m, "body") == 1 { return gl_rt_call(c, 1, "grace_http_req_body", args, pf) }
+        if str.eq(m, "json") == 1 { return gl_rt_call(c, 10, "grace_http_req_json", args, pf) }
+        if str.eq(m, "method") == 1 { return gl_rt_call(c, 1, "grace_http_req_method", args, pf) }
+        if str.eq(m, "path") == 1 { return gl_rt_call(c, 1, "grace_http_req_path", args, pf) }
+    }
+    // Response (35)
+    if rtag == 35 {
+        if str.eq(m, "header") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 35, "grace_http_resp_header", args, pf) }
+        if str.eq(m, "cookie") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, 35, "grace_http_resp_cookie", args, pf) }
+        if str.eq(m, "status") == 1 { pf.push(0); return gl_rt_call(c, 35, "grace_http_resp_set_status", args, pf) }
+    }
+    // HttpClientResp (36)
+    if rtag == 36 {
+        if str.eq(m, "ok") == 1 { return gl_rt_call(c, 0, "grace_http_cresp_ok", args, pf) }
+        if str.eq(m, "status") == 1 { return gl_rt_call(c, 0, "grace_http_cresp_status", args, pf) }
+        if str.eq(m, "body") == 1 { return gl_rt_call(c, 1, "grace_http_cresp_body", args, pf) }
+        if str.eq(m, "header") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_http_cresp_header", args, pf) }
+        if str.eq(m, "json") == 1 { return gl_rt_call(c, 10, "grace_http_cresp_json", args, pf) }
+    }
+    // Vec (2)
+    if rtag == 2 {
+        if str.eq(m, "push") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_vec_push", args, pf) }
+        if str.eq(m, "pop") == 1 { return gl_rt_call(c, 0, "grace_vec_pop", args, pf) }
+        if str.eq(m, "len") == 1 { return gl_rt_call(c, 0, "grace_vec_len", args, pf) }
+        if str.eq(m, "clear") == 1 { return gl_rt_call(c, -1, "grace_vec_clear", args, pf) }
+        if str.eq(m, "reserve") == 1 { return "0" }
+        if str.eq(m, "push_zeroed") == 1 {
+            let vp = gb_inttoptr(c.b, rv)
+            let cur_len = gb_call(c.b, "i64", "grace_vec_len", str.concat("ptr ", vp))
+            let zobj = gb_call_ptr_ret(c.b, "grace_alloc_struct_slow", "i64 64")
+            let psb = StrBuf.new(); psb.push_str("ptr "); psb.push_str(vp); psb.push_str(", i64 "); psb.push_str(zobj)
+            gb_call(c.b, "void", "grace_vec_push", psb.to_str())
+            c.last_tag = 0; c.last_tname = "i64"
+            return cur_len
+        }
+    }
+    // Bytes (3)
+    if rtag == 3 {
+        if str.eq(m, "push") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_bytes_push", args, pf) }
+        if str.eq(m, "push_str") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_bytes_push_str", args, pf) }
+        if str.eq(m, "push_u32_le") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_bytes_push_u32_le", args, pf) }
+        if str.eq(m, "push_u32_be") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_bytes_push_u32_be", args, pf) }
+        if str.eq(m, "push_u64_le") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_bytes_push_u64_le", args, pf) }
+        if str.eq(m, "push_u64_be") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_bytes_push_u64_be", args, pf) }
+        if str.eq(m, "read_u32_le") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_bytes_read_u32_le", args, pf) }
+        if str.eq(m, "read_u32_be") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_bytes_read_u32_be", args, pf) }
+        if str.eq(m, "read_u64_le") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_bytes_read_u64_le", args, pf) }
+        if str.eq(m, "read_u64_be") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_bytes_read_u64_be", args, pf) }
+        if str.eq(m, "find_byte") == 1 { pf.push(0); pf.push(0); return gl_rt_call(c, 0, "grace_bytes_find_byte", args, pf) }
+        if str.eq(m, "count_byte") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_bytes_count_byte", args, pf) }
+        if str.eq(m, "len") == 1 { return gl_rt_call(c, 0, "grace_bytes_len", args, pf) }
+        if str.eq(m, "clear") == 1 { return gl_rt_call(c, -1, "grace_bytes_clear", args, pf) }
+        if str.eq(m, "fill") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_bytes_fill", args, pf) }
+        if str.eq(m, "to_str") == 1 { return gl_rt_call(c, 1, "grace_bytes_to_str", args, pf) }
+        if str.eq(m, "eq") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_bytes_eq", args, pf) }
+        if str.eq(m, "slice_eq_str") == 1 { pf.push(0); pf.push(0); pf.push(1); return gl_rt_call(c, 0, "grace_bytes_slice_eq_str", args, pf) }
+        if str.eq(m, "slice_parse_i64") == 1 { pf.push(0); pf.push(0); return gl_rt_call(c, 0, "grace_bytes_slice_parse_i64", args, pf) }
+        if str.eq(m, "slice_str") == 1 { pf.push(0); pf.push(0); return gl_rt_call(c, 1, "grace_bytes_slice_str", args, pf) }
+        if str.eq(m, "slice_hash") == 1 { pf.push(0); pf.push(0); return gl_rt_call(c, 0, "grace_bytes_slice_hash", args, pf) }
+        if str.eq(m, "read_u16_le") == 1 {
+            let sb = StrBuf.new(); sb.push_str("i64 "); sb.push_str(rv); sb.push_str(", i64 "); sb.push_str(avals[0])
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_call(c.b, "i64", "gr_bytes_read_u16_le", sb.to_str())
+        }
+        if str.eq(m, "write_u64_le") == 1 {
+            let sb = StrBuf.new(); sb.push_str("i64 "); sb.push_str(rv); sb.push_str(", i64 "); sb.push_str(avals[0]); sb.push_str(", i64 "); sb.push_str(avals[1])
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_call(c.b, "void", "gr_bytes_write_u64_le", sb.to_str())
+        }
+    }
+    // StrVec (4)
+    if rtag == 4 {
+        if str.eq(m, "push") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_strvec_push", args, pf) }
+        if str.eq(m, "get") == 1 { pf.push(0); return gl_rt_call(c, 1, "grace_strvec_get", args, pf) }
+        if str.eq(m, "set") == 1 { pf.push(0); pf.push(1); return gl_rt_call(c, -1, "grace_strvec_set", args, pf) }
+        if str.eq(m, "len") == 1 { return gl_rt_call(c, 0, "grace_strvec_len", args, pf) }
+        if str.eq(m, "sort") == 1 { return gl_rt_call(c, -1, "grace_strvec_sort", args, pf) }
+        if str.eq(m, "join") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_strvec_join", args, pf) }
+        if str.eq(m, "pop") == 1 { return gl_rt_call(c, 1, "grace_strvec_pop", args, pf) }
+        if str.eq(m, "clear") == 1 { return gl_rt_call(c, -1, "grace_strvec_clear", args, pf) }
+    }
+    // StringBuilder (8)
+    if rtag == 8 {
+        if str.eq(m, "push_str") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_sb_push_str", args, pf) }
+        if str.eq(m, "push_i64") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_sb_push_i64", args, pf) }
+        if str.eq(m, "push_byte") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_sb_push_byte", args, pf) }
+        if str.eq(m, "finish") == 1 { return gl_rt_call(c, 1, "grace_sb_finish", args, pf) }
+        if str.eq(m, "len") == 1 { return gl_rt_call(c, 0, "grace_sb_len", args, pf) }
+        if str.eq(m, "clear") == 1 { return gl_rt_call(c, -1, "grace_sb_clear", args, pf) }
+        if str.eq(m, "push_slice") == 1 { pf.push(1); pf.push(0); pf.push(0); return gl_rt_call(c, -1, "grace_sb_push_slice", args, pf) }
+    }
+    // HashMap (11)
+    if rtag == 11 {
+        if str.eq(m, "insert") == 1 { pf.push(0); pf.push(0); return gl_rt_call(c, -1, "grace_map_insert", args, pf) }
+        if str.eq(m, "get_or") == 1 { pf.push(0); pf.push(0); return gl_rt_call(c, 0, "grace_map_get_or", args, pf) }
+        if str.eq(m, "contains") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_map_contains", args, pf) }
+        if str.eq(m, "remove") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_map_remove", args, pf) }
+        if str.eq(m, "len") == 1 { return gl_rt_call(c, 0, "grace_map_len", args, pf) }
+        if str.eq(m, "sum_values") == 1 { return gl_rt_call(c, 0, "grace_map_sum_values", args, pf) }
+    }
+    // JsonDoc (10)
+    if rtag == 10 {
+        if str.eq(m, "is_valid") == 1 { return gl_rt_call(c, 0, "grace_json_is_valid", args, pf) }
+        if str.eq(m, "get_i64") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_json_get_i64", args, pf) }
+        if str.eq(m, "get_str") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_json_get_str", args, pf) }
+        if str.eq(m, "get_bool") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_json_get_bool", args, pf) }
+        if str.eq(m, "get_path") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_json_get_path", args, pf) }
+        if str.eq(m, "get_path_i64") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_json_get_path_i64", args, pf) }
+    }
+    // TomlDoc (14)
+    if rtag == 14 {
+        if str.eq(m, "is_valid") == 1 { return gl_rt_call(c, 0, "grace_toml_is_valid", args, pf) }
+        if str.eq(m, "len") == 1 { return gl_rt_call(c, 0, "grace_toml_len", args, pf) }
+        if str.eq(m, "path_kind") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_toml_path_kind", args, pf) }
+        if str.eq(m, "has_key") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_toml_has_key", args, pf) }
+        if str.eq(m, "get_str") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_toml_get_str", args, pf) }
+        if str.eq(m, "get_i64") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_toml_get_i64", args, pf) }
+        if str.eq(m, "get_f64") == 1 { pf.push(1); return gl_rt_call(c, 13, "grace_toml_get_f64", args, pf) }
+        if str.eq(m, "get_bool") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_toml_get_bool", args, pf) }
+        if str.eq(m, "get_path") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_toml_get_path", args, pf) }
+        if str.eq(m, "get_path_i64") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_toml_get_path_i64", args, pf) }
+        if str.eq(m, "get_path_f64") == 1 { pf.push(1); return gl_rt_call(c, 13, "grace_toml_get_path_f64", args, pf) }
+        if str.eq(m, "get_path_bool") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_toml_get_path_bool", args, pf) }
+        if str.eq(m, "path_len") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_toml_path_len", args, pf) }
+        if str.eq(m, "to_json") == 1 { return gl_rt_call(c, 1, "grace_toml_to_json", args, pf) }
+    }
+    // TomlBuilder (15)
+    if rtag == 15 {
+        if str.eq(m, "table") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_tb_table", args, pf) }
+        if str.eq(m, "array_table") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_tb_array_table", args, pf) }
+        if str.eq(m, "kv_str") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, -1, "grace_tb_kv_str", args, pf) }
+        if str.eq(m, "kv_i64") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, -1, "grace_tb_kv_i64", args, pf) }
+        if str.eq(m, "kv_f64") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, -1, "grace_tb_kv_f64", args, pf) }
+        if str.eq(m, "kv_bool") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, -1, "grace_tb_kv_bool", args, pf) }
+        if str.eq(m, "kv_i64_array") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, -1, "grace_tb_kv_i64_array", args, pf) }
+        if str.eq(m, "kv_str_array") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, -1, "grace_tb_kv_str_array", args, pf) }
+        if str.eq(m, "comment") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_tb_comment", args, pf) }
+        if str.eq(m, "finish") == 1 { return gl_rt_call(c, 1, "grace_tb_finish", args, pf) }
+    }
+    // YamlDoc (16)
+    if rtag == 16 {
+        if str.eq(m, "is_valid") == 1 { return gl_rt_call(c, 0, "grace_yaml_is_valid", args, pf) }
+        if str.eq(m, "len") == 1 { return gl_rt_call(c, 0, "grace_yaml_len", args, pf) }
+        if str.eq(m, "has_key") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_yaml_has_key", args, pf) }
+        if str.eq(m, "get_str") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_yaml_get_str", args, pf) }
+        if str.eq(m, "get_i64") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_yaml_get_i64", args, pf) }
+        if str.eq(m, "get_f64") == 1 { pf.push(1); return gl_rt_call(c, 13, "grace_yaml_get_f64", args, pf) }
+        if str.eq(m, "get_bool") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_yaml_get_bool", args, pf) }
+        if str.eq(m, "get_path") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_yaml_get_path", args, pf) }
+        if str.eq(m, "get_path_i64") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_yaml_get_path_i64", args, pf) }
+        if str.eq(m, "get_path_f64") == 1 { pf.push(1); return gl_rt_call(c, 13, "grace_yaml_get_path_f64", args, pf) }
+        if str.eq(m, "get_path_bool") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_yaml_get_path_bool", args, pf) }
+        if str.eq(m, "path_len") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_yaml_path_len", args, pf) }
+        if str.eq(m, "path_kind") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_yaml_path_kind", args, pf) }
+        if str.eq(m, "at_str") == 1 { pf.push(0); return gl_rt_call(c, 1, "grace_yaml_at_str", args, pf) }
+        if str.eq(m, "at_i64") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_yaml_at_i64", args, pf) }
+        if str.eq(m, "to_json") == 1 { return gl_rt_call(c, 1, "grace_yaml_to_json", args, pf) }
+    }
+    // YamlBuilder (17)
+    if rtag == 17 {
+        if str.eq(m, "begin_map") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_yb_begin_map", args, pf) }
+        if str.eq(m, "end_map") == 1 { return gl_rt_call(c, -1, "grace_yb_end_map", args, pf) }
+        if str.eq(m, "begin_seq") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_yb_begin_seq", args, pf) }
+        if str.eq(m, "end_seq") == 1 { return gl_rt_call(c, -1, "grace_yb_end_seq", args, pf) }
+        if str.eq(m, "kv_str") == 1 { pf.push(1); pf.push(1); return gl_rt_call(c, -1, "grace_yb_kv_str", args, pf) }
+        if str.eq(m, "kv_i64") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, -1, "grace_yb_kv_i64", args, pf) }
+        if str.eq(m, "kv_f64") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, -1, "grace_yb_kv_f64", args, pf) }
+        if str.eq(m, "kv_bool") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, -1, "grace_yb_kv_bool", args, pf) }
+        if str.eq(m, "kv_null") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_yb_kv_null", args, pf) }
+        if str.eq(m, "item_str") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_yb_item_str", args, pf) }
+        if str.eq(m, "item_i64") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_yb_item_i64", args, pf) }
+        if str.eq(m, "item_bool") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_yb_item_bool", args, pf) }
+        if str.eq(m, "comment") == 1 { pf.push(1); return gl_rt_call(c, -1, "grace_yb_comment", args, pf) }
+        if str.eq(m, "finish") == 1 { return gl_rt_call(c, 1, "grace_yb_finish", args, pf) }
+    }
+    // StrMap (5)
+    if rtag == 5 {
+        if str.eq(m, "insert") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, -1, "grace_strmap_insert", args, pf) }
+        if str.eq(m, "get_or") == 1 { pf.push(1); pf.push(0); return gl_rt_call(c, 0, "grace_strmap_get_or", args, pf) }
+        if str.eq(m, "contains") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_strmap_contains", args, pf) }
+        if str.eq(m, "remove") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_strmap_remove", args, pf) }
+        if str.eq(m, "len") == 1 { return gl_rt_call(c, 0, "grace_strmap_len", args, pf) }
+        if str.eq(m, "clear") == 1 { return gl_rt_call(c, -1, "grace_strmap_clear", args, pf) }
+    }
+    // HashSet (7)
+    if rtag == 7 {
+        if str.eq(m, "insert") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_set_insert", args, pf) }
+        if str.eq(m, "contains") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_set_contains", args, pf) }
+        if str.eq(m, "remove") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_set_remove", args, pf) }
+        if str.eq(m, "len") == 1 { return gl_rt_call(c, 0, "grace_set_len", args, pf) }
+        if str.eq(m, "clear") == 1 { return gl_rt_call(c, -1, "grace_set_clear", args, pf) }
+    }
+    // BinaryHeap (12)
+    if rtag == 12 {
+        if str.eq(m, "push") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_heap_push", args, pf) }
+        if str.eq(m, "pop") == 1 { return gl_rt_call(c, 0, "grace_heap_pop", args, pf) }
+        if str.eq(m, "len") == 1 { return gl_rt_call(c, 0, "grace_heap_len", args, pf) }
+    }
+    // BitSet (19)
+    if rtag == 19 {
+        if str.eq(m, "set") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_bitset_set", args, pf) }
+        if str.eq(m, "clear") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_bitset_clear", args, pf) }
+        if str.eq(m, "test") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_bitset_test", args, pf) }
+        if str.eq(m, "count") == 1 { return gl_rt_call(c, 0, "grace_bitset_count", args, pf) }
+        if str.eq(m, "next_set") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_bitset_next_set", args, pf) }
+    }
+    // Deque (20)
+    if rtag == 20 {
+        if str.eq(m, "push_back") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_deque_push_back", args, pf) }
+        if str.eq(m, "push_front") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_deque_push_front", args, pf) }
+        if str.eq(m, "pop_back") == 1 { return gl_rt_call(c, 0, "grace_deque_pop_back", args, pf) }
+        if str.eq(m, "pop_front") == 1 { return gl_rt_call(c, 0, "grace_deque_pop_front", args, pf) }
+        if str.eq(m, "len") == 1 { return gl_rt_call(c, 0, "grace_deque_len", args, pf) }
+    }
+    // Rng (21)
+    if rtag == 21 {
+        if str.eq(m, "next_i64") == 1 { return gl_rt_call(c, 0, "grace_rng_next_i64", args, pf) }
+        if str.eq(m, "range") == 1 { pf.push(0); pf.push(0); return gl_rt_call(c, 0, "grace_rng_range", args, pf) }
+    }
+    // AtomicI64 (22)
+    if rtag == 22 {
+        if str.eq(m, "load") == 1 { return gl_rt_call(c, 0, "grace_atomic_load", args, pf) }
+        if str.eq(m, "store") == 1 { pf.push(0); return gl_rt_call(c, -1, "grace_atomic_store", args, pf) }
+        if str.eq(m, "fetch_add") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_atomic_fetch_add", args, pf) }
+        if str.eq(m, "fetch_sub") == 1 { pf.push(0); return gl_rt_call(c, 0, "grace_atomic_fetch_sub", args, pf) }
+        if str.eq(m, "cas") == 1 { pf.push(0); pf.push(0); return gl_rt_call(c, 0, "grace_atomic_cas", args, pf) }
+    }
+    // UiNode (18)
+    if rtag == 18 {
+        if str.eq(m, "tag") == 1 { return gl_rt_call(c, 1, "grace_ui_tag", args, pf) }
+        if str.eq(m, "id") == 1 { return gl_rt_call(c, 1, "grace_ui_id", args, pf) }
+        if str.eq(m, "class") == 1 { return gl_rt_call(c, 1, "grace_ui_class", args, pf) }
+        if str.eq(m, "text") == 1 { return gl_rt_call(c, 1, "grace_ui_text", args, pf) }
+        if str.eq(m, "prop") == 1 { pf.push(1); return gl_rt_call(c, 1, "grace_ui_prop", args, pf) }
+        if str.eq(m, "has_prop") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_ui_has_prop", args, pf) }
+        if str.eq(m, "child_count") == 1 { return gl_rt_call(c, 0, "grace_ui_child_count", args, pf) }
+        if str.eq(m, "child") == 1 { pf.push(0); return gl_rt_call(c, 18, "grace_ui_child", args, pf) }
+        if str.eq(m, "find_id") == 1 { pf.push(1); return gl_rt_call(c, 18, "grace_ui_find_id", args, pf) }
+        if str.eq(m, "to_json") == 1 { return gl_rt_call(c, 1, "grace_ui_to_json", args, pf) }
+        if str.eq(m, "to_html") == 1 { return gl_rt_call(c, 1, "grace_ui_to_html", args, pf) }
+        if str.eq(m, "diff_count") == 1 { pf.push(1); return gl_rt_call(c, 0, "grace_ui_diff_count", args, pf) }
+    }
+    // u8x32 (26)
+    if rtag == 26 {
+        let vv = gb_simd_unbox(c.b, "<32 x i8>", rv)
+        if str.eq(m, "lane") == 1 {
+            let e = gb_extractelement(c.b, "<32 x i8>", vv, avals[0])
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_zext(c.b, "i8", e, "i64")
+        }
+        if str.eq(m, "with_lane") == 1 {
+            let b8 = gb_trunc(c.b, "i64", avals[1], "i8")
+            let nv = gb_insertelement(c.b, "<32 x i8>", vv, "i8", b8, avals[0])
+            c.last_tag = 26; c.last_tname = "u8x32"
+            return gb_simd_box(c.b, "<32 x i8>", nv, 32)
+        }
+        if str.eq(m, "eq") == 1 {
+            let ov = gb_simd_unbox(c.b, "<32 x i8>", avals[0])
+            let mc = gb_vicmp(c.b, "eq", "<32 x i8>", vv, ov)
+            let m32 = gb_bitcast(c.b, "<32 x i1>", mc, "i32")
+            c.last_tag = 28; c.last_tname = "m8x32"
+            return gb_zext(c.b, "i32", m32, "i64")
+        }
+        if str.eq(m, "reduce_add") == 1 {
+            let z64 = gb_zext(c.b, "<32 x i8>", vv, "<32 x i64>")
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_call(c.b, "i64", "llvm.vector.reduce.add.v32i64", str.concat("<32 x i64> ", z64))
+        }
+        if str.eq(m, "sat_add") == 1 {
+            let ov = gb_simd_unbox(c.b, "<32 x i8>", avals[0])
+            let sb = StrBuf.new(); sb.push_str("<32 x i8> "); sb.push_str(vv); sb.push_str(", <32 x i8> "); sb.push_str(ov)
+            let sv = gb_call(c.b, "<32 x i8>", "llvm.uadd.sat.v32i8", sb.to_str())
+            c.last_tag = 26; c.last_tname = "u8x32"
+            return gb_simd_box(c.b, "<32 x i8>", sv, 32)
+        }
+        if str.eq(m, "store") == 1 {
+            let bp = gb_inttoptr(c.b, avals[0])
+            let dp = gb_load(c.b, "ptr", bp)
+            let ep = gb_gep(c.b, "i8", dp, avals[1])
+            gb_store_align(c.b, "<32 x i8>", vv, ep, 1)
+            c.last_tag = 0; c.last_tname = "i64"
+            return "0"
+        }
+    }
+    // u8x16 (27)
+    if rtag == 27 {
+        let vv = gb_simd_unbox(c.b, "<16 x i8>", rv)
+        if str.eq(m, "reduce_min") == 1 {
+            let r8 = gb_call(c.b, "i8", "llvm.vector.reduce.umin.v16i8", str.concat("<16 x i8> ", vv))
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_zext(c.b, "i8", r8, "i64")
+        }
+        if str.eq(m, "reduce_max") == 1 {
+            let r8 = gb_call(c.b, "i8", "llvm.vector.reduce.umax.v16i8", str.concat("<16 x i8> ", vv))
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_zext(c.b, "i8", r8, "i64")
+        }
+    }
+    // m8x32 (28)
+    if rtag == 28 {
+        if str.eq(m, "any") == 1 { c.last_tag = 0; c.last_tname = "bool"; return gb_icmp(c.b, "ne", "i64", rv, "0") }
+        if str.eq(m, "none") == 1 { c.last_tag = 0; c.last_tname = "bool"; return gb_icmp(c.b, "eq", "i64", rv, "0") }
+        if str.eq(m, "all") == 1 { c.last_tag = 0; c.last_tname = "bool"; return gb_icmp(c.b, "eq", "i64", rv, "4294967295") }
+        if str.eq(m, "bitmask") == 1 { c.last_tag = 0; c.last_tname = "i64"; return rv }
+        if str.eq(m, "count_ones") == 1 {
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_call(c.b, "i64", "llvm.ctpop.i64", str.concat("i64 ", rv))
+        }
+        if str.eq(m, "first_set") == 1 {
+            let sb = StrBuf.new(); sb.push_str("i64 "); sb.push_str(rv); sb.push_str(", i1 false")
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_call(c.b, "i64", "llvm.cttz.i64", sb.to_str())
+        }
+        if str.eq(m, "select") == 1 {
+            let m32 = gb_trunc(c.b, "i64", rv, "i32")
+            let mv = gb_bitcast(c.b, "i32", m32, "<32 x i1>")
+            let tv = gb_simd_unbox(c.b, "<32 x i8>", avals[0])
+            let fv = gb_simd_unbox(c.b, "<32 x i8>", avals[1])
+            let sv = gb_select(c.b, "<32 x i1>", mv, "<32 x i8>", tv, fv)
+            c.last_tag = 26; c.last_tname = "u8x32"
+            return gb_simd_box(c.b, "<32 x i8>", sv, 32)
+        }
+    }
+    // i32x8 (29)
+    if rtag == 29 {
+        let vv = gb_simd_unbox(c.b, "<8 x i32>", rv)
+        if str.eq(m, "reduce_add") == 1 {
+            let s64 = gb_sext(c.b, "<8 x i32>", vv, "<8 x i64>")
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_call(c.b, "i64", "llvm.vector.reduce.add.v8i64", str.concat("<8 x i64> ", s64))
+        }
+        if str.eq(m, "store_vec") == 1 {
+            let vp = gb_inttoptr(c.b, avals[0])
+            let dp = gb_load(c.b, "ptr", vp)
+            var li: i64 = 0
+            while li < 8 {
+                let v32 = gb_extractelement(c.b, "<8 x i32>", vv, str.from_i64(li))
+                let v64 = gb_sext(c.b, "i32", v32, "i64")
+                let idx_r = gb_binop(c.b, "add", "i64", avals[1], str.from_i64(li))
+                let ep = gb_gep(c.b, "i64", dp, idx_r)
+                gb_store(c.b, "i64", v64, ep)
+                li += 1
+            }
+            c.last_tag = 0; c.last_tname = "i64"
+            return "0"
+        }
+    }
+    // i64x4 (30)
+    if rtag == 30 {
+        let vv = gb_simd_unbox(c.b, "<4 x i64>", rv)
+        if str.eq(m, "with_lane") == 1 {
+            let nv = gb_insertelement(c.b, "<4 x i64>", vv, "i64", avals[1], avals[0])
+            c.last_tag = 30; c.last_tname = "i64x4"
+            return gb_simd_box(c.b, "<4 x i64>", nv, 32)
+        }
+        if str.eq(m, "lane") == 1 {
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_extractelement(c.b, "<4 x i64>", vv, avals[0])
+        }
+        if str.eq(m, "reduce_add") == 1 {
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_call(c.b, "i64", "llvm.vector.reduce.add.v4i64", str.concat("<4 x i64> ", vv))
+        }
+        if str.eq(m, "reduce_min") == 1 {
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_call(c.b, "i64", "llvm.vector.reduce.smin.v4i64", str.concat("<4 x i64> ", vv))
+        }
+        if str.eq(m, "reduce_max") == 1 {
+            c.last_tag = 0; c.last_tname = "i64"
+            return gb_call(c.b, "i64", "llvm.vector.reduce.smax.v4i64", str.concat("<4 x i64> ", vv))
+        }
+    }
+    // f64x4 (31)
+    if rtag == 31 {
+        let vv = gb_simd_unbox(c.b, "<4 x double>", rv)
+        if str.eq(m, "reduce_add") == 1 {
+            let sb = StrBuf.new(); sb.push_str("double 0.0, <4 x double> "); sb.push_str(vv)
+            let dv = gb_call(c.b, "double", "llvm.vector.reduce.fadd.v4f64", sb.to_str())
+            c.last_tag = 13; c.last_tname = "f64"
+            return gb_bitcast(c.b, "double", dv, "i64")
+        }
+    }
+    "0"
+}
+
+// ---- Compile-Time View DSL Lowering: html { ... } and ui { ... } ----
+
+pub fn gl_is_void_html(tag: str) -> i64 {
+    if str.eq(tag, "br") == 1 || str.eq(tag, "hr") == 1 || str.eq(tag, "img") == 1 || str.eq(tag, "input") == 1 || str.eq(tag, "meta") == 1 || str.eq(tag, "link") == 1 { return 1 }
+    0
+}
+
+pub fn gl_sb_push_lit(c: GLowerCtx, sbp: str, s: str) -> i64 {
+    if str.len(s) == 0 { return 0 }
+    let sr = gb_str_const(c.b, s)
+    let sp = gb_inttoptr(c.b, sr)
+    let asb = StrBuf.new()
+    asb.push_str("ptr "); asb.push_str(sbp); asb.push_str(", ptr "); asb.push_str(sp)
+    gb_call(c.b, "void", "grace_sb_push_str", asb.to_str())
+    0
+}
+
+pub fn gl_emit_html_root(c: GLowerCtx, nid: i64) -> str {
+    let sbp = gb_call(c.b, "ptr", "grace_sb_new", "")
+    let st = c.p.c_start[nid]
+    let ln = c.p.c_len[nid]
+    var i: i64 = 0
+    while i < ln {
+        gl_emit_html_node(c, sbp, c.p.children[st + i])
+        i += 1
+    }
+    let asb = StrBuf.new()
+    asb.push_str("ptr "); asb.push_str(sbp)
+    let res = gb_call_ptr_ret(c.b, "grace_sb_finish", asb.to_str())
+    c.last_tag = 1; c.last_tname = "str"
+    res
+}
+
+pub fn gl_emit_html_node(c: GLowerCtx, sbp: str, nid: i64) -> i64 {
+    let k = c.p.kind[nid]
+    if k == 21 || k == 22 { gl_emit_stmt(c, nid); return 0 }
+    if k == 58 {
+        let st = c.p.c_start[nid]
+        let ln = c.p.c_len[nid]
+        var i: i64 = 0
+        while i < ln { gl_emit_html_node(c, sbp, c.p.children[st + i]); i += 1 }
+        return 0
+    }
+    if k == 24 {
+        let cv = gl_emit_expr(c, c.p.a[nid])
+        let lt = gb_lbl_name("ht_", gb_next_lbl(c.b))
+        let lf = gb_lbl_name("hf_", gb_next_lbl(c.b))
+        let le = gb_lbl_name("he_", gb_next_lbl(c.b))
+        if c.p.c[nid] > 0 {
+            gb_cbr(c.b, cv, lt, lf)
+            gb_label(c.b, lt)
+            gl_emit_html_node(c, sbp, c.p.b[nid])
+            gb_br(c.b, le)
+            gb_label(c.b, lf)
+            gl_emit_html_node(c, sbp, c.p.c[nid])
+            gb_br(c.b, le)
+            gb_label(c.b, le)
+        } else {
+            gb_cbr(c.b, cv, lt, le)
+            gb_label(c.b, lt)
+            gl_emit_html_node(c, sbp, c.p.b[nid])
+            gb_br(c.b, le)
+            gb_label(c.b, le)
+        }
+        return 0
+    }
+    if k == 26 {
+        let vname = c.p.sval[nid]
+        let incl = c.p.ival[nid]
+        if c.p.b[nid] == 0 {
+            let coll_v = gl_emit_expr(c, c.p.a[nid])
+            let coll_tag = c.last_tag
+            let coll_p = gb_inttoptr(c.b, coll_v)
+            var clen: str = "0"
+            if coll_tag == 4 { clen = gb_call(c.b, "i64", "grace_strvec_len", str.concat("ptr ", coll_p)) }
+            else { clen = gb_call(c.b, "i64", "grace_vec_len", str.concat("ptr ", coll_p)) }
+            let saved_loc = c.loc_len
+            let iv_slot = gb_alloca(c.b, "i64")
+            let it_slot = gb_alloca(c.b, "i64")
+            gb_store(c.b, "i64", "0", iv_slot)
+            var etag: i64 = 0; var etn: str = "i64"
+            if coll_tag == 4 { etag = 1; etn = "str" }
+            gl_push_local(c, vname, it_slot, etag, etn)
+            let lc = gb_lbl_name("hfcc_", gb_next_lbl(c.b))
+            let lb = gb_lbl_name("hfcb_", gb_next_lbl(c.b))
+            let le = gb_lbl_name("hfce_", gb_next_lbl(c.b))
+            gb_br(c.b, lc); gb_label(c.b, lc)
+            let cur = gb_load(c.b, "i64", iv_slot)
+            let cmp = gb_icmp(c.b, "slt", "i64", cur, clen)
+            gb_cbr(c.b, cmp, lb, le)
+            gb_label(c.b, lb)
+            var ev_i: str = "0"
+            if coll_tag == 4 {
+                let gsb = StrBuf.new(); gsb.push_str("ptr "); gsb.push_str(coll_p); gsb.push_str(", i64 "); gsb.push_str(cur)
+                ev_i = gb_call_ptr_ret(c.b, "grace_strvec_get", gsb.to_str())
+            } else {
+                let gsb = StrBuf.new(); gsb.push_str("i64 "); gsb.push_str(coll_v); gsb.push_str(", i64 "); gsb.push_str(cur)
+                ev_i = gb_call(c.b, "i64", "gr_vec_get", gsb.to_str())
+            }
+            gb_store(c.b, "i64", ev_i, it_slot)
+            gl_emit_html_node(c, sbp, c.p.c[nid])
+            let cur2 = gb_load(c.b, "i64", iv_slot)
+            gb_store(c.b, "i64", gb_binop(c.b, "add nsw", "i64", cur2, "1"), iv_slot)
+            gb_br(c.b, lc); gb_label(c.b, le)
+            c.loc_len = saved_loc
+            return 0
+        }
+        let sv = gl_emit_expr(c, c.p.a[nid])
+        let ev = gl_emit_expr(c, c.p.b[nid])
+        let saved_loc = c.loc_len
+        let iv_slot = gb_alloca(c.b, "i64")
+        gb_store(c.b, "i64", sv, iv_slot)
+        gl_push_local(c, vname, iv_slot, 0, "i64")
+        let lc = gb_lbl_name("hfc_", gb_next_lbl(c.b))
+        let lb = gb_lbl_name("hfb_", gb_next_lbl(c.b))
+        let le = gb_lbl_name("hfe_", gb_next_lbl(c.b))
+        gb_br(c.b, lc)
+        gb_label(c.b, lc)
+        let cur = gb_load(c.b, "i64", iv_slot)
+        var pred: str = "slt"
+        if incl == 1 { pred = "sle" }
+        let cmp = gb_icmp(c.b, pred, "i64", cur, ev)
+        gb_cbr(c.b, cmp, lb, le)
+        gb_label(c.b, lb)
+        gl_emit_html_node(c, sbp, c.p.c[nid])
+        let cur2 = gb_load(c.b, "i64", iv_slot)
+        gb_store(c.b, "i64", gb_binop(c.b, "add nsw", "i64", cur2, "1"), iv_slot)
+        gb_br(c.b, lc)
+        gb_label(c.b, le)
+        c.loc_len = saved_loc
+        return 0
+    }
+    if k == 42 {
+        let sv = gl_emit_interp_str(c, c.p.sval[nid])
+        let sp = gb_inttoptr(c.b, sv)
+        let esc = gb_call(c.b, "ptr", "grace_web_escape_html", str.concat("ptr ", sp))
+        let asb = StrBuf.new()
+        asb.push_str("ptr "); asb.push_str(sbp); asb.push_str(", ptr "); asb.push_str(esc)
+        gb_call(c.b, "void", "grace_sb_push_str", asb.to_str())
+        return 0
+    }
+    if k == 68 {
+        let ev = gl_emit_expr(c, c.p.a[nid])
+        let etag = c.last_tag
+        if etag == 1 {
+            let sp = gb_inttoptr(c.b, ev)
+            let esc = gb_call(c.b, "ptr", "grace_web_escape_html", str.concat("ptr ", sp))
+            let asb = StrBuf.new()
+            asb.push_str("ptr "); asb.push_str(sbp); asb.push_str(", ptr "); asb.push_str(esc)
+            gb_call(c.b, "void", "grace_sb_push_str", asb.to_str())
+        } else {
+            let asb = StrBuf.new()
+            asb.push_str("ptr "); asb.push_str(sbp); asb.push_str(", i64 "); asb.push_str(ev)
+            gb_call(c.b, "void", "grace_sb_push_i64", asb.to_str())
+        }
+        return 0
+    }
+    if k == 67 {
+        // @raw(e), @code(e), @component(args...)
+        let dn = c.p.sval[nid]
+        let dst = c.p.c_start[nid]
+        let dln = c.p.c_len[nid]
+        if str.eq(dn, "raw") == 1 && dln >= 1 {
+            let ev = gl_emit_expr(c, c.p.children[dst])
+            let sp = gb_inttoptr(c.b, ev)
+            let asb = StrBuf.new()
+            asb.push_str("ptr "); asb.push_str(sbp); asb.push_str(", ptr "); asb.push_str(sp)
+            gb_call(c.b, "void", "grace_sb_push_str", asb.to_str())
+            return 0
+        }
+        if str.eq(dn, "code") == 1 && dln >= 1 {
+            let ev = gl_emit_expr(c, c.p.children[dst])
+            let sp = gb_inttoptr(c.b, ev)
+            let hl = gb_call(c.b, "ptr", "grace_web_highlight_grace", str.concat("ptr ", sp))
+            gl_sb_push_lit(c, sbp, "<pre class=\"gr-code\"><code>")
+            let asb = StrBuf.new()
+            asb.push_str("ptr "); asb.push_str(sbp); asb.push_str(", ptr "); asb.push_str(hl)
+            gb_call(c.b, "void", "grace_sb_push_str", asb.to_str())
+            gl_sb_push_lit(c, sbp, "</code></pre>")
+            return 0
+        }
+        // User component call @fn(args...)
+        let asb = StrBuf.new()
+        var ai: i64 = 0
+        while ai < dln {
+            if ai > 0 { asb.push_str(", ") }
+            asb.push_str("i64 "); asb.push_str(gl_emit_expr(c, c.p.children[dst + ai]))
+            ai += 1
+        }
+        let r = gb_call(c.b, "i64", str.concat("gr_u_", dn), asb.to_str())
+        let rp = gb_inttoptr(c.b, r)
+        let psb = StrBuf.new()
+        psb.push_str("ptr "); psb.push_str(sbp); psb.push_str(", ptr "); psb.push_str(rp)
+        gb_call(c.b, "void", "grace_sb_push_str", psb.to_str())
+        return 0
+    }
+    if k == 65 {
+        let tag = c.p.sval[nid]
+        let eid = c.p.op[nid]
+        let scls = c.p.ty[nid]
+        let attrs_n = c.p.a[nid]
+        let ast = c.p.c_start[attrs_n]
+        let aln = c.p.c_len[attrs_n]
+        // Special island element: island.cls(name: ..., wasm: ..., props: ...) { ... }
+        if str.eq(tag, "island") == 1 {
+            gl_sb_push_lit(c, sbp, "<grace-island")
+            if str.len(scls) > 0 {
+                gl_sb_push_lit(c, sbp, " class=\"")
+                gl_sb_push_lit(c, sbp, scls)
+                gl_sb_push_lit(c, sbp, "\"")
+            }
+            var has_trigger: i64 = 0
+            var ai: i64 = 0
+            while ai < aln {
+                let an = c.p.children[ast + ai]
+                let ak = c.p.sval[an]
+                let av = gl_emit_expr(c, c.p.a[an])
+                if str.eq(ak, "name") == 1 {
+                    gl_sb_push_lit(c, sbp, " data-island=\"")
+                    let ap = gb_inttoptr(c.b, av)
+                    let psb = StrBuf.new(); psb.push_str("ptr "); psb.push_str(sbp); psb.push_str(", ptr "); psb.push_str(ap)
+                    gb_call(c.b, "void", "grace_sb_push_str", psb.to_str())
+                    gl_sb_push_lit(c, sbp, "\"")
+                } else if str.eq(ak, "wasm") == 1 {
+                    gl_sb_push_lit(c, sbp, " data-wasm=\"")
+                    let ap = gb_inttoptr(c.b, av)
+                    let psb = StrBuf.new(); psb.push_str("ptr "); psb.push_str(sbp); psb.push_str(", ptr "); psb.push_str(ap)
+                    gb_call(c.b, "void", "grace_sb_push_str", psb.to_str())
+                    gl_sb_push_lit(c, sbp, "\"")
+                } else if str.eq(ak, "trigger") == 1 {
+                    has_trigger = 1
+                    gl_sb_push_lit(c, sbp, " data-trigger=\"")
+                    let ap = gb_inttoptr(c.b, av)
+                    let psb = StrBuf.new(); psb.push_str("ptr "); psb.push_str(sbp); psb.push_str(", ptr "); psb.push_str(ap)
+                    gb_call(c.b, "void", "grace_sb_push_str", psb.to_str())
+                    gl_sb_push_lit(c, sbp, "\"")
+                }
+                ai += 1
+            }
+            if has_trigger == 0 { gl_sb_push_lit(c, sbp, " data-trigger=\"visible\"") }
+            gl_sb_push_lit(c, sbp, ">")
+            let kst = c.p.c_start[nid]
+            let kln = c.p.c_len[nid]
+            var ki: i64 = 0
+            while ki < kln { gl_emit_html_node(c, sbp, c.p.children[kst + ki]); ki += 1 }
+            gl_sb_push_lit(c, sbp, "</grace-island>")
+            return 0
+        }
+        // Normal HTML element
+        gl_sb_push_lit(c, sbp, "<")
+        gl_sb_push_lit(c, sbp, tag)
+        if str.len(eid) > 0 {
+            gl_sb_push_lit(c, sbp, " id=\"")
+            gl_sb_push_lit(c, sbp, eid)
+            gl_sb_push_lit(c, sbp, "\"")
+        }
+        // Check for dynamic class attr to merge with static scls
+        var dyn_cls_node: i64 = 0
+        var ai: i64 = 0
+        while ai < aln {
+            let an = c.p.children[ast + ai]
+            if str.eq(c.p.sval[an], "class") == 1 { dyn_cls_node = c.p.a[an] }
+            ai += 1
+        }
+        if str.len(scls) > 0 || dyn_cls_node > 0 {
+            gl_sb_push_lit(c, sbp, " class=\"")
+            gl_sb_push_lit(c, sbp, scls)
+            if dyn_cls_node > 0 {
+                let dcv = gl_emit_expr(c, dyn_cls_node)
+                let dcp = gb_inttoptr(c.b, dcv)
+                let dlen = gb_call(c.b, "i64", "grace_str_len", str.concat("ptr ", dcp))
+                let l_add = gb_lbl_name("clsa_", gb_next_lbl(c.b))
+                let l_skip = gb_lbl_name("clss_", gb_next_lbl(c.b))
+                gb_cbr(c.b, dlen, l_add, l_skip)
+                gb_label(c.b, l_add)
+                if str.len(scls) > 0 { gl_sb_push_lit(c, sbp, " ") }
+                let esc = gb_call(c.b, "ptr", "grace_web_escape_attr", str.concat("ptr ", dcp))
+                let psb = StrBuf.new(); psb.push_str("ptr "); psb.push_str(sbp); psb.push_str(", ptr "); psb.push_str(esc)
+                gb_call(c.b, "void", "grace_sb_push_str", psb.to_str())
+                gb_br(c.b, l_skip)
+                gb_label(c.b, l_skip)
+            }
+            gl_sb_push_lit(c, sbp, "\"")
+        }
+        ai = 0
+        while ai < aln {
+            let an = c.p.children[ast + ai]
+            let ak = c.p.sval[an]
+            if str.eq(ak, "class") == 0 {
+                let av = gl_emit_expr(c, c.p.a[an])
+                let atag = c.last_tag
+                gl_sb_push_lit(c, sbp, " ")
+                gl_sb_push_lit(c, sbp, ak)
+                gl_sb_push_lit(c, sbp, "=\"")
+                if atag == 1 {
+                    let ap = gb_inttoptr(c.b, av)
+                    let esc = gb_call(c.b, "ptr", "grace_web_escape_attr", str.concat("ptr ", ap))
+                    let psb = StrBuf.new(); psb.push_str("ptr "); psb.push_str(sbp); psb.push_str(", ptr "); psb.push_str(esc)
+                    gb_call(c.b, "void", "grace_sb_push_str", psb.to_str())
+                } else {
+                    let psb = StrBuf.new(); psb.push_str("ptr "); psb.push_str(sbp); psb.push_str(", i64 "); psb.push_str(av)
+                    gb_call(c.b, "void", "grace_sb_push_i64", psb.to_str())
+                }
+                gl_sb_push_lit(c, sbp, "\"")
+            }
+            ai += 1
+        }
+        gl_sb_push_lit(c, sbp, ">")
+        if gl_is_void_html(tag) == 0 {
+            let kst = c.p.c_start[nid]
+            let kln = c.p.c_len[nid]
+            var ki: i64 = 0
+            while ki < kln { gl_emit_html_node(c, sbp, c.p.children[kst + ki]); ki += 1 }
+            gl_sb_push_lit(c, sbp, "</")
+            gl_sb_push_lit(c, sbp, tag)
+            gl_sb_push_lit(c, sbp, ">")
+        }
+        return 0
+    }
+    0
+}
+
+pub fn gl_emit_ui_root(c: GLowerCtx, nid: i64) -> str {
+    let st = c.p.c_start[nid]
+    let ln = c.p.c_len[nid]
+    if ln == 1 && c.p.kind[c.p.children[st]] == 65 {
+        let p = gl_emit_ui_elem(c, c.p.children[st])
+        c.last_tag = 18; c.last_tname = "UiNode"
+        return gb_ptrtoint(c.b, p)
+    }
+    let frag = gb_call(c.b, "ptr", "grace_ui_fragment", "")
+    var i: i64 = 0
+    while i < ln { gl_emit_ui_child(c, frag, c.p.children[st + i]); i += 1 }
+    c.last_tag = 18; c.last_tname = "UiNode"
+    gb_ptrtoint(c.b, frag)
+}
+
+pub fn gl_emit_ui_elem(c: GLowerCtx, nid: i64) -> str {
+    let tag_p = gb_inttoptr(c.b, gb_str_const(c.b, c.p.sval[nid]))
+    let id_p = gb_inttoptr(c.b, gb_str_const(c.b, c.p.op[nid]))
+    let cls_p = gb_inttoptr(c.b, gb_str_const(c.b, c.p.ty[nid]))
+    let asb = StrBuf.new()
+    asb.push_str("ptr "); asb.push_str(tag_p); asb.push_str(", ptr "); asb.push_str(id_p); asb.push_str(", ptr "); asb.push_str(cls_p)
+    let node_p = gb_call(c.b, "ptr", "grace_ui_elem", asb.to_str())
+    let attrs_n = c.p.a[nid]
+    let ast = c.p.c_start[attrs_n]
+    let aln = c.p.c_len[attrs_n]
+    var ai: i64 = 0
+    while ai < aln {
+        let an = c.p.children[ast + ai]
+        let kp = gb_inttoptr(c.b, gb_str_const(c.b, c.p.sval[an]))
+        let av = gl_emit_expr(c, c.p.a[an])
+        let atag = c.last_tag
+        let atn = c.last_tname
+        let psb = StrBuf.new()
+        psb.push_str("ptr "); psb.push_str(node_p); psb.push_str(", ptr "); psb.push_str(kp)
+        if atag == 1 {
+            let vp = gb_inttoptr(c.b, av)
+            psb.push_str(", ptr "); psb.push_str(vp)
+            gb_call(c.b, "void", "grace_ui_set_prop_str", psb.to_str())
+        } else if str.eq(atn, "bool") == 1 {
+            psb.push_str(", i64 "); psb.push_str(av)
+            gb_call(c.b, "void", "grace_ui_set_prop_bool", psb.to_str())
+        } else {
+            psb.push_str(", i64 "); psb.push_str(av)
+            gb_call(c.b, "void", "grace_ui_set_prop_i64", psb.to_str())
+        }
+        ai += 1
+    }
+    let kst = c.p.c_start[nid]
+    let kln = c.p.c_len[nid]
+    var ki: i64 = 0
+    while ki < kln { gl_emit_ui_child(c, node_p, c.p.children[kst + ki]); ki += 1 }
+    node_p
+}
+
+pub fn gl_emit_ui_child(c: GLowerCtx, parent: str, nid: i64) -> i64 {
+    let k = c.p.kind[nid]
+    if k == 21 || k == 22 { gl_emit_stmt(c, nid); return 0 }
+    if k == 59 {
+        let st = c.p.c_start[nid]; let ln = c.p.c_len[nid]
+        var i: i64 = 0
+        while i < ln { gl_emit_ui_child(c, parent, c.p.children[st + i]); i += 1 }
+        return 0
+    }
+    if k == 24 {
+        let cv = gl_emit_expr(c, c.p.a[nid])
+        let lt = gb_lbl_name("ut_", gb_next_lbl(c.b))
+        let lf = gb_lbl_name("uf_", gb_next_lbl(c.b))
+        let le = gb_lbl_name("ue_", gb_next_lbl(c.b))
+        if c.p.c[nid] > 0 {
+            gb_cbr(c.b, cv, lt, lf)
+            gb_label(c.b, lt); gl_emit_ui_child(c, parent, c.p.b[nid]); gb_br(c.b, le)
+            gb_label(c.b, lf); gl_emit_ui_child(c, parent, c.p.c[nid]); gb_br(c.b, le)
+            gb_label(c.b, le)
+        } else {
+            gb_cbr(c.b, cv, lt, le)
+            gb_label(c.b, lt); gl_emit_ui_child(c, parent, c.p.b[nid]); gb_br(c.b, le)
+            gb_label(c.b, le)
+        }
+        return 0
+    }
+    if k == 26 {
+        let vname = c.p.sval[nid]; let incl = c.p.ival[nid]
+        if c.p.b[nid] == 0 {
+            let coll_v = gl_emit_expr(c, c.p.a[nid])
+            let coll_tag = c.last_tag
+            let coll_p = gb_inttoptr(c.b, coll_v)
+            var clen: str = "0"
+            if coll_tag == 4 { clen = gb_call(c.b, "i64", "grace_strvec_len", str.concat("ptr ", coll_p)) }
+            else { clen = gb_call(c.b, "i64", "grace_vec_len", str.concat("ptr ", coll_p)) }
+            let saved_loc = c.loc_len
+            let iv_slot = gb_alloca(c.b, "i64")
+            let it_slot = gb_alloca(c.b, "i64")
+            gb_store(c.b, "i64", "0", iv_slot)
+            var etag: i64 = 0; var etn: str = "i64"
+            if coll_tag == 4 { etag = 1; etn = "str" }
+            gl_push_local(c, vname, it_slot, etag, etn)
+            let lc = gb_lbl_name("ufcc_", gb_next_lbl(c.b))
+            let lb = gb_lbl_name("ufcb_", gb_next_lbl(c.b))
+            let le = gb_lbl_name("ufce_", gb_next_lbl(c.b))
+            gb_br(c.b, lc); gb_label(c.b, lc)
+            let cur = gb_load(c.b, "i64", iv_slot)
+            let cmp = gb_icmp(c.b, "slt", "i64", cur, clen)
+            gb_cbr(c.b, cmp, lb, le)
+            gb_label(c.b, lb)
+            var ev_i: str = "0"
+            if coll_tag == 4 {
+                let gsb = StrBuf.new(); gsb.push_str("ptr "); gsb.push_str(coll_p); gsb.push_str(", i64 "); gsb.push_str(cur)
+                ev_i = gb_call_ptr_ret(c.b, "grace_strvec_get", gsb.to_str())
+            } else {
+                let gsb = StrBuf.new(); gsb.push_str("i64 "); gsb.push_str(coll_v); gsb.push_str(", i64 "); gsb.push_str(cur)
+                ev_i = gb_call(c.b, "i64", "gr_vec_get", gsb.to_str())
+            }
+            gb_store(c.b, "i64", ev_i, it_slot)
+            gl_emit_ui_child(c, parent, c.p.c[nid])
+            let cur2 = gb_load(c.b, "i64", iv_slot)
+            gb_store(c.b, "i64", gb_binop(c.b, "add nsw", "i64", cur2, "1"), iv_slot)
+            gb_br(c.b, lc); gb_label(c.b, le)
+            c.loc_len = saved_loc
+            return 0
+        }
+        let sv = gl_emit_expr(c, c.p.a[nid]); let ev = gl_emit_expr(c, c.p.b[nid])
+        let saved_loc = c.loc_len
+        let iv_slot = gb_alloca(c.b, "i64")
+        gb_store(c.b, "i64", sv, iv_slot)
+        gl_push_local(c, vname, iv_slot, 0, "i64")
+        let lc = gb_lbl_name("ufc_", gb_next_lbl(c.b))
+        let lb = gb_lbl_name("ufb_", gb_next_lbl(c.b))
+        let le = gb_lbl_name("ufe_", gb_next_lbl(c.b))
+        gb_br(c.b, lc); gb_label(c.b, lc)
+        let cur = gb_load(c.b, "i64", iv_slot)
+        var pred: str = "slt"
+        if incl == 1 { pred = "sle" }
+        let cmp = gb_icmp(c.b, pred, "i64", cur, ev)
+        gb_cbr(c.b, cmp, lb, le)
+        gb_label(c.b, lb)
+        gl_emit_ui_child(c, parent, c.p.c[nid])
+        let cur2 = gb_load(c.b, "i64", iv_slot)
+        gb_store(c.b, "i64", gb_binop(c.b, "add nsw", "i64", cur2, "1"), iv_slot)
+        gb_br(c.b, lc); gb_label(c.b, le)
+        c.loc_len = saved_loc
+        return 0
+    }
+    if k == 42 {
+        let sv = gl_emit_interp_str(c, c.p.sval[nid])
+        let sp = gb_inttoptr(c.b, sv)
+        let asb = StrBuf.new(); asb.push_str("ptr "); asb.push_str(parent); asb.push_str(", ptr "); asb.push_str(sp)
+        gb_call(c.b, "void", "grace_ui_append_text", asb.to_str())
+        return 0
+    }
+    if k == 68 {
+        let ev = gl_emit_expr(c, c.p.a[nid])
+        let asb = StrBuf.new(); asb.push_str("ptr "); asb.push_str(parent)
+        if c.last_tag == 1 {
+            asb.push_str(", ptr "); asb.push_str(gb_inttoptr(c.b, ev))
+            gb_call(c.b, "void", "grace_ui_append_text", asb.to_str())
+        } else {
+            asb.push_str(", i64 "); asb.push_str(ev)
+            gb_call(c.b, "void", "grace_ui_append_i64", asb.to_str())
+        }
+        return 0
+    }
+    if k == 65 {
+        let ch = gl_emit_ui_elem(c, nid)
+        let asb = StrBuf.new(); asb.push_str("ptr "); asb.push_str(parent); asb.push_str(", ptr "); asb.push_str(ch)
+        gb_call(c.b, "void", "grace_ui_append_child", asb.to_str())
+        return 0
+    }
+    0
+}
+
+pub fn gl_compile_program(p: GAstPool, test_mode: i64) -> str {
+    let b = gb_new()
+    emit_grace_runtime_decls(b)
+    let c = gl_new(p, b)
+    let root = gp_parse_program(p)
+    gl_register_items(c, root)
+
+    let st = p.c_start[root]
+    let ln = p.c_len[root]
+    var has_main: i64 = 0
+    var i: i64 = 0
+    while i < ln {
+        let it = p.children[st + i]
+        let k = p.kind[it]
+        if k == 7 {
+            if str.eq(p.sval[it], "main") == 1 { has_main = 1 }
+            gl_emit_fn(c, it, "")
+        } else if k == 6 {
+            let mst = p.c_start[it]
+            let mln = p.c_len[it]
+            var mi: i64 = 0
+            while mi < mln {
+                gl_emit_fn(c, p.children[mst + mi], "")
+                mi += 1
+            }
+        } else if k == 8 && test_mode == 1 {
+            let tid = c.test_names.len()
+            let tfn = str.concat("gr_test_", str.from_i64(tid))
+            c.test_names.push(p.sval[it])
+            c.test_fn_names.push(tfn)
+            // Emit test function
+            c.loc_len = 0
+            c.cur_fn_throws = 0
+            c.cur_fn_ret_ref = 0
+            c.defer_len = 0
+            c.block_depth = 0
+            gb_fn_begin(b, "internal", "i64", tfn, "", "")
+            gl_emit_block(c, p.a[it])
+            gb_ret(b, "i64", "0")
+            gb_fn_end(b, "i64")
+            if c.clos_nodes.len() > 0 { gl_emit_queued_closures(c) }
+        }
+        i += 1
+    }
+
+    // Emit C @main entrypoint
+    gb_fn_begin(b, "", "i32", "main", "i32 %argc, ptr %argv", "")
+    gb_call(b, "void", "grace_sys_init_args", "i32 %argc, ptr %argv")
+    if test_mode == 1 {
+        var ti: i64 = 0
+        while ti < c.test_fn_names.len() {
+            gb_call(b, "i64", c.test_fn_names[ti], "")
+            let msg = str.concat("[PASS] ", c.test_names[ti])
+            let mp = gb_inttoptr(b, gb_str_const(b, msg))
+            gb_call(b, "void", "grace_println_str", str.concat("ptr ", mp))
+            ti += 1
+        }
+    } else if has_main == 1 {
+        let mrc = gb_call(b, "i64", "gr_u_main", "")
+        let mrc32 = gb_trunc(b, "i64", mrc, "i32")
+        gb_ret(b, "i32", mrc32)
+    } else {
+        gb_ret(b, "i32", "0")
+    }
+    gb_fn_end(b, "i32")
+
+    gb_finish(b)
+}

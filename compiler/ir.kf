@@ -132,6 +132,34 @@ impl IrBuilder {
         0
     }
 
+    pub fn fn_ptr_to_i64(&self, sym: str) -> i64 {
+        let t = self.fresh_tmp()
+        let o = self.out
+        o.push_str("  %t"); o.push_i64(t)
+        o.push_str(" = ptrtoint ptr @"); o.push_str(sym); o.push_str(" to i64
+")
+        t
+    }
+
+    pub fn call_indirect_closure(&self, fn_i64: i64, env_reg: i64, arg_regs: Vec, start_a: i64, argc: i64) -> i64 {
+        let fp = self.fresh_tmp()
+        let o = self.out
+        o.push_str("  %t"); o.push_i64(fp)
+        o.push_str(" = inttoptr i64 %t"); o.push_i64(fn_i64); o.push_str(" to ptr
+")
+        let res = self.fresh_tmp()
+        o.push_str("  %t"); o.push_i64(res)
+        o.push_str(" = call i64 %t"); o.push_i64(fp); o.push_str("(i64 %t"); o.push_i64(env_reg)
+        var i: i64 = 0
+        while i < argc {
+            o.push_str(", i64 %t"); o.push_i64(arg_regs[start_a + i])
+            i += 1
+        }
+        o.push_str(")
+")
+        res
+    }
+
     pub fn fn_end(&self) -> i64 {
         let o = self.out
         o.push_str("}\n\n")

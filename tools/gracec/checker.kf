@@ -1,0 +1,453 @@
+// tools/gracec/checker.kf — Static type, borrow, effect, and safety checker for `gracec check`.
+
+use lexer
+use ast
+
+pub struct GCheckCtx {
+    p: GAstPool,
+    errs: Vec,
+    // Imported modules/types
+    imports: HashMap,
+    // Declared structs & fields
+    structs: HashMap,
+    struct_flds: HashMap, // "Struct.field" -> type_tag (1=i64, 2=str, 3=bool, 4=other)
+    struct_fld_counts: HashMap,
+    // Declared functions: name -> arity, is_must
+    fn_arity: HashMap,
+    fn_must: HashMap,
+}
+
+pub fn gc_err(c: GCheckCtx, code: str, msg: str) -> i64 {
+    let sb = StrBuf.new()
+    sb.push_str("error[")
+    sb.push_str(code)
+    sb.push_str("]: ")
+    sb.push_str(msg)
+    c.errs.push(sb.to_str())
+    0
+}
+
+pub fn gc_ty_kind(ty: str) -> i64 {
+    if str.eq(ty, "i64") == 1 || str.eq(ty, "i32") == 1 || str.eq(ty, "u64") == 1 || str.eq(ty, "u32") == 1 || str.eq(ty, "u8") == 1 { return 1 }
+    if str.eq(ty, "str") == 1 { return 2 }
+    if str.eq(ty, "bool") == 1 { return 3 }
+    if str.eq(ty, "f64") == 1 || str.eq(ty, "f32") == 1 { return 4 }
+    0
+}
+
+pub fn gc_is_builtin_type(ty: str) -> i64 {
+    if str.eq(ty, "i64") == 1 || str.eq(ty, "i32") == 1 || str.eq(ty, "i16") == 1 || str.eq(ty, "i8") == 1 { return 1 }
+    if str.eq(ty, "u64") == 1 || str.eq(ty, "u32") == 1 || str.eq(ty, "u16") == 1 || str.eq(ty, "u8") == 1 { return 1 }
+    if str.eq(ty, "f64") == 1 || str.eq(ty, "f32") == 1 || str.eq(ty, "bool") == 1 || str.eq(ty, "str") == 1 || str.eq(ty, "void") == 1 { return 1 }
+    if str.eq(ty, "Vec") == 1 || str.eq(ty, "Bytes") == 1 || str.eq(ty, "StrVec") == 1 || str.eq(ty, "StringBuilder") == 1 { return 1 }
+    if str.starts_with(ty, "ref ") == 1 || str.starts_with(ty, "&") == 1 || str.starts_with(ty, "Vec[") == 1 { return 1 }
+    0
+}
+
+pub fn gc_is_known_std_item(mod_s: str, item: str) -> i64 {
+    if str.eq(mod_s, "std.math") == 1 {
+        if str.eq(item, "popcnt") == 1 || str.eq(item, "clz") == 1 || str.eq(item, "ctz") == 1 || str.eq(item, "gcd") == 1 || str.eq(item, "lcm") == 1 { return 1 }
+        return 0
+    }
+    1
+}
+
+pub fn gc_check_regex(pat: str) -> i64 {
+    let n = str.len(pat)
+    var brk: i64 = 0
+    var par: i64 = 0
+    var i: i64 = 0
+    while i < n {
+        let ch = str.byte_at(pat, i)
+        if ch == 92 { i += 2; continue }
+        if ch == 91 { brk += 1 } else if ch == 93 { brk -= 1 }
+        if ch == 40 { par += 1 } else if ch == 41 { par -= 1 }
+        i += 1
+    }
+    if brk != 0 || par != 0 { return 0 }
+    1
+}
+
+pub fn gc_check_program(src: str) -> Vec {
+    let tk = Vec.with_capacity(2048)
+    let ts = Vec.with_capacity(2048)
+    let te = Vec.with_capacity(2048)
+    lex_grace(src, tk, ts, te)
+    let p = gp_new(src, tk, ts, te)
+    let root = gp_parse_program(p)
+
+    let c = GCheckCtx {
+        p: p,
+        errs: Vec.with_capacity(16),
+        imports: HashMap.with_capacity(64),
+        structs: HashMap.with_capacity(64),
+        struct_flds: HashMap.with_capacity(256),
+        struct_fld_counts: HashMap.with_capacity(64),
+        fn_arity: HashMap.with_capacity(128),
+        fn_must: HashMap.with_capacity(128),
+    }
+    // Always-in-scope builtins
+    c.imports.insert(hash_str("Vec"), 1)
+    c.imports.insert(hash_str("Bytes"), 1)
+    c.imports.insert(hash_str("StrVec"), 1)
+    c.imports.insert(hash_str("StringBuilder"), 1)
+    c.imports.insert(hash_str("Arena"), 1)
+    c.fn_arity.insert(hash_str("println"), 1)
+    c.fn_arity.insert(hash_str("print"), 1)
+
+    let st = p.c_start[root]
+    let ln = p.c_len[root]
+    // Pass 1: imports, structs, fns
+    var i: i64 = 0
+    while i < ln {
+        let it = p.children[st + i]
+        let k = p.kind[it]
+        if k == 1 {
+            let spec = p.sval[it]
+            // Parse std.mod.{item1, item2} or std.mod
+            let bpos = str.find(spec, "{")
+            if bpos >= 0 {
+                let mod_base = str.slice(spec, 0, bpos - 1)
+                let inner = str.slice(spec, bpos + 1, str.len(spec) - 1)
+                if gc_is_known_std_item(mod_base, inner) == 0 {
+                    gc_err(c, "unknown_module_item", inner)
+                }
+                c.imports.insert(hash_str(inner), 1)
+            } else {
+                // Extract last segment after '.'
+                let n = str.len(spec)
+                var j: i64 = n - 1
+                while j >= 0 && str.byte_at(spec, j) != 46 { j -= 1 }
+                let mname = str.slice(spec, j + 1, n)
+                c.imports.insert(hash_str(mname), 1)
+            }
+        } else if k == 4 {
+            let sname = p.sval[it]
+            c.structs.insert(hash_str(sname), it)
+            c.imports.insert(hash_str(sname), 1)
+            let fst = p.c_start[it]; let fln = p.c_len[it]
+            c.struct_fld_counts.insert(hash_str(sname), fln)
+            var fi: i64 = 0
+            while fi < fln {
+                let fnid = p.children[fst + fi]
+                let fkey = str.concat(sname, str.concat(".", p.sval[fnid]))
+                c.struct_flds.insert(hash_str(fkey), gc_ty_kind(p.ty[fnid]) + 10)
+                fi += 1
+            }
+        } else if k == 5 {
+            c.imports.insert(hash_str(p.sval[it]), 1)
+        } else if k == 7 {
+            let fnm = p.sval[it]
+            c.fn_arity.insert(hash_str(fnm), p.c_len[it] + 1)
+            if (p.ival[it] & 16) != 0 { c.fn_must.insert(hash_str(fnm), 1) }
+        }
+        i += 1
+    }
+
+    // Pass 2: check function bodies
+    i = 0
+    while i < ln {
+        let it = p.children[st + i]
+        if p.kind[it] == 7 {
+            gc_check_fn(c, it, src)
+        }
+        i += 1
+    }
+    c.errs
+}
+
+pub fn gc_check_fn(c: GCheckCtx, fid: i64, src: str) -> i64 {
+    let p = c.p
+    // Check parameter and return types
+    let pst = p.c_start[fid]; let pln = p.c_len[fid]
+    let v_mut = HashMap.with_capacity(64)     // 1=let, 2=var, 3=let&ref, 4=var&ref
+    let v_ty = HashMap.with_capacity(64)      // 1=i64, 2=str, 3=bool, 4=f64
+    let v_tname = HashMap.with_capacity(64)
+    let v_moved = HashMap.with_capacity(64)
+    let v_borrow_src = HashMap.with_capacity(64) // ref_var_hash -> vec_var_hash
+    let active_borrows = Vec.with_capacity(16)   // pairs: [ref_name, vec_name]
+    let vec_mutated = HashMap.with_capacity(32)
+
+    let rty = p.ty[fid]
+    if gc_is_builtin_type(rty) == 0 && c.imports.get_or(hash_str(rty), 0) == 0 {
+        gc_err(c, "undefined_type", rty)
+    }
+    var pi: i64 = 0
+    while pi < pln {
+        let pn = p.children[pst + pi]
+        let pty = p.ty[pn]
+        if gc_is_builtin_type(pty) == 0 && c.imports.get_or(hash_str(pty), 0) == 0 {
+            gc_err(c, "undefined_type", pty)
+        }
+        let ph = hash_str(p.sval[pn])
+        var pm: i64 = 1
+        if (p.ival[pn] & 1) != 0 { pm = 2 }
+        v_mut.insert(ph, pm)
+        v_ty.insert(ph, gc_ty_kind(pty))
+        pi += 1
+    }
+    var has_fs_effect: i64 = 0
+    if str.find(src, "with fs.") >= 0 { has_fs_effect = 1 }
+    let body = p.a[fid]
+    gc_check_block(c, body, v_mut, v_ty, v_tname, v_moved, active_borrows, vec_mutated, has_fs_effect, 0)
+    0
+}
+
+pub fn gc_expr_type(c: GCheckCtx, nid: i64, v_mut: HashMap, v_ty: HashMap, v_tname: HashMap, v_moved: HashMap, active_borrows: Vec, vec_mutated: HashMap, has_fs_effect: i64, in_loop: i64) -> i64 {
+    let p = c.p
+    let k = p.kind[nid]
+    if k == 40 || k == 44 { return 1 }
+    if k == 41 { return 4 }
+    if k == 42 { return 2 }
+    if k == 43 { return 3 }
+    if k == 60 {
+        if gc_check_regex(p.sval[nid]) == 0 { gc_err(c, "invalid_regex", p.sval[nid]) }
+        return 0
+    }
+    if k == 61 {
+        if str.find(p.sval[nid], "$") >= 0 { gc_err(c, "sql_injection", p.sval[nid]) }
+        return 2
+    }
+    if k == 58 {
+        // Check void html children: br { ... }, hr { ... }, etc.
+        gc_check_html_void(c, nid)
+        return 2
+    }
+    if k == 45 {
+        let name = p.sval[nid]
+        let h = hash_str(name)
+        if v_moved.get_or(h, 0) == 1 {
+            gc_err(c, "use_after_move", name)
+        }
+        // Check if ref to mutated vec is used
+        var bi: i64 = 0
+        while bi < active_borrows.len() {
+            if str.eq(active_borrows[bi], name) == 1 {
+                let vname = active_borrows[bi + 1]
+                if vec_mutated.get_or(hash_str(vname), 0) == 1 {
+                    gc_err(c, "borrow_conflict", name)
+                }
+            }
+            bi += 2
+        }
+        if v_mut.get_or(h, 0) == 0 && c.imports.get_or(h, 0) == 0 {
+            gc_err(c, "undefined_name", name)
+        }
+        return v_ty.get_or(h, 0)
+    }
+    if k == 47 {
+        let sub = p.a[nid]
+        if p.ival[nid] == 97 && p.kind[sub] == 45 {
+            v_moved.insert(hash_str(p.sval[sub]), 1)
+        }
+        return gc_expr_type(c, sub, v_mut, v_ty, v_tname, v_moved, active_borrows, vec_mutated, has_fs_effect, in_loop)
+    }
+    if k == 46 {
+        let lt = gc_expr_type(c, p.a[nid], v_mut, v_ty, v_tname, v_moved, active_borrows, vec_mutated, has_fs_effect, in_loop)
+        let rt = gc_expr_type(c, p.b[nid], v_mut, v_ty, v_tname, v_moved, active_borrows, vec_mutated, has_fs_effect, in_loop)
+        if p.ival[nid] == 50 && ((lt == 1 && rt == 2) || (lt == 2 && rt == 1)) {
+            gc_err(c, "type_mismatch", "cannot add i64 and str")
+        }
+        return lt
+    }
+    if k == 51 {
+        // Struct literal field check: unknown_field, missing_field, duplicate_field, type_mismatch
+        let sname = p.sval[nid]
+        let seen = HashMap.with_capacity(16)
+        let fst = p.c_start[nid]; let fln = p.c_len[nid]
+        var fi: i64 = 0
+        while fi < fln {
+            let fnid = p.children[fst + fi]
+            let fname = p.sval[fnid]
+            let fh = hash_str(fname)
+            if seen.get_or(fh, 0) == 1 { gc_err(c, "duplicate_field", fname) }
+            seen.insert(fh, 1)
+            let fkey = str.concat(sname, str.concat(".", fname))
+            let expected = c.struct_flds.get_or(hash_str(fkey), 0)
+            let actual = gc_expr_type(c, p.a[fnid], v_mut, v_ty, v_tname, v_moved, active_borrows, vec_mutated, has_fs_effect, in_loop)
+            if expected == 0 {
+                gc_err(c, "unknown_field", fname)
+            } else if actual > 0 && (expected - 10) > 0 && (expected - 10) != actual {
+                gc_err(c, "type_mismatch", fname)
+            }
+            fi += 1
+        }
+        let req = c.struct_fld_counts.get_or(hash_str(sname), 0)
+        if fln < req { gc_err(c, "missing_field", sname) }
+        return 0
+    }
+    if k == 48 {
+        let is_method = p.ival[nid]
+        let ast = p.c_start[nid]; let aln = p.c_len[nid]
+        // Check conflicting_mut_borrow: two `mut x` args to same variable
+        let mut_args = HashMap.with_capacity(8)
+        var ai: i64 = 0
+        while ai < aln {
+            let an = p.children[ast + ai]
+            if p.kind[an] == 47 && p.ival[an] == 14 && p.kind[p.a[an]] == 45 {
+                let ah = hash_str(p.sval[p.a[an]])
+                if mut_args.get_or(ah, 0) == 1 { gc_err(c, "conflicting_mut_borrow", p.sval[p.a[an]]) }
+                mut_args.insert(ah, 1)
+            }
+            gc_expr_type(c, an, v_mut, v_ty, v_tname, v_moved, active_borrows, vec_mutated, has_fs_effect, in_loop)
+            ai += 1
+        }
+        if is_method == 0 {
+            let cn = p.a[nid]
+            let cname = p.sval[cn]
+            let ch = hash_str(cname)
+            let ar = c.fn_arity.get_or(ch, 0)
+            if ar == 0 {
+                gc_err(c, "undefined_function", cname)
+            } else if (ar - 1) != aln {
+                gc_err(c, "arity_mismatch", cname)
+            }
+            return 0
+        }
+        let recv = p.a[nid]
+        let mname = p.sval[nid]
+        if p.kind[recv] == 45 {
+            let rname = p.sval[recv]
+            let rh = hash_str(rname)
+            if str.eq(rname, "fs") == 1 {
+                if c.imports.get_or(rh, 0) == 0 { gc_err(c, "undefined_name", "fs") }
+                else if has_fs_effect == 0 { gc_err(c, "unhandled_effect", "fs") }
+            } else if v_mut.get_or(rh, 0) == 0 && c.imports.get_or(rh, 0) == 0 {
+                gc_err(c, "undefined_name", rname)
+            }
+            if str.eq(mname, "push") == 1 {
+                vec_mutated.insert(rh, 1)
+                if in_loop == 1 {
+                    // Inside loop, mutating a borrowed vec conflicts across iterations
+                    var bi: i64 = 0
+                    while bi < active_borrows.len() {
+                        if str.eq(active_borrows[bi + 1], rname) == 1 {
+                            gc_err(c, "borrow_conflict", rname)
+                        }
+                        bi += 2
+                    }
+                }
+            }
+        }
+        return 0
+    }
+    0
+}
+
+pub fn gc_check_html_void(c: GCheckCtx, nid: i64) -> i64 {
+    let p = c.p
+    let st = p.c_start[nid]; let ln = p.c_len[nid]
+    var i: i64 = 0
+    while i < ln {
+        let ch = p.children[st + i]
+        if p.kind[ch] == 65 {
+            let tag = p.sval[ch]
+            if (str.eq(tag, "br") == 1 || str.eq(tag, "hr") == 1 || str.eq(tag, "img") == 1 || str.eq(tag, "input") == 1) && p.c_len[ch] > 0 {
+                gc_err(c, "void_html_children", tag)
+            }
+            gc_check_html_void(c, ch)
+        }
+        i += 1
+    }
+    0
+}
+
+pub fn gc_check_block(c: GCheckCtx, bid: i64, v_mut: HashMap, v_ty: HashMap, v_tname: HashMap, v_moved: HashMap, active_borrows: Vec, vec_mutated: HashMap, has_fs_effect: i64, in_loop: i64) -> i64 {
+    let p = c.p
+    let st = p.c_start[bid]; let ln = p.c_len[bid]
+    var i: i64 = 0
+    while i < ln {
+        let s = p.children[st + i]
+        let k = p.kind[s]
+        if k == 21 || k == 22 {
+            let vname = p.sval[s]
+            var is_var: i64 = 0
+            if k == 22 { is_var = 1 }
+            let is_ref = p.ival[s]
+            let init_n = p.a[s]
+            let rhs_t = gc_expr_type(c, init_n, v_mut, v_ty, v_tname, v_moved, active_borrows, vec_mutated, has_fs_effect, in_loop)
+            let ann_t = gc_ty_kind(p.ty[s])
+            if ann_t > 0 && rhs_t > 0 && ann_t != rhs_t {
+                gc_err(c, "type_mismatch", vname)
+            }
+            let vh = hash_str(vname)
+            if is_ref == 1 {
+                var rm: i64 = 3
+                if is_var == 1 { rm = 4 }
+                v_mut.insert(vh, rm)
+                // Track active borrow of v[idx]
+                var inner: i64 = init_n
+                if p.kind[inner] == 47 && p.ival[inner] == 14 { inner = p.a[inner] }
+                if p.kind[inner] == 50 && p.kind[p.a[inner]] == 45 {
+                    active_borrows.push(vname)
+                    active_borrows.push(p.sval[p.a[inner]])
+                }
+            } else {
+                var vm: i64 = 1
+                if is_var == 1 { vm = 2 }
+                v_mut.insert(vh, vm)
+            }
+            var ft: i64 = rhs_t
+            if ann_t > 0 { ft = ann_t }
+            v_ty.insert(vh, ft)
+            if p.kind[init_n] == 51 {
+                v_tname.insert(vh, p.sval[init_n])
+            }
+        } else if k == 23 {
+            let lhs = p.a[s]
+            let rhs_t = gc_expr_type(c, p.b[s], v_mut, v_ty, v_tname, v_moved, active_borrows, vec_mutated, has_fs_effect, in_loop)
+            if p.kind[lhs] == 45 {
+                let vn = p.sval[lhs]
+                let vh = hash_str(vn)
+                let mk = v_mut.get_or(vh, 0)
+                if mk == 1 { gc_err(c, "cannot_mutate_immutable", vn) }
+                if mk == 3 { gc_err(c, "cannot_mutate_ref", vn) }
+                // Check if mutating active ref after vec mutation
+                var bi: i64 = 0
+                while bi < active_borrows.len() {
+                    if str.eq(active_borrows[bi], vn) == 1 {
+                        if vec_mutated.get_or(hash_str(active_borrows[bi + 1]), 0) == 1 {
+                            gc_err(c, "borrow_conflict", vn)
+                        }
+                    }
+                    bi += 2
+                }
+            } else if p.kind[lhs] == 49 && p.kind[p.a[lhs]] == 45 {
+                let oname = p.sval[p.a[lhs]]
+                let fname = p.sval[lhs]
+                // Check struct field assignment type
+                // Look up field in any declared struct matching fname
+                let oh = hash_str(oname)
+                if v_tname.get_or(oh, 0) != 0 {
+                    let sname = v_tname.get_or(oh, "")
+                    let fkey = str.concat(sname, str.concat(".", fname))
+                    let exp = c.struct_flds.get_or(hash_str(fkey), 0)
+                    if exp > 0 && rhs_t > 0 && (exp - 10) != rhs_t {
+                        gc_err(c, "type_mismatch", fname)
+                    }
+                }
+            }
+        } else if k == 28 {
+            // return r -> check dangling_ref_escape
+            let rv = p.a[s]
+            if rv > 0 && p.kind[rv] == 45 {
+                let mk = v_mut.get_or(hash_str(p.sval[rv]), 0)
+                if mk == 3 || mk == 4 { gc_err(c, "dangling_ref_escape", p.sval[rv]) }
+            }
+        } else if k == 26 {
+            gc_check_block(c, p.c[s], v_mut, v_ty, v_tname, v_moved, active_borrows, vec_mutated, has_fs_effect, 1)
+        } else if k == 25 {
+            gc_check_block(c, p.b[s], v_mut, v_ty, v_tname, v_moved, active_borrows, vec_mutated, has_fs_effect, 1)
+        } else if k == 48 {
+            // Bare call statement: check unused_must
+            if p.ival[s] == 0 && c.fn_must.get_or(hash_str(p.sval[p.a[s]]), 0) == 1 {
+                gc_err(c, "unused_must", p.sval[p.a[s]])
+            }
+            gc_expr_type(c, s, v_mut, v_ty, v_tname, v_moved, active_borrows, vec_mutated, has_fs_effect, in_loop)
+        } else {
+            gc_expr_type(c, s, v_mut, v_ty, v_tname, v_moved, active_borrows, vec_mutated, has_fs_effect, in_loop)
+        }
+        i += 1
+    }
+    0
+}

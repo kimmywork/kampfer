@@ -1,12 +1,11 @@
 // =========================================================================
 // Kampfer 0.5.0 Linear Ownership-Checked Dynamic Array (std/vec.kf)
 //
-// Unlike the opaque runtime handle `Vec`, `OwnedVec<T>` is a real
-// `linear struct`:
-//   - Enforces L001 (must be explicitly freed or transferred before return)
-//   - Enforces L002 (no use-after-free / double-free / borrow-after-move)
-//   - Tracks `len` and `cap` alongside the backing handle
-//   - Enforces refinement preconditions (`cap >= 0`, `idx >= 0`) -> DT002
+// `OwnedVec<T>` is a `linear struct` with algebraic/refinement proofs:
+//   - L001: must be explicitly freed or transferred before return
+//   - L002: no use-after-free / double-free / borrow-after-move
+//   - DT002: `cap >= 0`, `0 <= idx && idx < self.len`, `self.len > 0` on pop
+//   - Closure combinators: `map`, `filter`, `fold`, `for_each`
 // =========================================================================
 
 pub linear struct OwnedVec<T> {
@@ -23,7 +22,7 @@ impl<T> OwnedVec<T> {
     }
 
     /// Appends an element (borrowing self).
-    pub fn push(&self, val: T) -> i64 {
+    pub fn push(&self, val: T) -> i64 ensures result >= 1 {
         let h = self.handle
         h.push(val)
         self.len = self.len + 1
@@ -34,17 +33,88 @@ impl<T> OwnedVec<T> {
         self.len
     }
 
-    /// Reads element at index >= 0 (borrowing self).
-    pub fn get(&self, idx: i64) -> T requires idx >= 0 {
+    /// Reads element at `0 <= idx && idx < self.len` (borrowing self).
+    pub fn get(&self, idx: i64) -> T requires idx >= 0 && idx < self.len {
         let h = self.handle
         h[idx]
     }
 
-    /// Current element count (borrowing self).
-    pub fn len(&self) -> i64 { self.len }
+    /// Writes element at `0 <= idx && idx < self.len` (borrowing self).
+    pub fn set(&self, idx: i64, val: T) -> i64 requires idx >= 0 && idx < self.len {
+        let h = self.handle
+        h[idx] = val
+        0
+    }
 
-    /// Current allocated capacity (borrowing self).
-    pub fn cap(&self) -> i64 { self.cap }
+    /// Pops and returns the last element (requires non-empty `self.len > 0`).
+    pub fn pop(&self) -> T requires self.len > 0 {
+        let h = self.handle
+        let last = h[self.len - 1]
+        self.len = self.len - 1
+        last
+    }
+
+    /// Current element count (proven >= 0).
+    pub fn len(&self) -> i64 ensures result >= 0 { self.len }
+
+    /// Current allocated capacity (proven >= 0).
+    pub fn cap(&self) -> i64 ensures result >= 0 { self.cap }
+
+    /// Maps every element with closure `f: |T| -> T`, returning a new OwnedVec.
+    pub fn map(&self, f: Fn) -> OwnedVec<T> {
+        let h = self.handle
+        let n = self.len
+        let out = Vec.with_capacity(n)
+        var i: i64 = 0
+        while i < n {
+            out.push(f(h[i]))
+            i += 1
+        }
+        OwnedVec { handle: out, len: n, cap: n }
+    }
+
+    /// Filters elements where closure `pred(elem) != 0`, returning a new OwnedVec.
+    pub fn filter(&self, pred: Fn) -> OwnedVec<T> {
+        let h = self.handle
+        let n = self.len
+        let out = Vec.with_capacity(n)
+        var cnt: i64 = 0
+        var i: i64 = 0
+        while i < n {
+            let v = h[i]
+            if pred(v) != 0 {
+                out.push(v)
+                cnt += 1
+            }
+            i += 1
+        }
+        OwnedVec { handle: out, len: cnt, cap: n }
+    }
+
+    /// Left-folds all elements with closure `f: |acc, elem| -> acc`.
+    pub fn fold(&self, init: i64, f: Fn) -> i64 {
+        let h = self.handle
+        let n = self.len
+        var acc: i64 = init
+        var i: i64 = 0
+        while i < n {
+            acc = f(acc, h[i])
+            i += 1
+        }
+        acc
+    }
+
+    /// Iterates every element with closure `f: |elem| -> i64`.
+    pub fn for_each(&self, f: Fn) -> i64 {
+        let h = self.handle
+        let n = self.len
+        var i: i64 = 0
+        while i < n {
+            f(h[i])
+            i += 1
+        }
+        n
+    }
 
     /// Consumes and frees the OwnedVec handle.
     pub fn free(self) {

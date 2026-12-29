@@ -1,3 +1,60 @@
+pub fn diag_report_at(
+    src: str, offset: i64, code: str, msg: str,
+    sm_paths: Vec, sm_starts: Vec, sm_ends: Vec
+) -> i64 {
+    let n = str.len(src)
+    var lim: i64 = offset
+    if lim < 0 { lim = 0 }
+    if lim > n { lim = n }
+
+    // Resolve exact file path and file-local offset via Source Map
+    var fname: str = "<input>"
+    var file_base: i64 = 0
+    if sm_starts.len() > 0 {
+        let fi = sm_find_file_idx(sm_starts, sm_ends, lim)
+        if fi >= 0 {
+            fname = sm_paths[fi]
+            file_base = sm_starts[fi]
+        }
+    }
+
+    var line: i64 = 1
+    var line_start: i64 = file_base
+    var i: i64 = file_base
+    while i < lim {
+        if str.byte_at(src, i) == 10 {
+            line += 1
+            line_start = i + 1
+        }
+        i += 1
+    }
+    let col = lim - line_start + 1
+    var line_end: i64 = line_start
+    while line_end < n && str.byte_at(src, line_end) != 10 && str.byte_at(src, line_end) != 13 {
+        line_end += 1
+    }
+    let out = StrBuf.new()
+    out.push_str("error["); out.push_str(code); out.push_str("]: "); out.push_str(msg); out.push_str("\n")
+    out.push_str("  --> "); out.push_str(fname); out.push_str(":"); out.push_i64(line); out.push_str(":"); out.push_i64(col); out.push_str("\n")
+    out.push_str("   |\n")
+    out.push_i64(line); out.push_str(" | "); out.push_str(str.slice(src, line_start, line_end)); out.push_str("\n")
+    out.push_str("   | ")
+    var k: i64 = 1
+    while k < col {
+        out.push_byte(32)
+        k += 1
+    }
+    out.push_str("^")
+    println_str(out.to_str())
+    1
+}
+
+pub fn diag_report(src: str, offset: i64, code: str, msg: str) -> i64 {
+    let empty = Vec.with_capacity(1)
+    diag_report_at(src, offset, code, msg, empty, empty, empty)
+}
+
+
 // =========================================================================
 // Kampfer 0.6.0-dev CFG/SSA MIR Layer (compiler/mir.kf)
 //
@@ -805,6 +862,809 @@ pub fn ast_verify_linear_and_arity(pool: AstPool, fns: Vec, src: str, sm_paths: 
                 errs_box[0] = errs_box[0] + diag_report_at(src, lin_off[li], "L001", m.to_str(), sm_paths, sm_starts, sm_ends)
             }
             li += 1
+        }
+        fi += 1
+    }
+    errs_box[0]
+}
+
+// =========================================================================
+// Algebraic, Refinement & Dependent Type Proof Engine (DBM + Intervals)
+//
+// Verifies:
+//   - Refinement type aliases: `type NonZero = { x: i64 | x != 0 }`
+//   - Compound preconditions (`requires P && Q`, affine/relational) -> DT002
+//   - Division/modulo by provable zero -> DT003
+//   - Postconditions (`ensures P` with `result`) + caller propagation -> DT004
+//   - Path-sensitive branch refinement (`if`/`else` + early-return narrowing)
+//   - Loop invariant induction (`for i in lo..hi` proves `lo <= i && i < hi`)
+//   - Difference Bound Matrix (DBM) relational closure (`u - v <= c`)
+// =========================================================================
+
+pub struct ProofState {
+    v_name: Vec,
+    v_lo: Vec,
+    v_hi: Vec,
+    v_nz: Vec,
+    dbm_u: Vec,
+    dbm_v: Vec,
+    dbm_c: Vec,
+}
+
+impl ProofState {
+    pub fn new() -> ProofState {
+        ProofState {
+            v_name: Vec.with_capacity(32),
+            v_lo: Vec.with_capacity(32),
+            v_hi: Vec.with_capacity(32),
+            v_nz: Vec.with_capacity(32),
+            dbm_u: Vec.with_capacity(32),
+            dbm_v: Vec.with_capacity(32),
+            dbm_c: Vec.with_capacity(32),
+        }
+    }
+
+    pub fn clone_state(&self) -> ProofState {
+        let ns = ProofState.new()
+        let vn = self.v_name; let vl = self.v_lo; let vh = self.v_hi; let vz = self.v_nz
+        let n_vn = ns.v_name; let n_vl = ns.v_lo; let n_vh = ns.v_hi; let n_vz = ns.v_nz
+        var i: i64 = 0
+        while i < vn.len() {
+            n_vn.push(vn[i]); n_vl.push(vl[i]); n_vh.push(vh[i]); n_vz.push(vz[i])
+            i += 1
+        }
+        let du = self.dbm_u; let dv = self.dbm_v; let dc = self.dbm_c
+        let n_du = ns.dbm_u; let n_dv = ns.dbm_v; let n_dc = ns.dbm_c
+        i = 0
+        while i < du.len() {
+            n_du.push(du[i]); n_dv.push(dv[i]); n_dc.push(dc[i])
+            i += 1
+        }
+        ns
+    }
+
+    pub fn find_var(&self, name: str) -> i64 {
+        let vn = self.v_name
+        var i: i64 = vn.len() - 1
+        while i >= 0 {
+            if str.eq(vn[i], name) == 1 { return i }
+            i -= 1
+        }
+        -1
+    }
+
+    pub fn ensure_var(&self, name: str) -> i64 {
+        let idx = self.find_var(name)
+        if idx >= 0 { return idx }
+        let vn = self.v_name; let vl = self.v_lo; let vh = self.v_hi; let vz = self.v_nz
+        let id = vn.len()
+        vn.push(name); vl.push(INF_NEG()); vh.push(INF_POS()); vz.push(0)
+        id
+    }
+
+    pub fn set_interval(&self, name: str, lo: i64, hi: i64, nz: i64) -> i64 {
+        let idx = self.ensure_var(name)
+        let vl = self.v_lo; let vh = self.v_hi; let vz = self.v_nz
+        vl[idx] = lo; vh[idx] = hi
+        var is_nz: i64 = nz
+        if lo != INF_NEG() && lo > 0 { is_nz = 1 }
+        if hi != INF_POS() && hi < 0 { is_nz = 1 }
+        vz[idx] = is_nz
+        idx
+    }
+
+    pub fn tighten(&self, name: str, lo: i64, hi: i64, nz: i64) -> i64 {
+        let idx = self.ensure_var(name)
+        let vl = self.v_lo; let vh = self.v_hi; let vz = self.v_nz
+        if lo != INF_NEG() {
+            if vl[idx] == INF_NEG() || lo > vl[idx] { vl[idx] = lo }
+        }
+        if hi != INF_POS() {
+            if vh[idx] == INF_POS() || hi < vh[idx] { vh[idx] = hi }
+        }
+        if nz == 1 || (vl[idx] != INF_NEG() && vl[idx] > 0) || (vh[idx] != INF_POS() && vh[idx] < 0) {
+            vz[idx] = 1
+        }
+        idx
+    }
+
+    pub fn add_diff(&self, u: str, v: str, c: i64) -> i64 {
+        if str.len(u) == 0 || str.len(v) == 0 || str.eq(u, v) == 1 { return 0 }
+        let du = self.dbm_u; let dv = self.dbm_v; let dc = self.dbm_c
+        var i: i64 = 0
+        while i < du.len() {
+            if str.eq(du[i], u) == 1 && str.eq(dv[i], v) == 1 {
+                if c < dc[i] { dc[i] = c }
+                return 0
+            }
+            i += 1
+        }
+        if du.len() < 96 {
+            du.push(u); dv.push(v); dc.push(c)
+        }
+        // Propagate bounds to intervals if one side is bounded
+        let ui = self.find_var(u)
+        let vi = self.find_var(v)
+        if vi >= 0 {
+            let vhi = self.v_hi[vi]
+            if vhi != INF_POS() { self.tighten(u, INF_NEG(), vhi + c, 0) }
+        }
+        if ui >= 0 {
+            let ulo = self.v_lo[ui]
+            if ulo != INF_NEG() { self.tighten(v, ulo - c, INF_POS(), 0) }
+        }
+        0
+    }
+
+    /// Queries upper bound `u - v <= ?` via direct + 2-hop transitive DBM closure.
+    pub fn query_diff_hi(&self, u: str, v: str) -> i64 {
+        if str.eq(u, v) == 1 { return 0 }
+        let du = self.dbm_u; let dv = self.dbm_v; let dc = self.dbm_c
+        var best: i64 = INF_POS()
+        var i: i64 = 0
+        while i < du.len() {
+            if str.eq(du[i], u) == 1 {
+                if str.eq(dv[i], v) == 1 {
+                    if dc[i] < best { best = dc[i] }
+                } else {
+                    let mid = dv[i]
+                    let c1 = dc[i]
+                    var j: i64 = 0
+                    while j < du.len() {
+                        if str.eq(du[j], mid) == 1 && str.eq(dv[j], v) == 1 {
+                            if c1 + dc[j] < best { best = c1 + dc[j] }
+                        }
+                        j += 1
+                    }
+                }
+            }
+            i += 1
+        }
+        best
+    }
+}
+
+pub fn pf_sym_name(pool: AstPool, nid: i64, sub_k: Vec, sub_v: Vec) -> str {
+    if nid < 0 { return "" }
+    let kd = pool.kind
+    let nm = pool.name
+    let lv = pool.lhs
+    let k = kd[nid]
+    if k == AST_IDENT() {
+        let s = nm[nid]
+        var i: i64 = sub_k.len() - 1
+        while i >= 0 {
+            if str.eq(sub_k[i], s) == 1 {
+                let target_nid = sub_v[i]
+                if target_nid >= 0 {
+                    let empty = Vec.with_capacity(1)
+                    return pf_sym_name(pool, target_nid, empty, empty)
+                }
+                return ""
+            }
+            i -= 1
+        }
+        return s
+    }
+    if k == AST_FIELD() {
+        let base = pf_sym_name(pool, lv[nid], sub_k, sub_v)
+        if str.len(base) > 0 { return str.concat(base, str.concat(".", nm[nid])) }
+        return ""
+    }
+    if k == AST_METHOD_CALL() && str.eq(nm[nid], "len") == 1 {
+        let base = pf_sym_name(pool, lv[nid], sub_k, sub_v)
+        if str.len(base) > 0 { return str.concat(base, ".len") }
+        return ""
+    }
+    ""
+}
+
+/// Evaluates `[lo, hi, nz]` of AST expression `nid` under `ProofState` and optional substitution.
+pub fn pf_eval_expr(pool: AstPool, nid: i64, st: ProofState, sub_k: Vec, sub_v: Vec, out3: Vec) -> i64 {
+    out3[0] = INF_NEG(); out3[1] = INF_POS(); out3[2] = 0
+    if nid < 0 { return 0 }
+    let kd = pool.kind
+    let nm = pool.name
+    let op = pool.op
+    let vl = pool.val
+    let lv = pool.lhs
+    let rv = pool.rhs
+    let k = kd[nid]
+
+    if k == AST_INT() {
+        let v = vl[nid]
+        out3[0] = v; out3[1] = v
+        if v != 0 { out3[2] = 1 }
+        return 1
+    }
+    if k == AST_BOOL() {
+        let v = vl[nid]
+        out3[0] = v; out3[1] = v
+        if v != 0 { out3[2] = 1 }
+        return 1
+    }
+    if k == AST_IDENT() {
+        let s = nm[nid]
+        var i: i64 = sub_k.len() - 1
+        while i >= 0 {
+            if str.eq(sub_k[i], s) == 1 {
+                let target_nid = sub_v[i]
+                if target_nid >= 0 {
+                    let empty = Vec.with_capacity(1)
+                    return pf_eval_expr(pool, target_nid, st, empty, empty, out3)
+                }
+                return 0
+            }
+            i -= 1
+        }
+        let vi = st.find_var(s)
+        if vi >= 0 {
+            out3[0] = st.v_lo[vi]; out3[1] = st.v_hi[vi]; out3[2] = st.v_nz[vi]
+            return 1
+        }
+        return 0
+    }
+    if k == AST_FIELD() || (k == AST_METHOD_CALL() && str.eq(nm[nid], "len") == 1) {
+        let sname = pf_sym_name(pool, nid, sub_k, sub_v)
+        if str.len(sname) > 0 {
+            let vi = st.find_var(sname)
+            if vi >= 0 {
+                out3[0] = st.v_lo[vi]; out3[1] = st.v_hi[vi]; out3[2] = st.v_nz[vi]
+                return 1
+            }
+        }
+        if str.eq(nm[nid], "len") == 1 {
+            out3[0] = 0; out3[1] = INF_POS(); out3[2] = 0
+            return 1
+        }
+        return 0
+    }
+    if k == AST_UNOP() && str.eq(op[nid], "-") == 1 {
+        let sub3 = Vec.with_capacity(4); sub3.push(INF_NEG()); sub3.push(INF_POS()); sub3.push(0)
+        pf_eval_expr(pool, lv[nid], st, sub_k, sub_v, sub3)
+        if sub3[1] != INF_POS() { out3[0] = -sub3[1] }
+        if sub3[0] != INF_NEG() { out3[1] = -sub3[0] }
+        out3[2] = sub3[2]
+        return 1
+    }
+    if k == AST_BINOP() {
+        let bop = op[nid]
+        let l3 = Vec.with_capacity(4); l3.push(INF_NEG()); l3.push(INF_POS()); l3.push(0)
+        let r3 = Vec.with_capacity(4); r3.push(INF_NEG()); r3.push(INF_POS()); r3.push(0)
+        pf_eval_expr(pool, lv[nid], st, sub_k, sub_v, l3)
+        pf_eval_expr(pool, rv[nid], st, sub_k, sub_v, r3)
+        if str.eq(bop, "+") == 1 {
+            if l3[0] != INF_NEG() && r3[0] != INF_NEG() { out3[0] = l3[0] + r3[0] }
+            if l3[1] != INF_POS() && r3[1] != INF_POS() { out3[1] = l3[1] + r3[1] }
+            if out3[0] != INF_NEG() && out3[0] > 0 { out3[2] = 1 }
+            if out3[1] != INF_POS() && out3[1] < 0 { out3[2] = 1 }
+            return 1
+        }
+        if str.eq(bop, "-") == 1 {
+            let ls = pf_sym_name(pool, lv[nid], sub_k, sub_v)
+            let rs = pf_sym_name(pool, rv[nid], sub_k, sub_v)
+            if str.len(ls) > 0 && str.eq(ls, rs) == 1 {
+                out3[0] = 0; out3[1] = 0; out3[2] = 0
+                return 1
+            }
+            if l3[0] != INF_NEG() && r3[1] != INF_POS() { out3[0] = l3[0] - r3[1] }
+            if l3[1] != INF_POS() && r3[0] != INF_NEG() { out3[1] = l3[1] - r3[0] }
+            if str.len(ls) > 0 && str.len(rs) > 0 {
+                let d_hi = st.query_diff_hi(ls, rs)
+                if d_hi != INF_POS() && (out3[1] == INF_POS() || d_hi < out3[1]) { out3[1] = d_hi }
+                let rev_hi = st.query_diff_hi(rs, ls)
+                if rev_hi != INF_POS() && (out3[0] == INF_NEG() || -rev_hi > out3[0]) { out3[0] = -rev_hi }
+            }
+            if out3[0] != INF_NEG() && out3[0] > 0 { out3[2] = 1 }
+            if out3[1] != INF_POS() && out3[1] < 0 { out3[2] = 1 }
+            return 1
+        }
+        if str.eq(bop, "*") == 1 {
+            if l3[0] != INF_NEG() && l3[1] != INF_POS() && r3[0] != INF_NEG() && r3[1] != INF_POS() {
+                let p1 = l3[0] * r3[0]
+                let p2 = l3[0] * r3[1]
+                let p3 = l3[1] * r3[0]
+                let p4 = l3[1] * r3[1]
+                var mn: i64 = p1
+                if p2 < mn { mn = p2 }
+                if p3 < mn { mn = p3 }
+                if p4 < mn { mn = p4 }
+                var mx: i64 = p1
+                if p2 > mx { mx = p2 }
+                if p3 > mx { mx = p3 }
+                if p4 > mx { mx = p4 }
+                out3[0] = mn; out3[1] = mx
+                if mn > 0 || mx < 0 { out3[2] = 1 }
+                return 1
+            }
+            if l3[0] != INF_NEG() && l3[0] >= 0 && r3[0] != INF_NEG() && r3[0] >= 0 {
+                out3[0] = l3[0] * r3[0]
+                if out3[0] > 0 { out3[2] = 1 }
+                return 1
+            }
+        }
+    }
+    0
+}
+
+/// Checks if predicate `pid` is PROVABLY VIOLATED (returns 1) under `st` + substitution.
+pub fn pf_pred_violated(pool: AstPool, pid: i64, st: ProofState, sub_k: Vec, sub_v: Vec) -> i64 {
+    if pid < 0 { return 0 }
+    let kd = pool.kind
+    let op = pool.op
+    let lv = pool.lhs
+    let rv = pool.rhs
+    if kd[pid] != AST_BINOP() { return 0 }
+    let bop = op[pid]
+    if str.eq(bop, "&&") == 1 {
+        if pf_pred_violated(pool, lv[pid], st, sub_k, sub_v) == 1 { return 1 }
+        if pf_pred_violated(pool, rv[pid], st, sub_k, sub_v) == 1 { return 1 }
+        return 0
+    }
+    if str.eq(bop, "||") == 1 {
+        if pf_pred_violated(pool, lv[pid], st, sub_k, sub_v) == 1 && pf_pred_violated(pool, rv[pid], st, sub_k, sub_v) == 1 {
+            return 1
+        }
+        return 0
+    }
+    let l3 = Vec.with_capacity(4); l3.push(INF_NEG()); l3.push(INF_POS()); l3.push(0)
+    let r3 = Vec.with_capacity(4); r3.push(INF_NEG()); r3.push(INF_POS()); r3.push(0)
+    pf_eval_expr(pool, lv[pid], st, sub_k, sub_v, l3)
+    pf_eval_expr(pool, rv[pid], st, sub_k, sub_v, r3)
+
+    // Compute diff = lhs - rhs interval + DBM relational refinement
+    var dlo: i64 = INF_NEG()
+    var dhi: i64 = INF_POS()
+    if l3[0] != INF_NEG() && r3[1] != INF_POS() { dlo = l3[0] - r3[1] }
+    if l3[1] != INF_POS() && r3[0] != INF_NEG() { dhi = l3[1] - r3[0] }
+    let ls = pf_sym_name(pool, lv[pid], sub_k, sub_v)
+    let rs = pf_sym_name(pool, rv[pid], sub_k, sub_v)
+    if str.len(ls) > 0 && str.len(rs) > 0 {
+        let db_hi = st.query_diff_hi(ls, rs)
+        if db_hi != INF_POS() && (dhi == INF_POS() || db_hi < dhi) { dhi = db_hi }
+        let db_rev = st.query_diff_hi(rs, ls)
+        if db_rev != INF_POS() && (dlo == INF_NEG() || -db_rev > dlo) { dlo = -db_rev }
+    }
+
+    // Check if diff <op> 0 is provably impossible
+    if str.eq(bop, "<") == 1 && dlo != INF_NEG() && dlo >= 0 { return 1 }
+    if str.eq(bop, "<=") == 1 && dlo != INF_NEG() && dlo > 0 { return 1 }
+    if str.eq(bop, ">") == 1 && dhi != INF_POS() && dhi <= 0 { return 1 }
+    if str.eq(bop, ">=") == 1 && dhi != INF_POS() && dhi < 0 { return 1 }
+    if str.eq(bop, "==") == 1 {
+        if (dlo != INF_NEG() && dlo > 0) || (dhi != INF_POS() && dhi < 0) { return 1 }
+    }
+    if str.eq(bop, "!=") == 1 {
+        if dlo != INF_NEG() && dhi != INF_POS() && dlo == 0 && dhi == 0 { return 1 }
+    }
+    0
+}
+
+pub fn pf_negate_op(bop: str) -> str {
+    if str.eq(bop, "<") == 1 { return ">=" }
+    if str.eq(bop, "<=") == 1 { return ">" }
+    if str.eq(bop, ">") == 1 { return "<=" }
+    if str.eq(bop, ">=") == 1 { return "<" }
+    if str.eq(bop, "==") == 1 { return "!=" }
+    if str.eq(bop, "!=") == 1 { return "==" }
+    ""
+}
+
+/// Assumes predicate `pid` (or its negation if `neg == 1`) into `st`.
+pub fn pf_assume_pred(pool: AstPool, pid: i64, st: ProofState, sub_k: Vec, sub_v: Vec, neg: i64) -> i64 {
+    if pid < 0 { return 0 }
+    let kd = pool.kind
+    let op = pool.op
+    let lv = pool.lhs
+    let rv = pool.rhs
+    if kd[pid] != AST_BINOP() { return 0 }
+    var bop: str = op[pid]
+    if str.eq(bop, "&&") == 1 {
+        if neg == 0 {
+            pf_assume_pred(pool, lv[pid], st, sub_k, sub_v, 0)
+            pf_assume_pred(pool, rv[pid], st, sub_k, sub_v, 0)
+        }
+        return 0
+    }
+    if str.eq(bop, "||") == 1 {
+        if neg == 1 {
+            pf_assume_pred(pool, lv[pid], st, sub_k, sub_v, 1)
+            pf_assume_pred(pool, rv[pid], st, sub_k, sub_v, 1)
+        }
+        return 0
+    }
+    if neg == 1 { bop = pf_negate_op(bop) }
+    if str.len(bop) == 0 { return 0 }
+
+    let ls = pf_sym_name(pool, lv[pid], sub_k, sub_v)
+    let rs = pf_sym_name(pool, rv[pid], sub_k, sub_v)
+    let l3 = Vec.with_capacity(4); l3.push(INF_NEG()); l3.push(INF_POS()); l3.push(0)
+    let r3 = Vec.with_capacity(4); r3.push(INF_NEG()); r3.push(INF_POS()); r3.push(0)
+    pf_eval_expr(pool, lv[pid], st, sub_k, sub_v, l3)
+    pf_eval_expr(pool, rv[pid], st, sub_k, sub_v, r3)
+
+    // Variable vs constant/bounded rhs
+    if str.len(ls) > 0 {
+        if str.eq(bop, ">") == 1 && r3[0] != INF_NEG() { st.tighten(ls, r3[0] + 1, INF_POS(), 0) }
+        else if str.eq(bop, ">=") == 1 && r3[0] != INF_NEG() { st.tighten(ls, r3[0], INF_POS(), 0) }
+        else if str.eq(bop, "<") == 1 && r3[1] != INF_POS() { st.tighten(ls, INF_NEG(), r3[1] - 1, 0) }
+        else if str.eq(bop, "<=") == 1 && r3[1] != INF_POS() { st.tighten(ls, INF_NEG(), r3[1], 0) }
+        else if str.eq(bop, "==") == 1 { st.tighten(ls, r3[0], r3[1], r3[2]) }
+        else if str.eq(bop, "!=") == 1 && r3[0] == 0 && r3[1] == 0 { st.tighten(ls, INF_NEG(), INF_POS(), 1) }
+    }
+    if str.len(rs) > 0 {
+        if str.eq(bop, "<") == 1 && l3[0] != INF_NEG() { st.tighten(rs, l3[0] + 1, INF_POS(), 0) }
+        else if str.eq(bop, "<=") == 1 && l3[0] != INF_NEG() { st.tighten(rs, l3[0], INF_POS(), 0) }
+        else if str.eq(bop, ">") == 1 && l3[1] != INF_POS() { st.tighten(rs, INF_NEG(), l3[1] - 1, 0) }
+        else if str.eq(bop, ">=") == 1 && l3[1] != INF_POS() { st.tighten(rs, INF_NEG(), l3[1], 0) }
+        else if str.eq(bop, "==") == 1 { st.tighten(rs, l3[0], l3[1], l3[2]) }
+        else if str.eq(bop, "!=") == 1 && l3[0] == 0 && l3[1] == 0 { st.tighten(rs, INF_NEG(), INF_POS(), 1) }
+    }
+    // DBM relational edges between two symbolic variables
+    if str.len(ls) > 0 && str.len(rs) > 0 {
+        if str.eq(bop, "<") == 1 { st.add_diff(ls, rs, -1) }
+        else if str.eq(bop, "<=") == 1 { st.add_diff(ls, rs, 0) }
+        else if str.eq(bop, ">") == 1 { st.add_diff(rs, ls, -1) }
+        else if str.eq(bop, ">=") == 1 { st.add_diff(rs, ls, 0) }
+        else if str.eq(bop, "==") == 1 { st.add_diff(ls, rs, 0); st.add_diff(rs, ls, 0) }
+    }
+    0
+}
+
+pub fn pf_find_type_alias(pool: AstPool, tname: str) -> i64 {
+    if str.len(tname) == 0 { return -1 }
+    let kd = pool.kind
+    let nm = pool.name
+    var i: i64 = 0
+    while i < kd.len() {
+        if kd[i] == AST_TYPE_ALIAS() && str.eq(nm[i], tname) == 1 { return i }
+        i += 1
+    }
+    -1
+}
+
+pub fn pf_find_fn_node(pool: AstPool, fns: Vec, fname: str) -> i64 {
+    let nm = pool.name
+    var i: i64 = 0
+    while i < fns.len() {
+        if str.eq(nm[fns[i]], fname) == 1 { return fns[i] }
+        i += 1
+    }
+    -1
+}
+
+pub fn pf_block_always_returns(pool: AstPool, nid: i64) -> i64 {
+    if nid < 0 { return 0 }
+    let kd = pool.kind
+    if kd[nid] == AST_RET() { return 1 }
+    if kd[nid] == AST_BLOCK() && pool.kid_c[nid] > 0 {
+        let last = pool.kids[pool.kid_s[nid] + pool.kid_c[nid] - 1]
+        if kd[last] == AST_RET() { return 1 }
+    }
+    0
+}
+
+pub fn pf_check_expr(
+    pool: AstPool, fns: Vec, nid: i64, st: ProofState,
+    src: str, sm_paths: Vec, sm_starts: Vec, sm_ends: Vec, errs_box: Vec
+) -> i64 {
+    if nid < 0 { return 0 }
+    let kd = pool.kind; let nm = pool.name; let op = pool.op
+    let lv = pool.lhs; let rv = pool.rhs
+    let ks = pool.kid_s; let kc = pool.kid_c; let kids = pool.kids
+    let ofv = pool.off
+    let k = kd[nid]
+
+    if k == AST_BINOP() {
+        pf_check_expr(pool, fns, lv[nid], st, src, sm_paths, sm_starts, sm_ends, errs_box)
+        pf_check_expr(pool, fns, rv[nid], st, src, sm_paths, sm_starts, sm_ends, errs_box)
+        if str.eq(op[nid], "/") == 1 || str.eq(op[nid], "%") == 1 {
+            let empty = Vec.with_capacity(1)
+            let d3 = Vec.with_capacity(4); d3.push(INF_NEG()); d3.push(INF_POS()); d3.push(0)
+            pf_eval_expr(pool, rv[nid], st, empty, empty, d3)
+            if d3[0] == 0 && d3[1] == 0 && d3[2] == 0 {
+                let m = StrBuf.new()
+                m.push_str("Proof violation: division/modulo by provable zero")
+                errs_box[0] = errs_box[0] + diag_report_at(src, ofv[nid], "DT003", m.to_str(), sm_paths, sm_starts, sm_ends)
+            }
+        }
+        return 0
+    }
+    if k == AST_UNOP() || k == AST_FIELD() {
+        return pf_check_expr(pool, fns, lv[nid], st, src, sm_paths, sm_starts, sm_ends, errs_box)
+    }
+    if k == AST_INDEX() {
+        pf_check_expr(pool, fns, lv[nid], st, src, sm_paths, sm_starts, sm_ends, errs_box)
+        pf_check_expr(pool, fns, rv[nid], st, src, sm_paths, sm_starts, sm_ends, errs_box)
+        return 0
+    }
+    if k == AST_CALL() {
+        var i: i64 = 0
+        while i < kc[nid] {
+            pf_check_expr(pool, fns, kids[ks[nid] + i], st, src, sm_paths, sm_starts, sm_ends, errs_box)
+            i += 1
+        }
+        let cfid = pf_find_fn_node(pool, fns, nm[nid])
+        if cfid >= 0 {
+            let sub_k = Vec.with_capacity(8)
+            let sub_v = Vec.with_capacity(8)
+            var pi: i64 = 0
+            while pi < kc[cfid] && pi < kc[nid] {
+                let pnode = kids[ks[cfid] + pi]
+                let anode = kids[ks[nid] + pi]
+                sub_k.push(nm[pnode]); sub_v.push(anode)
+                // Check refinement type alias on parameter
+                let tid = pf_find_type_alias(pool, pool.ty[pnode])
+                if tid >= 0 && lv[tid] >= 0 {
+                    let rk = Vec.with_capacity(2); let rv_sub = Vec.with_capacity(2)
+                    rk.push(op[tid]); rv_sub.push(anode)
+                    if pf_pred_violated(pool, lv[tid], st, rk, rv_sub) == 1 {
+                        let m = StrBuf.new()
+                        m.push_str("Refinement type violation: argument to '"); m.push_str(nm[nid])
+                        m.push_str("' violates refinement type '"); m.push_str(pool.ty[pnode]); m.push_str("'")
+                        errs_box[0] = errs_box[0] + diag_report_at(src, ofv[nid], "DT002", m.to_str(), sm_paths, sm_starts, sm_ends)
+                    }
+                }
+                pi += 1
+            }
+            let req_id = pool.req_node[cfid]
+            if req_id >= 0 {
+                if pf_pred_violated(pool, req_id, st, sub_k, sub_v) == 1 {
+                    let m = StrBuf.new()
+                    m.push_str("Algebraic proof violation: call to '"); m.push_str(nm[nid])
+                    m.push_str("' violates `requires` precondition")
+                    errs_box[0] = errs_box[0] + diag_report_at(src, ofv[nid], "DT002", m.to_str(), sm_paths, sm_starts, sm_ends)
+                }
+            }
+        }
+        return 0
+    }
+    if k == AST_METHOD_CALL() {
+        var i: i64 = 0
+        while i < kc[nid] {
+            pf_check_expr(pool, fns, kids[ks[nid] + i], st, src, sm_paths, sm_starts, sm_ends, errs_box)
+            i += 1
+        }
+        // Check `impl` method `requires` if receiver type or unique method matches
+        let mname = nm[nid]
+        let suf = str.concat("__", mname)
+        var cfid: i64 = -1
+        var fi: i64 = 0
+        while fi < fns.len() {
+            if str.ends_with(nm[fns[fi]], suf) == 1 && pool.req_node[fns[fi]] >= 0 {
+                cfid = fns[fi]
+                break
+            }
+            fi += 1
+        }
+        if cfid >= 0 && pool.req_node[cfid] >= 0 {
+            let sub_k = Vec.with_capacity(8)
+            let sub_v = Vec.with_capacity(8)
+            var pi: i64 = 0
+            var ai: i64 = 0
+            while pi < kc[cfid] {
+                let pnode = kids[ks[cfid] + pi]
+                if str.eq(nm[pnode], "self") == 1 {
+                    sub_k.push("self"); sub_v.push(lv[nid])
+                } else if ai < kc[nid] {
+                    sub_k.push(nm[pnode]); sub_v.push(kids[ks[nid] + ai])
+                    ai += 1
+                }
+                pi += 1
+            }
+            if pf_pred_violated(pool, pool.req_node[cfid], st, sub_k, sub_v) == 1 {
+                let m = StrBuf.new()
+                m.push_str("Algebraic proof violation: method call '."); m.push_str(mname)
+                m.push_str("(...)' violates `requires` precondition")
+                errs_box[0] = errs_box[0] + diag_report_at(src, ofv[nid], "DT002", m.to_str(), sm_paths, sm_starts, sm_ends)
+            }
+        }
+        return 0
+    }
+    0
+}
+
+pub fn pf_check_stmt(
+    pool: AstPool, fns: Vec, nid: i64, st: ProofState, cur_ens: i64, cur_fn: str,
+    src: str, sm_paths: Vec, sm_starts: Vec, sm_ends: Vec, errs_box: Vec
+) -> i64 {
+    if nid < 0 { return 0 }
+    let kd = pool.kind; let nm = pool.name; let op = pool.op; let ty = pool.ty
+    let lv = pool.lhs; let rv = pool.rhs; let av = pool.aux
+    let ks = pool.kid_s; let kc = pool.kid_c; let kids = pool.kids
+    let ofv = pool.off
+    let k = kd[nid]
+
+    if k == AST_BLOCK() {
+        var i: i64 = 0
+        while i < kc[nid] {
+            pf_check_stmt(pool, fns, kids[ks[nid] + i], st, cur_ens, cur_fn, src, sm_paths, sm_starts, sm_ends, errs_box)
+            i += 1
+        }
+        return 0
+    }
+    if k == AST_LET() {
+        let init_id = lv[nid]
+        let vnm = nm[nid]
+        pf_check_expr(pool, fns, init_id, st, src, sm_paths, sm_starts, sm_ends, errs_box)
+        let empty = Vec.with_capacity(1)
+        let e3 = Vec.with_capacity(4); e3.push(INF_NEG()); e3.push(INF_POS()); e3.push(0)
+        pf_eval_expr(pool, init_id, st, empty, empty, e3)
+        st.set_interval(vnm, e3[0], e3[1], e3[2])
+        // Track DBM equality if `let a = b`
+        let isym = pf_sym_name(pool, init_id, empty, empty)
+        if str.len(isym) > 0 {
+            st.add_diff(vnm, isym, 0); st.add_diff(isym, vnm, 0)
+        }
+        // Track `Array<T, N>.new(...)` or `OwnedVec.new(cap)` length/capacity
+        if init_id >= 0 && kd[init_id] == AST_METHOD_CALL() && str.eq(nm[init_id], "new") == 1 && kc[init_id] > 0 {
+            let last_arg = kids[ks[init_id] + kc[init_id] - 1]
+            let a3 = Vec.with_capacity(4); a3.push(INF_NEG()); a3.push(INF_POS()); a3.push(0)
+            pf_eval_expr(pool, last_arg, st, empty, empty, a3)
+            st.set_interval(str.concat(vnm, ".len"), a3[0], a3[1], a3[2])
+            let asym = pf_sym_name(pool, last_arg, empty, empty)
+            if str.len(asym) > 0 {
+                st.add_diff(str.concat(vnm, ".len"), asym, 0)
+                st.add_diff(asym, str.concat(vnm, ".len"), 0)
+            }
+        }
+        // Propagate callee `ensures` postcondition into caller ProofState!
+        if init_id >= 0 && kd[init_id] == AST_CALL() {
+            let cfid = pf_find_fn_node(pool, fns, nm[init_id])
+            if cfid >= 0 && pool.ens_node[cfid] >= 0 {
+                let sub_k = Vec.with_capacity(8)
+                let sub_v = Vec.with_capacity(8)
+                sub_k.push("result"); sub_v.push(pool.add_node(AST_IDENT(), vnm, "", 0, "i64", ofv[nid], -1, -1, 0))
+                var pi: i64 = 0
+                while pi < kc[cfid] && pi < kc[init_id] {
+                    sub_k.push(nm[kids[ks[cfid] + pi]]); sub_v.push(kids[ks[init_id] + pi])
+                    pi += 1
+                }
+                pf_assume_pred(pool, pool.ens_node[cfid], st, sub_k, sub_v, 0)
+            }
+        }
+        // Check refinement type annotation on `let v: NonZero = ...`
+        let tid = pf_find_type_alias(pool, ty[nid])
+        if tid >= 0 && lv[tid] >= 0 {
+            let rk = Vec.with_capacity(2); let rv_sub = Vec.with_capacity(2)
+            rk.push(op[tid]); rv_sub.push(init_id)
+            if pf_pred_violated(pool, lv[tid], st, rk, rv_sub) == 1 {
+                let m = StrBuf.new()
+                m.push_str("Refinement type violation: '"); m.push_str(vnm)
+                m.push_str("' violates refinement type '"); m.push_str(ty[nid]); m.push_str("'")
+                errs_box[0] = errs_box[0] + diag_report_at(src, ofv[nid], "DT002", m.to_str(), sm_paths, sm_starts, sm_ends)
+            } else {
+                let rk2 = Vec.with_capacity(2); let rv2 = Vec.with_capacity(2)
+                rk2.push(op[tid]); rv2.push(pool.add_node(AST_IDENT(), vnm, "", 0, "i64", ofv[nid], -1, -1, 0))
+                pf_assume_pred(pool, lv[tid], st, rk2, rv2, 0)
+            }
+        }
+        return 0
+    }
+    if k == AST_ASSIGN() {
+        pf_check_expr(pool, fns, rv[nid], st, src, sm_paths, sm_starts, sm_ends, errs_box)
+        if lv[nid] >= 0 && kd[lv[nid]] == AST_IDENT() {
+            let vnm = nm[lv[nid]]
+            let empty = Vec.with_capacity(1)
+            if str.eq(op[nid], "=") == 1 {
+                let e3 = Vec.with_capacity(4); e3.push(INF_NEG()); e3.push(INF_POS()); e3.push(0)
+                pf_eval_expr(pool, rv[nid], st, empty, empty, e3)
+                st.set_interval(vnm, e3[0], e3[1], e3[2])
+            } else {
+                st.set_interval(vnm, INF_NEG(), INF_POS(), 0)
+            }
+        }
+        return 0
+    }
+    if k == AST_RET() {
+        pf_check_expr(pool, fns, lv[nid], st, src, sm_paths, sm_starts, sm_ends, errs_box)
+        if cur_ens >= 0 && lv[nid] >= 0 {
+            let rk = Vec.with_capacity(2); let rv_sub = Vec.with_capacity(2)
+            rk.push("result"); rv_sub.push(lv[nid])
+            if pf_pred_violated(pool, cur_ens, st, rk, rv_sub) == 1 {
+                let m = StrBuf.new()
+                m.push_str("Postcondition violation: return value in '"); m.push_str(cur_fn)
+                m.push_str("' violates `ensures` contract")
+                errs_box[0] = errs_box[0] + diag_report_at(src, ofv[nid], "DT004", m.to_str(), sm_paths, sm_starts, sm_ends)
+            }
+        }
+        return 0
+    }
+    if k == AST_IF() {
+        let cond_id = lv[nid]
+        pf_check_expr(pool, fns, cond_id, st, src, sm_paths, sm_starts, sm_ends, errs_box)
+        let empty = Vec.with_capacity(1)
+        let st_then = st.clone_state()
+        pf_assume_pred(pool, cond_id, st_then, empty, empty, 0)
+        pf_check_stmt(pool, fns, rv[nid], st_then, cur_ens, cur_fn, src, sm_paths, sm_starts, sm_ends, errs_box)
+        if av[nid] >= 0 {
+            let st_else = st.clone_state()
+            pf_assume_pred(pool, cond_id, st_else, empty, empty, 1)
+            pf_check_stmt(pool, fns, av[nid], st_else, cur_ens, cur_fn, src, sm_paths, sm_starts, sm_ends, errs_box)
+        } else if pf_block_always_returns(pool, rv[nid]) == 1 {
+            // Early-return narrowing: `if d == 0 { return 0 }` proves `d != 0` afterwards!
+            pf_assume_pred(pool, cond_id, st, empty, empty, 1)
+        }
+        return 0
+    }
+    if k == AST_FOR() {
+        let ivar = nm[nid]
+        let empty = Vec.with_capacity(1)
+        let lo3 = Vec.with_capacity(4); lo3.push(INF_NEG()); lo3.push(INF_POS()); lo3.push(0)
+        let hi3 = Vec.with_capacity(4); hi3.push(INF_NEG()); hi3.push(INF_POS()); hi3.push(0)
+        pf_eval_expr(pool, lv[nid], st, empty, empty, lo3)
+        pf_eval_expr(pool, rv[nid], st, empty, empty, hi3)
+        let st_body = st.clone_state()
+        var bhi: i64 = hi3[1]
+        if bhi != INF_POS() && pool.val[nid] == 0 { bhi = bhi - 1 }
+        st_body.set_interval(ivar, lo3[0], bhi, 0)
+        let lsym = pf_sym_name(pool, lv[nid], empty, empty)
+        let rsym = pf_sym_name(pool, rv[nid], empty, empty)
+        if str.len(lsym) > 0 { st_body.add_diff(lsym, ivar, 0) }
+        if str.len(rsym) > 0 {
+            if pool.val[nid] == 1 { st_body.add_diff(ivar, rsym, 0) }
+            else { st_body.add_diff(ivar, rsym, -1) }
+        }
+        pf_check_stmt(pool, fns, av[nid], st_body, cur_ens, cur_fn, src, sm_paths, sm_starts, sm_ends, errs_box)
+        return 0
+    }
+    if k == AST_WHILE() {
+        pf_check_expr(pool, fns, lv[nid], st, src, sm_paths, sm_starts, sm_ends, errs_box)
+        let empty = Vec.with_capacity(1)
+        let st_body = st.clone_state()
+        pf_assume_pred(pool, lv[nid], st_body, empty, empty, 0)
+        pf_check_stmt(pool, fns, rv[nid], st_body, cur_ens, cur_fn, src, sm_paths, sm_starts, sm_ends, errs_box)
+        return 0
+    }
+    pf_check_expr(pool, fns, nid, st, src, sm_paths, sm_starts, sm_ends, errs_box)
+    0
+}
+
+pub fn ast_verify_proofs(pool: AstPool, fns: Vec, src: str, sm_paths: Vec, sm_starts: Vec, sm_ends: Vec) -> i64 {
+    let errs_box = Vec.with_capacity(2)
+    errs_box.push(0)
+    let kd = pool.kind; let nm = pool.name; let op = pool.op
+    let lv = pool.lhs; let ks = pool.kid_s; let kc = pool.kid_c; let kids = pool.kids
+    let empty = Vec.with_capacity(1)
+    var fi: i64 = 0
+    while fi < fns.len() {
+        let fid = fns[fi]
+        let body_id = lv[fid]
+        if body_id >= 0 {
+            let st = ProofState.new()
+            // Assume refinement type predicates on all parameters
+            var pi: i64 = 0
+            while pi < kc[fid] {
+                let pnode = kids[ks[fid] + pi]
+                let tid = pf_find_type_alias(pool, pool.ty[pnode])
+                if tid >= 0 && lv[tid] >= 0 {
+                    let rk = Vec.with_capacity(2); let rv_sub = Vec.with_capacity(2)
+                    rk.push(op[tid]); rv_sub.push(pnode)
+                    pf_assume_pred(pool, lv[tid], st, rk, rv_sub, 0)
+                }
+                pi += 1
+            }
+            // Assume function's own `requires` precondition inside its body
+            let req_id = pool.req_node[fid]
+            if req_id >= 0 {
+                pf_assume_pred(pool, req_id, st, empty, empty, 0)
+            }
+            let ens_id = pool.ens_node[fid]
+            pf_check_stmt(pool, fns, body_id, st, ens_id, nm[fid], src, sm_paths, sm_starts, sm_ends, errs_box)
+            // Check implicit tail expression against `ensures`
+            if ens_id >= 0 && kd[body_id] == AST_BLOCK() && kc[body_id] > 0 {
+                let tail_id = kids[ks[body_id] + kc[body_id] - 1]
+                if tail_id >= 0 && kd[tail_id] != AST_RET() && kd[tail_id] != AST_LET() && kd[tail_id] != AST_IF() && kd[tail_id] != AST_WHILE() && kd[tail_id] != AST_FOR() {
+                    let rk = Vec.with_capacity(2); let rv_sub = Vec.with_capacity(2)
+                    rk.push("result"); rv_sub.push(tail_id)
+                    if pf_pred_violated(pool, ens_id, st, rk, rv_sub) == 1 {
+                        let m = StrBuf.new()
+                        m.push_str("Postcondition violation: tail return in '"); m.push_str(nm[fid])
+                        m.push_str("' violates `ensures` contract")
+                        errs_box[0] = errs_box[0] + diag_report_at(src, pool.off[tail_id], "DT004", m.to_str(), sm_paths, sm_starts, sm_ends)
+                    }
+                }
+            }
         }
         fi += 1
     }

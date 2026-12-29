@@ -1,0 +1,630 @@
+// tools/gracec/ir_builder.kf — Structured LLVM 19 IR Builder for Grace.
+// Zero raw LLVM IR string-appending in AST/MIR lowering: every instruction,
+// declaration, global, basic block, and function is emitted through typed
+// builder APIs in this module.
+
+pub struct GraceIrBuilder {
+    hdr: StrBuf,
+    decls: StrBuf,
+    globs: StrBuf,
+    strs: StrBuf,
+    body: StrBuf,
+    tmp_id: i64,
+    lbl_id: i64,
+    str_id: i64,
+    decl_seen: HashMap,
+    str_cache: HashMap,
+    in_term: i64,
+}
+
+pub fn gb_new() -> GraceIrBuilder {
+    let b = GraceIrBuilder {
+        hdr: StrBuf.new(),
+        decls: StrBuf.new(),
+        globs: StrBuf.new(),
+        strs: StrBuf.new(),
+        body: StrBuf.new(),
+        tmp_id: 1,
+        lbl_id: 1,
+        str_id: 1,
+        decl_seen: HashMap.with_capacity(512),
+        str_cache: HashMap.with_capacity(512),
+        in_term: 0,
+    }
+    b.hdr.push_str("target triple = \"x86_64-unknown-linux-gnu\"\n")
+    b.hdr.push_str("%struct.GraceVec = type { ptr, i64, i64 }\n")
+    b.hdr.push_str("%struct.GraceBytes = type { ptr, i64, i64 }\n")
+    b.strs.push_str("@.str_empty = private unnamed_addr constant [1 x i8] c\"\\00\", align 1\n")
+    // Typed throws error channel
+    b.globs.push_str("@gr_err_flag = internal global i64 0, align 8\n")
+    b.globs.push_str("@gr_err_val = internal global i64 0, align 8\n")
+    b
+}
+
+pub fn gb_next_tmp(b: GraceIrBuilder) -> i64 {
+    let t = b.tmp_id
+    b.tmp_id = t + 1
+    t
+}
+
+pub fn gb_next_lbl(b: GraceIrBuilder) -> i64 {
+    let l = b.lbl_id
+    b.lbl_id = l + 1
+    l
+}
+
+pub fn gb_reg(id: i64) -> str {
+    let sb = StrBuf.new()
+    sb.push_str("%t")
+    sb.push_i64(id)
+    sb.to_str()
+}
+
+pub fn gb_lbl_name(prefix: str, id: i64) -> str {
+    let sb = StrBuf.new()
+    sb.push_str(prefix)
+    sb.push_i64(id)
+    sb.to_str()
+}
+
+pub fn gb_hash(s: str) -> i64 {
+    var h: i64 = 1469598103934665603
+    let n = str.len(s)
+    var i: i64 = 0
+    while i < n {
+        h = (h ^ str.byte_at(s, i)) * 1099511628211
+        i += 1
+    }
+    if h == 0 { return 1 }
+    h
+}
+
+pub fn gb_decl(b: GraceIrBuilder, ret_ty: str, name: str, params: str) -> i64 {
+    let h = gb_hash(name)
+    if b.decl_seen.get_or(h, 0) == 1 { return 0 }
+    b.decl_seen.insert(h, 1)
+    b.decls.push_str("declare ")
+    b.decls.push_str(ret_ty)
+    b.decls.push_str(" @")
+    b.decls.push_str(name)
+    b.decls.push_str("(")
+    b.decls.push_str(params)
+    b.decls.push_str(")\n")
+    0
+}
+
+pub fn gb_global_i64(b: GraceIrBuilder, name: str, init_val: i64) -> i64 {
+    b.globs.push_str("@")
+    b.globs.push_str(name)
+    b.globs.push_str(" = internal global i64 ")
+    b.globs.push_i64(init_val)
+    b.globs.push_str(", align 8\n")
+    0
+}
+
+pub fn gb_emit_hex_byte(sb: StrBuf, v: i64) -> i64 {
+    let hi = (v >> 4) & 15
+    let lo = v & 15
+    sb.push_byte(92)
+    if hi < 10 { sb.push_byte(48 + hi) } else { sb.push_byte(55 + hi) }
+    if lo < 10 { sb.push_byte(48 + lo) } else { sb.push_byte(55 + lo) }
+    0
+}
+
+// Intern a raw byte string as a NUL-terminated LLVM constant and return ptrtoint i64.
+pub fn gb_str_const(b: GraceIrBuilder, raw: str) -> str {
+    let n = str.len(raw)
+    if n == 0 {
+        let t = gb_next_tmp(b)
+        b.body.push_str("  %t")
+        b.body.push_i64(t)
+        b.body.push_str(" = ptrtoint ptr @.str_empty to i64\n")
+        return gb_reg(t)
+    }
+    let sid = b.str_id
+    b.str_id = sid + 1
+    b.strs.push_str("@.gs")
+    b.strs.push_i64(sid)
+    b.strs.push_str(" = private unnamed_addr constant [")
+    b.strs.push_i64(n + 1)
+    b.strs.push_str(" x i8] c\"")
+    var i: i64 = 0
+    while i < n {
+        let c = str.byte_at(raw, i)
+        if c >= 32 && c < 127 && c != 34 && c != 92 {
+            b.strs.push_byte(c)
+        } else {
+            gb_emit_hex_byte(b.strs, c)
+        }
+        i += 1
+    }
+    b.strs.push_str("\\00\", align 1\n")
+
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(t)
+    b.body.push_str(" = ptrtoint ptr @.gs")
+    b.body.push_i64(sid)
+    b.body.push_str(" to i64\n")
+    gb_reg(t)
+}
+
+pub fn gb_fn_begin(b: GraceIrBuilder, linkage: str, ret_ty: str, name: str, param_list: str, attrs: str) -> i64 {
+    b.in_term = 0
+    b.body.push_str("\ndefine ")
+    if str.len(linkage) > 0 {
+        b.body.push_str(linkage)
+        b.body.push_str(" ")
+    }
+    b.body.push_str(ret_ty)
+    b.body.push_str(" @")
+    b.body.push_str(name)
+    b.body.push_str("(")
+    b.body.push_str(param_list)
+    b.body.push_str(")")
+    if str.len(attrs) > 0 {
+        b.body.push_str(" ")
+        b.body.push_str(attrs)
+    }
+    b.body.push_str(" {\nentry:\n")
+    0
+}
+
+pub fn gb_fn_end(b: GraceIrBuilder, ret_ty: str) -> i64 {
+    if b.in_term == 0 {
+        if str.eq(ret_ty, "void") == 1 {
+            b.body.push_str("  ret void\n")
+        } else if str.eq(ret_ty, "i32") == 1 {
+            b.body.push_str("  ret i32 0\n")
+        } else {
+            b.body.push_str("  ret i64 0\n")
+        }
+    }
+    b.body.push_str("}\n")
+    b.in_term = 0
+    0
+}
+
+pub fn gb_label(b: GraceIrBuilder, name: str) -> i64 {
+    if b.in_term == 0 {
+        b.body.push_str("  br label %")
+        b.body.push_str(name)
+        b.body.push_str("\n")
+    }
+    b.body.push_str(name)
+    b.body.push_str(":\n")
+    b.in_term = 0
+    0
+}
+
+pub fn gb_alloca(b: GraceIrBuilder, ty: str) -> str {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(t)
+    b.body.push_str(" = alloca ")
+    b.body.push_str(ty)
+    b.body.push_str("\n")
+    gb_reg(t)
+}
+
+pub fn gb_store(b: GraceIrBuilder, ty: str, val: str, ptr_reg: str) -> i64 {
+    b.body.push_str("  store ")
+    b.body.push_str(ty)
+    b.body.push_str(" ")
+    b.body.push_str(val)
+    b.body.push_str(", ptr ")
+    b.body.push_str(ptr_reg)
+    b.body.push_str("\n")
+    0
+}
+
+pub fn gb_load(b: GraceIrBuilder, ty: str, ptr_reg: str) -> str {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(t)
+    b.body.push_str(" = load ")
+    b.body.push_str(ty)
+    b.body.push_str(", ptr ")
+    b.body.push_str(ptr_reg)
+    b.body.push_str("\n")
+    gb_reg(t)
+}
+
+pub fn gb_binop(b: GraceIrBuilder, op: str, ty: str, lhs: str, rhs: str) -> str {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(t)
+    b.body.push_str(" = ")
+    b.body.push_str(op)
+    b.body.push_str(" ")
+    b.body.push_str(ty)
+    b.body.push_str(" ")
+    b.body.push_str(lhs)
+    b.body.push_str(", ")
+    b.body.push_str(rhs)
+    b.body.push_str("\n")
+    gb_reg(t)
+}
+
+pub fn gb_icmp(b: GraceIrBuilder, pred: str, ty: str, lhs: str, rhs: str) -> str {
+    let c = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(c)
+    b.body.push_str(" = icmp ")
+    b.body.push_str(pred)
+    b.body.push_str(" ")
+    b.body.push_str(ty)
+    b.body.push_str(" ")
+    b.body.push_str(lhs)
+    b.body.push_str(", ")
+    b.body.push_str(rhs)
+    b.body.push_str("\n")
+    let z = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(z)
+    b.body.push_str(" = zext i1 %t")
+    b.body.push_i64(c)
+    b.body.push_str(" to i64\n")
+    gb_reg(z)
+}
+
+pub fn gb_fcmp(b: GraceIrBuilder, pred: str, lhs_bits: str, rhs_bits: str) -> str {
+    let fl = gb_bitcast(b, "i64", lhs_bits, "double")
+    let fr = gb_bitcast(b, "i64", rhs_bits, "double")
+    let c = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(c)
+    b.body.push_str(" = fcmp ")
+    b.body.push_str(pred)
+    b.body.push_str(" double ")
+    b.body.push_str(fl)
+    b.body.push_str(", ")
+    b.body.push_str(fr)
+    b.body.push_str("\n")
+    let z = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(z)
+    b.body.push_str(" = zext i1 %t")
+    b.body.push_i64(c)
+    b.body.push_str(" to i64\n")
+    gb_reg(z)
+}
+
+pub fn gb_fbinop(b: GraceIrBuilder, op: str, lhs_bits: str, rhs_bits: str) -> str {
+    let fl = gb_bitcast(b, "i64", lhs_bits, "double")
+    let fr = gb_bitcast(b, "i64", rhs_bits, "double")
+    let r = gb_binop(b, op, "double", fl, fr)
+    gb_bitcast(b, "double", r, "i64")
+}
+
+pub fn gb_bitcast(b: GraceIrBuilder, from_ty: str, val: str, to_ty: str) -> str {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(t)
+    b.body.push_str(" = bitcast ")
+    b.body.push_str(from_ty)
+    b.body.push_str(" ")
+    b.body.push_str(val)
+    b.body.push_str(" to ")
+    b.body.push_str(to_ty)
+    b.body.push_str("\n")
+    gb_reg(t)
+}
+
+pub fn gb_inttoptr(b: GraceIrBuilder, val: str) -> str {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(t)
+    b.body.push_str(" = inttoptr i64 ")
+    b.body.push_str(val)
+    b.body.push_str(" to ptr\n")
+    gb_reg(t)
+}
+
+pub fn gb_ptrtoint(b: GraceIrBuilder, val: str) -> str {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(t)
+    b.body.push_str(" = ptrtoint ptr ")
+    b.body.push_str(val)
+    b.body.push_str(" to i64\n")
+    gb_reg(t)
+}
+
+pub fn gb_gep(b: GraceIrBuilder, elem_ty: str, ptr_reg: str, idx: str) -> str {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(t)
+    b.body.push_str(" = getelementptr inbounds ")
+    b.body.push_str(elem_ty)
+    b.body.push_str(", ptr ")
+    b.body.push_str(ptr_reg)
+    b.body.push_str(", i64 ")
+    b.body.push_str(idx)
+    b.body.push_str("\n")
+    gb_reg(t)
+}
+
+pub fn gb_trunc(b: GraceIrBuilder, from_ty: str, val: str, to_ty: str) -> str {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(t)
+    b.body.push_str(" = trunc ")
+    b.body.push_str(from_ty)
+    b.body.push_str(" ")
+    b.body.push_str(val)
+    b.body.push_str(" to ")
+    b.body.push_str(to_ty)
+    b.body.push_str("\n")
+    gb_reg(t)
+}
+
+pub fn gb_zext(b: GraceIrBuilder, from_ty: str, val: str, to_ty: str) -> str {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(t)
+    b.body.push_str(" = zext ")
+    b.body.push_str(from_ty)
+    b.body.push_str(" ")
+    b.body.push_str(val)
+    b.body.push_str(" to ")
+    b.body.push_str(to_ty)
+    b.body.push_str("\n")
+    gb_reg(t)
+}
+
+pub fn gb_sext(b: GraceIrBuilder, from_ty: str, val: str, to_ty: str) -> str {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(t)
+    b.body.push_str(" = sext ")
+    b.body.push_str(from_ty)
+    b.body.push_str(" ")
+    b.body.push_str(val)
+    b.body.push_str(" to ")
+    b.body.push_str(to_ty)
+    b.body.push_str("\n")
+    gb_reg(t)
+}
+
+pub fn gb_f64_to_f32(b: GraceIrBuilder, val_bits: str) -> str {
+    let d = gb_bitcast(b, "i64", val_bits, "double")
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t"); b.body.push_i64(t)
+    b.body.push_str(" = fptrunc double "); b.body.push_str(d); b.body.push_str(" to float\n")
+    gb_reg(t)
+}
+
+pub fn gb_f32_to_f64(b: GraceIrBuilder, fval: str) -> str {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t"); b.body.push_i64(t)
+    b.body.push_str(" = fpext float "); b.body.push_str(fval); b.body.push_str(" to double\n")
+    gb_bitcast(b, "double", gb_reg(t), "i64")
+}
+
+pub fn gb_sitofp(b: GraceIrBuilder, val: str) -> str {
+    let f = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(f)
+    b.body.push_str(" = sitofp i64 ")
+    b.body.push_str(val)
+    b.body.push_str(" to double\n")
+    gb_bitcast(b, "double", gb_reg(f), "i64")
+}
+
+pub fn gb_fptosi(b: GraceIrBuilder, val_bits: str) -> str {
+    let f = gb_bitcast(b, "i64", val_bits, "double")
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(t)
+    b.body.push_str(" = fptosi double ")
+    b.body.push_str(f)
+    b.body.push_str(" to i64\n")
+    gb_reg(t)
+}
+
+pub fn gb_call(b: GraceIrBuilder, ret_ty: str, callee: str, args_str: str) -> str {
+    if str.eq(ret_ty, "void") == 1 {
+        b.body.push_str("  call void @")
+        b.body.push_str(callee)
+        b.body.push_str("(")
+        b.body.push_str(args_str)
+        b.body.push_str(")\n")
+        return "0"
+    }
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(t)
+    b.body.push_str(" = call ")
+    b.body.push_str(ret_ty)
+    b.body.push_str(" @")
+    b.body.push_str(callee)
+    b.body.push_str("(")
+    b.body.push_str(args_str)
+    b.body.push_str(")\n")
+    gb_reg(t)
+}
+
+pub fn gb_call_ptr_ret(b: GraceIrBuilder, callee: str, args_str: str) -> str {
+    let p = gb_call(b, "ptr", callee, args_str)
+    gb_ptrtoint(b, p)
+}
+
+pub fn gb_musttail_call_ret(b: GraceIrBuilder, callee: str, args_str: str) -> i64 {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t")
+    b.body.push_i64(t)
+    b.body.push_str(" = musttail call i64 @")
+    b.body.push_str(callee)
+    b.body.push_str("(")
+    b.body.push_str(args_str)
+    b.body.push_str(")\n  ret i64 %t")
+    b.body.push_i64(t)
+    b.body.push_str("\n")
+    b.in_term = 1
+    0
+}
+
+pub fn gb_br(b: GraceIrBuilder, target: str) -> i64 {
+    if b.in_term == 0 {
+        b.body.push_str("  br label %")
+        b.body.push_str(target)
+        b.body.push_str("\n")
+        b.in_term = 1
+    }
+    0
+}
+
+pub fn gb_cbr(b: GraceIrBuilder, cond_i64: str, t_lbl: str, f_lbl: str) -> i64 {
+    if b.in_term == 0 {
+        let c = gb_next_tmp(b)
+        b.body.push_str("  %t")
+        b.body.push_i64(c)
+        b.body.push_str(" = icmp ne i64 ")
+        b.body.push_str(cond_i64)
+        b.body.push_str(", 0\n  br i1 %t")
+        b.body.push_i64(c)
+        b.body.push_str(", label %")
+        b.body.push_str(t_lbl)
+        b.body.push_str(", label %")
+        b.body.push_str(f_lbl)
+        b.body.push_str("\n")
+        b.in_term = 1
+    }
+    0
+}
+
+pub fn gb_ret(b: GraceIrBuilder, ty: str, val: str) -> i64 {
+    if b.in_term == 0 {
+        if str.eq(ty, "void") == 1 {
+            b.body.push_str("  ret void\n")
+        } else {
+            b.body.push_str("  ret ")
+            b.body.push_str(ty)
+            b.body.push_str(" ")
+            b.body.push_str(val)
+            b.body.push_str("\n")
+        }
+        b.in_term = 1
+    }
+    0
+}
+
+
+pub fn gb_load_align(b: GraceIrBuilder, ty: str, ptr_reg: str, align_n: i64) -> str {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t"); b.body.push_i64(t)
+    b.body.push_str(" = load "); b.body.push_str(ty)
+    b.body.push_str(", ptr "); b.body.push_str(ptr_reg)
+    b.body.push_str(", align "); b.body.push_i64(align_n); b.body.push_str("\n")
+    gb_reg(t)
+}
+
+pub fn gb_store_align(b: GraceIrBuilder, ty: str, val_reg: str, ptr_reg: str, align_n: i64) -> i64 {
+    b.body.push_str("  store "); b.body.push_str(ty)
+    b.body.push_str(" "); b.body.push_str(val_reg)
+    b.body.push_str(", ptr "); b.body.push_str(ptr_reg)
+    b.body.push_str(", align "); b.body.push_i64(align_n); b.body.push_str("\n")
+    0
+}
+
+pub fn gb_insertelement(b: GraceIrBuilder, vty: str, vval: str, ety: str, eval_r: str, idx_r: str) -> str {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t"); b.body.push_i64(t)
+    b.body.push_str(" = insertelement "); b.body.push_str(vty); b.body.push_str(" "); b.body.push_str(vval)
+    b.body.push_str(", "); b.body.push_str(ety); b.body.push_str(" "); b.body.push_str(eval_r)
+    b.body.push_str(", i64 "); b.body.push_str(idx_r); b.body.push_str("\n")
+    gb_reg(t)
+}
+
+pub fn gb_extractelement(b: GraceIrBuilder, vty: str, vval: str, idx_r: str) -> str {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t"); b.body.push_i64(t)
+    b.body.push_str(" = extractelement "); b.body.push_str(vty); b.body.push_str(" "); b.body.push_str(vval)
+    b.body.push_str(", i64 "); b.body.push_str(idx_r); b.body.push_str("\n")
+    gb_reg(t)
+}
+
+pub fn gb_shufflevector_splat(b: GraceIrBuilder, vty: str, v1: str, n_lanes: i64) -> str {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t"); b.body.push_i64(t)
+    b.body.push_str(" = shufflevector "); b.body.push_str(vty); b.body.push_str(" "); b.body.push_str(v1)
+    b.body.push_str(", "); b.body.push_str(vty); b.body.push_str(" poison, <")
+    b.body.push_i64(n_lanes); b.body.push_str(" x i32> zeroinitializer\n")
+    gb_reg(t)
+}
+
+pub fn gb_vicmp(b: GraceIrBuilder, pred: str, vty: str, lhs: str, rhs: str) -> str {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t"); b.body.push_i64(t)
+    b.body.push_str(" = icmp "); b.body.push_str(pred); b.body.push_str(" "); b.body.push_str(vty)
+    b.body.push_str(" "); b.body.push_str(lhs); b.body.push_str(", "); b.body.push_str(rhs); b.body.push_str("\n")
+    gb_reg(t)
+}
+
+pub fn gb_select(b: GraceIrBuilder, cty: str, cval: str, vty: str, tv: str, fv: str) -> str {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t"); b.body.push_i64(t)
+    b.body.push_str(" = select "); b.body.push_str(cty); b.body.push_str(" "); b.body.push_str(cval)
+    b.body.push_str(", "); b.body.push_str(vty); b.body.push_str(" "); b.body.push_str(tv)
+    b.body.push_str(", "); b.body.push_str(vty); b.body.push_str(" "); b.body.push_str(fv); b.body.push_str("\n")
+    gb_reg(t)
+}
+
+pub fn gb_simd_box(b: GraceIrBuilder, vty: str, vval: str, sz: i64) -> str {
+    let p = gb_call(b, "ptr", "grace_alloc_struct_slow", str.concat("i64 ", str.from_i64(sz)))
+    gb_store_align(b, vty, vval, p, 1)
+    gb_ptrtoint(b, p)
+}
+
+pub fn gb_simd_unbox(b: GraceIrBuilder, vty: str, i64_val: str) -> str {
+    let p = gb_inttoptr(b, i64_val)
+    gb_load_align(b, vty, p, 1)
+}
+
+
+pub fn gb_fn_ptr_to_i64(b: GraceIrBuilder, sym: str) -> str {
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t"); b.body.push_i64(t)
+    b.body.push_str(" = ptrtoint ptr @"); b.body.push_str(sym); b.body.push_str(" to i64\n")
+    gb_reg(t)
+}
+
+pub fn gb_pack_closure(b: GraceIrBuilder, sym: str, env_ptr: str) -> str {
+    let cp = gb_call(b, "ptr", "grace_alloc_struct_slow", "i64 16")
+    let fref = StrBuf.new(); fref.push_str("@"); fref.push_str(sym)
+    gb_store(b, "ptr", fref.to_str(), cp)
+    let ep = gb_gep(b, "i8", cp, "8")
+    gb_store(b, "ptr", env_ptr, ep)
+    gb_ptrtoint(b, cp)
+}
+
+pub fn gb_call_indirect(b: GraceIrBuilder, fn_i64: str, args_str: str) -> str {
+    let cp = gb_inttoptr(b, fn_i64)
+    let fp = gb_load(b, "ptr", cp)
+    let ep_slot = gb_gep(b, "i8", cp, "8")
+    let envp = gb_load(b, "ptr", ep_slot)
+    let t = gb_next_tmp(b)
+    b.body.push_str("  %t"); b.body.push_i64(t)
+    b.body.push_str(" = call i64 "); b.body.push_str(fp)
+    b.body.push_str("(ptr "); b.body.push_str(envp)
+    if str.len(args_str) > 0 {
+        b.body.push_str(", "); b.body.push_str(args_str)
+    }
+    b.body.push_str(")\n")
+    gb_reg(t)
+}
+
+pub fn gb_finish(b: GraceIrBuilder) -> str {
+    let out = StrBuf.new()
+    out.push_str(b.hdr.to_str())
+    out.push_str("\n")
+    out.push_str(b.decls.to_str())
+    out.push_str("\n")
+    out.push_str(b.globs.to_str())
+    out.push_str("\n")
+    out.push_str(b.strs.to_str())
+    out.push_str("\n")
+    out.push_str(b.body.to_str())
+    out.to_str()
+}

@@ -1,4 +1,91 @@
-//! std.str — Pure-Kampfer String Utilities (trim, case, replace, count, repeat)
+//! std.str — Pure-Kampfer Proof-Checked String Type & Utilities
+//!
+//! Provides `Str` with statically verified `byte_at` (`0 <= idx && idx < self.len`)
+//! and `slice` (`0 <= a && a <= b && b <= self.len`) contracts, closure-based
+//! `split_each`, plus standalone helper functions.
+
+pub struct Str {
+    raw: str,
+    len: i64,
+}
+
+impl Str {
+    pub fn from(s: str) -> Str {
+        Str { raw: s, len: str.len(s) }
+    }
+
+    pub fn len(&self) -> i64 ensures result >= 0 {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> i64 {
+        if self.len == 0 { return 1 }
+        0
+    }
+
+    pub fn as_raw(&self) -> str {
+        self.raw
+    }
+
+    pub fn byte_at(&self, idx: i64) -> i64 requires idx >= 0 && idx < self.len {
+        str.byte_at(self.raw, idx)
+    }
+
+    pub fn slice(&self, a: i64, b: i64) -> Str requires a >= 0 && a <= b && b <= self.len {
+        let sub = str.slice(self.raw, a, b)
+        Str { raw: sub, len: b - a }
+    }
+
+    pub fn trim(&self) -> Str {
+        Str.from(str_trim(self.raw))
+    }
+
+    pub fn to_upper(&self) -> Str {
+        Str.from(str_to_upper(self.raw))
+    }
+
+    pub fn to_lower(&self) -> Str {
+        Str.from(str_to_lower(self.raw))
+    }
+
+    pub fn replace(&self, from: str, to: str) -> Str {
+        Str.from(str_replace(self.raw, from, to))
+    }
+
+    pub fn eq(&self, other: str) -> i64 {
+        str.eq(self.raw, other)
+    }
+
+    pub fn contains(&self, needle: str) -> i64 {
+        str.contains(self.raw, needle)
+    }
+
+    pub fn starts_with(&self, pre: str) -> i64 {
+        str.starts_with(self.raw, pre)
+    }
+
+    pub fn ends_with(&self, suf: str) -> i64 {
+        str.ends_with(self.raw, suf)
+    }
+
+    /// Splits by single-byte delimiter `delim` and invokes closure `f(part: str)` on each segment.
+    pub fn split_each(&self, delim: i64, f: Fn) -> i64 {
+        let s = self.raw
+        let n = self.len
+        var start: i64 = 0
+        var count: i64 = 0
+        var i: i64 = 0
+        while i <= n {
+            if i == n || str.byte_at(s, i) == delim {
+                f(str.slice(s, start, i))
+                count += 1
+                start = i + 1
+            }
+            i += 1
+        }
+        count
+    }
+}
 
 pub fn str_is_space(c: i64) -> i64 {
     if c == 32 || c == 9 || c == 10 || c == 13 { return 1 }
@@ -45,7 +132,7 @@ pub fn str_to_lower(s: str) -> str {
     sb.to_str()
 }
 
-pub fn str_repeat(s: str, count: i64) -> str {
+pub fn str_repeat(s: str, count: i64) -> str requires count >= 0 {
     let sb = StrBuf.new()
     var i: i64 = 0
     while i < count {
@@ -55,7 +142,7 @@ pub fn str_repeat(s: str, count: i64) -> str {
     sb.to_str()
 }
 
-pub fn str_count_byte(s: str, ch: i64) -> i64 {
+pub fn str_count_byte(s: str, ch: i64) -> i64 ensures result >= 0 {
     let n = str.len(s)
     var c: i64 = 0
     var i: i64 = 0
