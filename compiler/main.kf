@@ -655,7 +655,13 @@ pub fn compile_to_llvm(src: str) -> str {
     compile_to_llvm_target(src, 0)
 }
 
-pub fn main() -> i64 {
+pub fn detect_host_target() -> i64 {
+    if sys.exec("test \"$(uname -s)-$(uname -m)\" = \"Darwin-arm64\"") == 0 { return 1 }
+    if sys.exec("test \"$(uname -m)\" = \"aarch64\" -o \"$(uname -m)\" = \"arm64\"") == 0 { return 2 }
+    0
+}
+
+fn main() -> i64 {
     let argc = args.count()
     if argc < 1 {
         println_str("kampfer 0.5.0 (zero-C self-hosted LLVM IR: generics, dependent types, @extern/@intrinsic)")
@@ -688,19 +694,22 @@ pub fn main() -> i64 {
         if argc >= 4 && str.eq(args.get(2), "-o") == 1 {
             out_path = args.get(3)
         }
-        var ta: i64 = 0
+        var ta: i64 = -1
         if argc >= 6 && str.eq(args.get(4), "--target") == 1 {
             let tv = args.get(5)
+            ta = 0
             if str.eq(tv, "arm64-apple-darwin") == 1 || str.eq(tv, "arm64-apple-macosx14.0.0") == 1 || str.eq(tv, "arm64") == 1 { ta = 1 }
             if str.eq(tv, "aarch64-unknown-linux-gnu") == 1 || str.eq(tv, "aarch64") == 1 { ta = 2 }
             if str.eq(tv, "wasm32") == 1 || str.eq(tv, "wasm32-unknown-unknown") == 1 { ta = 3 }
         }
         if argc >= 4 && str.eq(args.get(2), "--target") == 1 {
             let tv = args.get(3)
+            ta = 0
             if str.eq(tv, "arm64-apple-darwin") == 1 || str.eq(tv, "arm64-apple-macosx14.0.0") == 1 || str.eq(tv, "arm64") == 1 { ta = 1 }
             if str.eq(tv, "aarch64-unknown-linux-gnu") == 1 || str.eq(tv, "aarch64") == 1 { ta = 2 }
             if str.eq(tv, "wasm32") == 1 || str.eq(tv, "wasm32-unknown-unknown") == 1 { ta = 3 }
         }
+        if ta < 0 { ta = detect_host_target() }
         let sm_paths = Vec.with_capacity(32)
         let sm_mods = Vec.with_capacity(32)
         let sm_starts = Vec.with_capacity(32)
@@ -719,7 +728,7 @@ pub fn main() -> i64 {
     if str.eq(cmd, "build") == 1 && argc >= 2 {
         let in_path = args.get(1)
         var out_path: str = "a.out"
-        var ta: i64 = 0
+        var ta: i64 = -1
         var par_jobs: i64 = 4
         var ai: i64 = 2
         while ai < argc {
@@ -729,6 +738,7 @@ pub fn main() -> i64 {
                 ai += 2
             } else if str.eq(fl, "--target") == 1 && ai + 1 < argc {
                 let tv = args.get(ai + 1)
+                ta = 0
                 if str.eq(tv, "arm64-apple-darwin") == 1 || str.eq(tv, "arm64-apple-macosx14.0.0") == 1 || str.eq(tv, "arm64") == 1 { ta = 1 }
                 if str.eq(tv, "aarch64-unknown-linux-gnu") == 1 || str.eq(tv, "aarch64") == 1 { ta = 2 }
                 if str.eq(tv, "wasm32") == 1 || str.eq(tv, "wasm32-unknown-unknown") == 1 { ta = 3 }
@@ -740,6 +750,7 @@ pub fn main() -> i64 {
                 ai += 1
             }
         }
+        if ta < 0 { ta = detect_host_target() }
         let sm_paths = Vec.with_capacity(32)
         let sm_mods = Vec.with_capacity(32)
         let sm_starts = Vec.with_capacity(32)
