@@ -1228,6 +1228,77 @@ pub fn run_frontend_checks(
                                 errs_box[0] = errs_box[0] + diag_report_at(src, ts[a_s[1]], "DT002", "dependent type violation: mem.align_up requires power-of-two alignment", sm_paths, sm_starts, sm_ends)
                             }
                         }
+                        // Cross-module type checking (arity E009, literal type T001, refinement/requires DT002)
+                        let q_sym = mf_lookup(mf_mod, mf_fn, mf_sym, id_name, mname)
+                        if str.len(q_sym) > 0 {
+                            let qfi = find_fn_idx(fn_names, q_sym)
+                            if qfi >= 0 && fn_is_attr[qfi] == 0 {
+                                let q_exp_pc = fn_p_c[qfi]
+                                if a_s.len() != q_exp_pc {
+                                    let qm = StrBuf.new()
+                                    qm.push_str("wrong number of arguments in cross-module call to '")
+                                    qm.push_str(id_name); qm.push_str("."); qm.push_str(mname)
+                                    qm.push_str("': expected "); qm.push_i64(q_exp_pc)
+                                    qm.push_str(", found "); qm.push_i64(a_s.len())
+                                    errs_box[0] = errs_box[0] + diag_report_at(src, ts[cur], "E009", qm.to_str(), sm_paths, sm_starts, sm_ends)
+                                }
+                                let q_req_n = Vec.with_capacity(8)
+                                let q_req_v = Vec.with_capacity(8)
+                                let q_req_k = Vec.with_capacity(8)
+                                var qai: i64 = 0
+                                while qai < a_s.len() && qai < q_exp_pc {
+                                    let qpidx = fn_p_s[qfi] + qai
+                                    let qpty = fp_types[qpidx]
+                                    let qas = a_s[qai]
+                                    let qae = a_e[qai]
+                                    if qae - qas == 1 {
+                                        let qtk = tk[qas]
+                                        if qtk == 2 && (str.eq(qpty, "i64") == 1 || str.eq(qpty, "i32") == 1 || str.eq(qpty, "bool") == 1) {
+                                            let tm = StrBuf.new()
+                                            tm.push_str("type mismatch in cross-module call to '")
+                                            tm.push_str(id_name); tm.push_str("."); tm.push_str(mname); tm.push_str("' arg "); tm.push_i64(qai + 1)
+                                            tm.push_str(": expected "); tm.push_str(qpty); tm.push_str(", found str")
+                                            errs_box[0] = errs_box[0] + diag_report_at(src, ts[qas], "T001", tm.to_str(), sm_paths, sm_starts, sm_ends)
+                                        }
+                                        if qtk == 1 && str.eq(qpty, "str") == 1 {
+                                            let tm2 = StrBuf.new()
+                                            tm2.push_str("type mismatch in cross-module call to '")
+                                            tm2.push_str(id_name); tm2.push_str(".")
+                                            tm2.push_str(mname); tm2.push_str("' arg "); tm2.push_i64(qai + 1)
+                                            tm2.push_str(": expected str, found i64")
+                                            errs_box[0] = errs_box[0] + diag_report_at(src, ts[qas], "T001", tm2.to_str(), sm_paths, sm_starts, sm_ends)
+                                        }
+                                    }
+                                    let qav = eval_const_slice(src, tk, ts, te, qas, qae, 0, 0, env_n, env_v, env_k, env_cnt, ok_box)
+                                    q_req_n.push(fp_names[qpidx])
+                                    q_req_v.push(qav)
+                                    q_req_k.push(ok_box[0])
+                                    if ok_box[0] == 1 {
+                                        if check_refinement_chain(qpty, qav, src, tk, ts, te, ty_names, ty_bases, ty_pred_s, ty_pred_e, fail_info) == 0 {
+                                            let rm = StrBuf.new()
+                                            rm.push_str("argument "); rm.push_i64(qai + 1); rm.push_str(" ("); rm.push_i64(qav)
+                                            rm.push_str(") to '"); rm.push_str(id_name); rm.push_str("."); rm.push_str(mname)
+                                            rm.push_str("' violates refinement type '"); rm.push_str(fail_info[0])
+                                            rm.push_str("' (where "); rm.push_str(fail_info[1]); rm.push_str(")")
+                                            errs_box[0] = errs_box[0] + diag_report_at(src, ts[qas], "DT002", rm.to_str(), sm_paths, sm_starts, sm_ends)
+                                        }
+                                    }
+                                    qai += 1
+                                }
+                                let qrs = fn_req_s[qfi]
+                                let qre = fn_req_e[qfi]
+                                if qrs >= 0 && qre > qrs {
+                                    let qrsat = eval_const_slice(src, tk, ts, te, qrs, qre, 0, 0, q_req_n, q_req_v, q_req_k, q_req_n.len(), ok_box)
+                                    if ok_box[0] == 1 && qrsat == 0 {
+                                        let rm2 = StrBuf.new()
+                                        rm2.push_str("cross-module call to '"); rm2.push_str(id_name); rm2.push_str("."); rm2.push_str(mname)
+                                        rm2.push_str("' violates precondition `requires ")
+                                        rm2.push_str(slice_tokens_text(src, ts, te, qrs, qre)); rm2.push_str("`")
+                                        errs_box[0] = errs_box[0] + diag_report_at(src, ts[cur], "DT002", rm2.to_str(), sm_paths, sm_starts, sm_ends)
+                                    }
+                                }
+                            }
+                        }
                     }
                     cur += 1
                     continue
@@ -1351,12 +1422,30 @@ pub fn run_frontend_checks(
                         var ai: i64 = 0
                         while ai < a_s.len() && ai < exp_pc {
                             let pidx = fn_p_s[cfi] + ai
+                            let pty_chk = fp_types[pidx]
+                            if a_e[ai] - a_s[ai] == 1 {
+                                let atk = tk[a_s[ai]]
+                                if atk == 2 && (str.eq(pty_chk, "i64") == 1 || str.eq(pty_chk, "i32") == 1 || str.eq(pty_chk, "bool") == 1) {
+                                    let tm = StrBuf.new()
+                                    tm.push_str("type mismatch in call to '"); tm.push_str(id_name)
+                                    tm.push_str("' arg "); tm.push_i64(ai + 1)
+                                    tm.push_str(": expected "); tm.push_str(pty_chk); tm.push_str(", found str")
+                                    errs_box[0] = errs_box[0] + diag_report_at(src, ts[a_s[ai]], "T001", tm.to_str(), sm_paths, sm_starts, sm_ends)
+                                }
+                                if atk == 1 && str.eq(pty_chk, "str") == 1 {
+                                    let tm2 = StrBuf.new()
+                                    tm2.push_str("type mismatch in call to '"); tm2.push_str(id_name)
+                                    tm2.push_str("' arg "); tm2.push_i64(ai + 1)
+                                    tm2.push_str(": expected str, found i64")
+                                    errs_box[0] = errs_box[0] + diag_report_at(src, ts[a_s[ai]], "T001", tm2.to_str(), sm_paths, sm_starts, sm_ends)
+                                }
+                            }
                             let av = eval_const_slice(src, tk, ts, te, a_s[ai], a_e[ai], 0, 0, env_n, env_v, env_k, env_cnt, ok_box)
                             req_n.push(fp_names[pidx])
                             req_v.push(av)
                             req_k.push(ok_box[0])
                             if ok_box[0] == 1 {
-                                let pty = fp_types[pidx]
+                                let pty = pty_chk
                                 if check_refinement_chain(pty, av, src, tk, ts, te, ty_names, ty_bases, ty_pred_s, ty_pred_e, fail_info) == 0 {
                                     let m = StrBuf.new()
                                     m.push_str("argument "); m.push_i64(ai + 1); m.push_str(" ("); m.push_i64(av)

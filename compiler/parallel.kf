@@ -1,17 +1,23 @@
 // =========================================================================
-// Kampfer 0.5.0 Per-Module Separate Compilation & Parallel Backend Driver
-// (compiler/parallel.kf)
+// Kampfer 0.5.0 Per-Module Separate Compilation, .kmeta Incremental Cache
+// & Parallel Backend Driver (compiler/parallel.kf)
 //
 // Splits emitted LLVM 19 IR by real module ownership (`; @kf-mod <mod>`):
-//   <out>.obj/runtime.ll       (globals, extern decls, kf_rt_*, hw stdlib, @main)
-//   <out>.obj/runtime.o
-//   <out>.obj/<mod>.ll         (functions belonging to module <mod> only)
-//   <out>.obj/<mod>.kmeta      (module interface metadata: exports, imports, fn_count)
-//   <out>.obj/<mod>.o
+//   <out>.obj/runtime.ll / runtime.o / runtime.kmeta
+//   <out>.obj/<mod>.ll   / <mod>.o   / <mod>.kmeta
 //
-// Compiles every module unit concurrently to native .o objects with `clang -c`,
-// respecting the job limit `-j N`, waits for all jobs to succeed, and links
-// them into the final binary.
+// Each `.kmeta` records:
+//   kmeta 1
+//   module <name>
+//   object <name>.o
+//   ir_hash <64-bit hex FNV-1a of module IR>
+//   fn_count <N>
+//   export <sym>
+//   import <ext_sym>
+//
+// On rebuild, any module (including runtime) whose `.o` exists and whose
+// `.kmeta` `ir_hash` matches the newly emitted module IR skips `clang -c`
+// and reuses the cached `.o`. Changed modules compile concurrently (-j N).
 // =========================================================================
 
 pub fn line_end(s: str, pos: i64, n: i64) -> i64 {
@@ -59,6 +65,35 @@ pub fn sanitize_mod_name(m: str) -> str {
     let res = sb.to_str()
     if str.len(res) == 0 { return "main" }
     res
+}
+
+pub fn hash_ir_fnv(s: str) -> str {
+    // 64-bit FNV-1a hash split into two 32-bit lanes to stay safe in signed i64
+    var h1: i64 = 2166136261
+    var h2: i64 = 33554467
+    let n = str.len(s)
+    var i: i64 = 0
+    while i < n {
+        let b = str.byte_at(s, i)
+        h1 = ((h1 ^ b) * 16777619) & 4294967295
+        h2 = ((h2 ^ (b + i)) * 2246822519) & 4294967295
+        i += 1
+    }
+    let sb = StrBuf.new()
+    sb.push_i64(n)
+    sb.push_str(":")
+    sb.push_i64(h1)
+    sb.push_str(":")
+    sb.push_i64(h2)
+    sb.to_str()
+}
+
+pub fn kmeta_matches(kmeta_path: str, obj_path: str, expected_hash: str) -> i64 {
+    if fs.exists(obj_path) == 0 || fs.exists(kmeta_path) == 0 { return 0 }
+    let txt = fs.read_file(kmeta_path)
+    let needle = str.concat("ir_hash ", expected_hash)
+    if str.contains(txt, str.concat(needle, "\n")) == 1 { return 1 }
+    0
 }
 
 pub fn find_mod_idx(mod_names: Vec, name: str) -> i64 {
@@ -162,9 +197,8 @@ pub fn compile_and_link(ir: str, out_path: str, ta: i64, jobs: i64) -> i64 {
     if n_jobs < 1 { n_jobs = 1 }
     if n_jobs > 16 { n_jobs = 16 }
 
+    // Keep existing <out>.obj for incremental .kmeta/.o reuse
     let obj_dir = str.concat(out_path, ".obj")
-    let rm_cmd = str.concat("rm -rf ", obj_dir)
-    sys.exec(rm_cmd)
     let mk_cmd = str.concat("mkdir -p ", obj_dir)
     sys.exec(mk_cmd)
 
@@ -297,8 +331,12 @@ pub fn compile_and_link(ir: str, out_path: str, ta: i64, jobs: i64) -> i64 {
     }
 
     let n_mods = mod_names.len()
+    let to_compile_ll = Vec.with_capacity(64)
+    let to_compile_o = Vec.with_capacity(64)
+    var cached_cnt: i64 = 0
+    var compiled_cnt: i64 = 0
 
-    // Write runtime.ll (with external declarations for all user @kf_fn_* functions)
+    // Runtime unit with .kmeta incremental check
     let rt_sb = StrBuf.new()
     rt_sb.push_str(triple_line)
     rt_sb.push_str(decls_sb.to_str())
@@ -314,12 +352,26 @@ pub fn compile_and_link(ir: str, out_path: str, ta: i64, jobs: i64) -> i64 {
     rt_sb.push_str(rt_globals_sb.to_str())
     rt_sb.push_str("\n")
     rt_sb.push_str(rt_fns_sb.to_str())
+    let rt_ir_str = rt_sb.to_str()
+    let rt_hash = hash_ir_fnv(rt_ir_str)
 
     let rt_ll = str.concat(obj_dir, "/runtime.ll")
     let rt_o = str.concat(obj_dir, "/runtime.o")
-    fs.write_file(rt_ll, rt_sb.to_str())
+    let rt_kmeta = str.concat(obj_dir, "/runtime.kmeta")
+    if kmeta_matches(rt_kmeta, rt_o, rt_hash) == 1 {
+        cached_cnt += 1
+    } else {
+        fs.write_file(rt_ll, rt_ir_str)
+        let rkm = StrBuf.new()
+        rkm.push_str("kmeta 1\nmodule runtime\nobject runtime.o\nir_hash ")
+        rkm.push_str(rt_hash); rkm.push_str("\n")
+        fs.write_file(rt_kmeta, rkm.to_str())
+        to_compile_ll.push(rt_ll)
+        to_compile_o.push(rt_o)
+        compiled_cnt += 1
+    }
 
-    // Write each module's `.ll` and `.kmeta` interface file
+    // Per-module `.ll` + `.kmeta` with incremental hash check
     var m: i64 = 0
     while m < n_mods {
         let sb_out = StrBuf.new()
@@ -334,12 +386,10 @@ pub fn compile_and_link(ir: str, out_path: str, ta: i64, jobs: i64) -> i64 {
         var ri: i64 = 0
         while ri < refs.len() {
             let rsym = refs[ri]
-            var matched: i64 = 0
             var gi: i64 = 0
             while gi < g_names.len() {
                 if str.eq(g_names[gi], rsym) == 1 {
                     sb_out.push_str(g_ext_decls[gi])
-                    matched = 1
                     break
                 }
                 gi += 1
@@ -349,7 +399,6 @@ pub fn compile_and_link(ir: str, out_path: str, ta: i64, jobs: i64) -> i64 {
                 if str.eq(fn_syms[fi], rsym) == 1 {
                     sb_out.push_str(fn_decls[fi])
                     imp_syms.push(rsym)
-                    matched = 1
                     break
                 }
                 fi += 1
@@ -358,29 +407,38 @@ pub fn compile_and_link(ir: str, out_path: str, ta: i64, jobs: i64) -> i64 {
         }
         sb_out.push_str("\n")
         sb_out.push_str(bstr)
-        fs.write_file(mod_ll[m], sb_out.to_str())
+        let mod_ir_str = sb_out.to_str()
+        let mod_hash = hash_ir_fnv(mod_ir_str)
 
-        // Write structured `.kmeta` module interface metadata
-        let km = StrBuf.new()
-        km.push_str("kmeta 1\n")
-        km.push_str("module "); km.push_str(mod_names[m]); km.push_str("\n")
-        km.push_str("object "); km.push_str(mod_files[m]); km.push_str(".o\n")
-        km.push_str("fn_count "); km.push_i64(own_m.len()); km.push_str("\n")
-        var ei: i64 = 0
-        while ei < own_m.len() {
-            km.push_str("export "); km.push_str(own_m[ei]); km.push_str("\n")
-            ei += 1
+        if kmeta_matches(mod_kmeta[m], mod_o[m], mod_hash) == 1 {
+            cached_cnt += 1
+        } else {
+            fs.write_file(mod_ll[m], mod_ir_str)
+            let km = StrBuf.new()
+            km.push_str("kmeta 1\n")
+            km.push_str("module "); km.push_str(mod_names[m]); km.push_str("\n")
+            km.push_str("object "); km.push_str(mod_files[m]); km.push_str(".o\n")
+            km.push_str("ir_hash "); km.push_str(mod_hash); km.push_str("\n")
+            km.push_str("fn_count "); km.push_i64(own_m.len()); km.push_str("\n")
+            var ei: i64 = 0
+            while ei < own_m.len() {
+                km.push_str("export "); km.push_str(own_m[ei]); km.push_str("\n")
+                ei += 1
+            }
+            var ii: i64 = 0
+            while ii < imp_syms.len() {
+                km.push_str("import "); km.push_str(imp_syms[ii]); km.push_str("\n")
+                ii += 1
+            }
+            fs.write_file(mod_kmeta[m], km.to_str())
+            to_compile_ll.push(mod_ll[m])
+            to_compile_o.push(mod_o[m])
+            compiled_cnt += 1
         }
-        var ii: i64 = 0
-        while ii < imp_syms.len() {
-            km.push_str("import "); km.push_str(imp_syms[ii]); km.push_str("\n")
-            ii += 1
-        }
-        fs.write_file(mod_kmeta[m], km.to_str())
         m += 1
     }
 
-    // Parallel clang -c compilation (bounded by -j N) + link
+    // Parallel clang -c for dirty modules only + link all .o objects
     var cflags: str = "-x ir -O3 -march=native -c -Wno-override-module"
     var lflags: str = "-O3 -s -Wl,--gc-sections"
     if ta == 1 {
@@ -392,16 +450,18 @@ pub fn compile_and_link(ir: str, out_path: str, ta: i64, jobs: i64) -> i64 {
     }
 
     let sh_sb = StrBuf.new()
-    sh_sb.push_str("set -e; PIDS=\"\"; ACTIVE=0; ")
-    sh_sb.push_str("run_job() { \"$@\" & PIDS=\"$PIDS $!\"; ACTIVE=$((ACTIVE+1)); ")
-    sh_sb.push_str("if [ $ACTIVE -ge "); sh_sb.push_i64(n_jobs); sh_sb.push_str(" ]; then wait $PIDS || exit 1; PIDS=\"\"; ACTIVE=0; fi; }; ")
-    sh_sb.push_str("run_job clang "); sh_sb.push_str(cflags); sh_sb.push_str(" "); sh_sb.push_str(rt_ll); sh_sb.push_str(" -o "); sh_sb.push_str(rt_o); sh_sb.push_str("; ")
-    m = 0
-    while m < n_mods {
-        sh_sb.push_str("run_job clang "); sh_sb.push_str(cflags); sh_sb.push_str(" "); sh_sb.push_str(mod_ll[m]); sh_sb.push_str(" -o "); sh_sb.push_str(mod_o[m]); sh_sb.push_str("; ")
-        m += 1
+    sh_sb.push_str("set -e; ")
+    if to_compile_ll.len() > 0 {
+        sh_sb.push_str("PIDS=\"\"; ACTIVE=0; ")
+        sh_sb.push_str("run_job() { \"$@\" & PIDS=\"$PIDS $!\"; ACTIVE=$((ACTIVE+1)); ")
+        sh_sb.push_str("if [ $ACTIVE -ge "); sh_sb.push_i64(n_jobs); sh_sb.push_str(" ]; then wait $PIDS || exit 1; PIDS=\"\"; ACTIVE=0; fi; }; ")
+        var ci: i64 = 0
+        while ci < to_compile_ll.len() {
+            sh_sb.push_str("run_job clang "); sh_sb.push_str(cflags); sh_sb.push_str(" "); sh_sb.push_str(to_compile_ll[ci]); sh_sb.push_str(" -o "); sh_sb.push_str(to_compile_o[ci]); sh_sb.push_str("; ")
+            ci += 1
+        }
+        sh_sb.push_str("if [ -n \"$PIDS\" ]; then FAIL=0; for p in $PIDS; do wait $p || FAIL=1; done; test $FAIL -eq 0; fi && ")
     }
-    sh_sb.push_str("if [ -n \"$PIDS\" ]; then FAIL=0; for p in $PIDS; do wait $p || FAIL=1; done; test $FAIL -eq 0; fi && ")
     sh_sb.push_str("clang "); sh_sb.push_str(lflags); sh_sb.push_str(" -o "); sh_sb.push_str(out_path); sh_sb.push_str(" "); sh_sb.push_str(rt_o)
     m = 0
     while m < n_mods {
@@ -410,8 +470,9 @@ pub fn compile_and_link(ir: str, out_path: str, ta: i64, jobs: i64) -> i64 {
     }
 
     let info = StrBuf.new()
-    info.push_str("[kampfer] per-module build: runtime.o + "); info.push_i64(n_mods)
-    info.push_str(" module(s) with .kmeta ("); info.push_i64(user_cnt); info.push_str(" user fns, -j "); info.push_i64(n_jobs); info.push_str(") -> "); info.push_str(out_path)
+    info.push_str("[kampfer] per-module build: "); info.push_i64(compiled_cnt); info.push_str(" compiled, ")
+    info.push_i64(cached_cnt); info.push_str(" cached ("); info.push_i64(n_mods)
+    info.push_str(" module(s), "); info.push_i64(user_cnt); info.push_str(" user fns, -j "); info.push_i64(n_jobs); info.push_str(") -> "); info.push_str(out_path)
     println_str(info.to_str())
     let rc = sys.exec(sh_sb.to_str())
     if rc != 0 { return 1 }
