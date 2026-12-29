@@ -568,3 +568,75 @@ pub fn kf_rt_yaml_is_valid(s: i64) -> i64 {
     if raw.strlen(s) > 0 { return 1 }
     0
 }
+
+// --- Pure-Kampfer Math, Mem, Bits, Prelude & Test Runtime Kernels ---
+pub fn kf_rt_math_abs(x: i64) -> i64 {
+    if x < 0 { return 0 - x }
+    x
+}
+
+pub fn kf_rt_math_min(a: i64, b: i64) -> i64 {
+    if a < b { return a }
+    b
+}
+
+pub fn kf_rt_math_max(a: i64, b: i64) -> i64 {
+    if a > b { return a }
+    b
+}
+
+pub fn kf_rt_math_clamp(x: i64, lo: i64, hi: i64) -> i64 {
+    if x < lo { return lo }
+    if x > hi { return hi }
+    x
+}
+
+pub fn kf_rt_mem_align_up(x: i64, align: i64) -> i64 {
+    let m = align - 1
+    (x + m) & (0 - align)
+}
+
+pub fn kf_rt_mem_is_pot(x: i64) -> i64 {
+    if x > 0 && (x & (x - 1)) == 0 { return 1 }
+    0
+}
+
+pub fn kf_rt_bits_blsr(x: i64) -> i64 {
+    x & (x - 1)
+}
+
+pub fn kf_rt_prelude_some(x: i64) -> i64 {
+    kf_rt_exist_pack(x, 1)
+}
+
+pub fn kf_rt_prelude_none() -> i64 {
+    kf_rt_exist_pack(0, 0)
+}
+
+pub fn kf_rt_prelude_ok(x: i64) -> i64 {
+    kf_rt_exist_pack(x, 1)
+}
+
+pub fn kf_rt_prelude_err(x: i64) -> i64 {
+    kf_rt_exist_pack(x, 2)
+}
+
+pub fn kf_rt_prelude_is_some(e: i64) -> i64 {
+    if kf_rt_exist_tag(e) == 1 { return 1 }
+    0
+}
+
+pub fn kf_rt_prelude_unwrap_or(e: i64, def: i64) -> i64 {
+    if kf_rt_exist_tag(e) == 1 { return kf_rt_exist_val(e) }
+    def
+}
+
+pub fn kf_rt_test_assert_eq(a: i64, b: i64) -> i64 {
+    if a != b { raw.exit(1) }
+    1
+}
+
+pub fn kf_rt_test_assert_true(c: i64) -> i64 {
+    if c == 0 { raw.exit(1) }
+    1
+}

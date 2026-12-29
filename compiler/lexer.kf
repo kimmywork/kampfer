@@ -1,5 +1,5 @@
 // =========================================================================
-// Kampfer 0.4.1 Lexer (compiler/lexer.kf)
+// Kampfer 0.5.0 Lexer (compiler/lexer.kf)
 // =========================================================================
 
 // Token kind constants:
@@ -7,6 +7,7 @@
 // 10=pub, 11=fn, 12=let, 13=var, 14=mut, 15=if, 16=else, 17=while, 18=for, 19=in
 // 20=return, 21=become, 22=break, 23=continue, 24=true, 25=false, 26=with
 // 30=(, 31=), 32={, 33=}, 34=[, 35=], 36=,, 37=:, 38=;, 39=., 40=.., 41=..=, 42=->
+// 45=@
 // 50=+, 51=-, 52=*, 53=/, 54=%, 55=&, 56=|, 57=^, 58=<<, 59=>>, 60=!
 // 61==, 62=+=, 63=-=, 64=*=
 // 70===, 71=!=, 72=<, 73=<=, 74=>, 75=>=, 76=&&, 77=||
@@ -56,6 +57,17 @@ pub fn lex_all(src: str, tk: Vec, ts: Vec, te: Vec) -> i64 {
             while i < n && str.byte_at(src, i) != 10 { i += 1 }
             continue
         }
+        if b == 47 && i + 1 < n && str.byte_at(src, i + 1) == 42 {
+            i += 2
+            while i + 1 < n {
+                if str.byte_at(src, i) == 42 && str.byte_at(src, i + 1) == 47 {
+                    i += 2
+                    break
+                }
+                i += 1
+            }
+            continue
+        }
         if is_digit(b) == 1 {
             let st = i
             while i < n && (is_digit(str.byte_at(src, i)) == 1 || str.byte_at(src, i) == 95) {
@@ -90,7 +102,6 @@ pub fn lex_all(src: str, tk: Vec, ts: Vec, te: Vec) -> i64 {
             continue
         }
         let st = i
-        let b2 = 0
         var nb: i64 = 0
         if i + 1 < n { nb = str.byte_at(src, i + 1) }
         if b == 45 && nb == 62 { tk.push(42); ts.push(st); te.push(i + 2); i += 2; continue }
@@ -123,6 +134,7 @@ pub fn lex_all(src: str, tk: Vec, ts: Vec, te: Vec) -> i64 {
         if b == 58 { k = 37 }
         if b == 59 { k = 38 }
         if b == 46 { k = 39 }
+        if b == 64 { k = 45 }
         if b == 43 { k = 50 }
         if b == 45 { k = 51 }
         if b == 42 { k = 52 }
@@ -148,12 +160,15 @@ pub fn lex_all(src: str, tk: Vec, ts: Vec, te: Vec) -> i64 {
 
 // =========================================================================
 // Compiler State Vector Indices:
-//   st[0] = pos
-//   st[1] = tmp_id
-//   st[2] = lbl_id
-//   st[3] = var_count
-//   st[4] = str_count
-//   st[5] = loop_depth
-//   st[6] = cur_fn_s
-//   st[7] = cur_fn_e
-//   st[8] = cur_fn_params
+//   st[0]  = pos
+//   st[1]  = tmp_id
+//   st[2]  = lbl_id
+//   st[3]  = var_count
+//   st[4]  = str_count
+//   st[5]  = loop_depth
+//   st[6]  = cur_fn_s
+//   st[7]  = cur_fn_e
+//   st[8]  = cur_fn_params
+//   st[9]  = reserved
+//   st[10] = error_flag
+// =========================================================================

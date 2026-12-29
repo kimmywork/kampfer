@@ -1,11 +1,14 @@
 //! std.bits — Single-Instruction LLVM Bit Intrinsics & ZigZag/Varint Codecs
-pub fn ctz(x: i64) -> i64 { bits.ctz(x) }
-pub fn clz(x: i64) -> i64 { bits.clz(x) }
-pub fn popcnt(x: i64) -> i64 { bits.popcnt(x) }
-pub fn bswap64(x: i64) -> i64 { bits.bswap(x) }
-pub fn rotl(x: i64, r: i64) -> i64 { bits.rotl(x, r) }
-pub fn rotr(x: i64, r: i64) -> i64 { bits.rotr(x, r) }
-pub fn blsr(x: i64) -> i64 { bits.blsr(x) }
+@module("bits")
+@intrinsic("llvm.cttz.i64", false) pub fn ctz(x: i64) -> i64;
+@intrinsic("llvm.ctlz.i64", false) pub fn clz(x: i64) -> i64;
+@intrinsic("llvm.ctpop.i64") pub fn popcnt(x: i64) -> i64;
+@intrinsic("llvm.bswap.i64") pub fn bswap64(x: i64) -> i64;
+@intrinsic("llvm.fshl.i64") pub fn rotl(x: i64, r: i64) -> i64;
+@intrinsic("llvm.fshr.i64") pub fn rotr(x: i64, r: i64) -> i64;
+@module("")
+
+pub fn blsr(x: i64) -> i64 { x & (x - 1) }
 pub fn blsi(x: i64) -> i64 { x & (0 - x) }
 pub fn zigzag_encode(n: i64) -> i64 { (n << 1) ^ (n >> 63) }
 pub fn zigzag_decode(u: i64) -> i64 { (u >> 1) ^ (0 - (u & 1)) }

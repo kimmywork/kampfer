@@ -448,6 +448,75 @@ pub fn main() -> i64 {
     }
 
     // 2. Structural & semantic pass over lines / functions
+    const BUILTIN_TYPES = new Set(['i64','i32','i16','i8','u64','u32','u16','u8','f64','f32','bool','str','void','usize','isize','Vec','Bytes','StrBuf','HashMap','BinaryHeap','AtomicI64','Exist','Option','Result']);
+    const envTypes = {};
+    function evalConstExpr(exprStr, selfVal, constEnv) {
+      try {
+        let s = exprStr.trim();
+        if (!s) return null;
+        if (selfVal !== null) s = s.replace(/\bself\b/g, `(${selfVal})`);
+        if (constEnv) {
+          for (const [k, v] of Object.entries(constEnv)) {
+            if (v !== null && v !== undefined) s = s.replace(new RegExp(`\\b${k}\\b`, 'g'), `(${v})`);
+          }
+        }
+        if (!/^[0-9\s+\-*/%&|^<>!=()]+$/.test(s)) return null;
+        const val = Function(`"use strict"; return (${s});`)();
+        if (typeof val === 'boolean') return val ? 1 : 0;
+        if (typeof val === 'number' && Number.isFinite(val)) return Math.trunc(val);
+      } catch (_) {}
+      return null;
+    }
+    function checkRefinement(tname, val) {
+      let cur = tname, depth = 0;
+      while (cur && envTypes[cur] && depth++ < 16) {
+        const td = envTypes[cur];
+        if (td.pred) {
+          const ok = evalConstExpr(td.pred, val, null);
+          if (ok === 0) return { ok: false, type: cur, pred: td.pred };
+        }
+        cur = td.base;
+      }
+      return { ok: true };
+    }
+    function validateTypeUsage(typeStr, lno, col, activeTParams, constEnv) {
+      const m = typeStr.trim().match(/^(?:&\s*)?(?:mut\s+)?([A-Za-z_]\w*)(?:\s*<([^>]*)>)?$/);
+      if (!m) return null;
+      const [, base, gargsStr] = m;
+      const td = envTypes[base];
+      if (!BUILTIN_TYPES.has(base) && !td && !(activeTParams && activeTParams.has(base))) {
+        addDiag('T001', lno, col, base.length, `unknown type \`${base}\``, 'declare it with `type Name = ...;`');
+        return base;
+      }
+      if (td && td.gparams.length > 0) {
+        const gargs = gargsStr !== undefined ? gargsStr.split(',').map(s => s.trim()).filter(Boolean) : [];
+        if (gargs.length !== td.gparams.length) {
+          addDiag('G001', lno, col, typeStr.length,
+            `wrong number of generic arguments for \`${base}\`: expected ${td.gparams.length}, found ${gargs.length}`,
+            `expected \`${base}<${td.gparams.map(g => g.isVal ? g.name + ': ' + g.vtype : g.name).join(', ')}>\``);
+          return base;
+        }
+        for (let i = 0; i < td.gparams.length; i++) {
+          const gp = td.gparams[i], ga = gargs[i];
+          if (gp.isVal) {
+            const cv = evalConstExpr(ga, null, constEnv);
+            if (cv === null) {
+              addDiag('G002', lno, col, ga.length, `generic value argument \`${ga}\` for \`${gp.name}\` must be a compile-time constant`);
+            } else {
+              const r = checkRefinement(gp.vtype, cv);
+              if (!r.ok) {
+                addDiag('DT002', lno, col, ga.length,
+                  `dependent type argument violation: value ${cv} does not satisfy \`${r.type}\` (where ${r.pred}) for parameter \`${gp.name}\` of \`${base}\``,
+                  `provide a constant satisfying \`${r.pred}\``);
+              }
+            }
+          } else {
+            validateTypeUsage(ga, lno, col, activeTParams, constEnv);
+          }
+        }
+      }
+      return base;
+    }
     const envFns = {};
     const KEYWORDS = new Set(['pub','fn','let','var','mut','if','else','while','for','in','return','break','continue','true','false','type','where','requires','ensures','use','const','self']);
     const BUILTIN_MODS = new Set(['dep','exist','hint','bits','mem','str','fs','sys','time','Vec','StrBuf','Bytes','HashMap']);
@@ -462,11 +531,24 @@ pub fn main() -> i64 {
       const lno = li + 1;
       if (!trimmed || trimmed.startsWith('//')) continue;
 
-      // Proof annotations
+      // Refinement & Generic Type Declarations: `type Name<T, n: Pos> = Base where <pred>;`
       if (trimmed.startsWith('type ')) {
-        proofs.push(`[line ${lno}] [refinement] ${trimmed}`);
-        if (!trimmed.includes('=')) {
-          addDiag('E003', lno, 1, trimmed.length, 'malformed `type` declaration (missing `=`)', 'example: `type Pos = i64 where self > 0;`');
+        const tm = trimmed.match(/^type\s+([A-Za-z_]\w*)(?:\s*<([^>]*)>)?\s*=\s*([A-Za-z_]\w*)(?:\s*<[^>]*>)?(?:\s+where\s+([^;]+))?\s*;?$/);
+        if (!tm) {
+          addDiag('E003', lno, 1, trimmed.length, 'malformed `type` declaration', 'example: `type Pos = i64 where self > 0;` or `type SizedVec<T, n: Pos> = Vec;`');
+        } else {
+          const [, tname, gpStr, baseTy, wherePred] = tm;
+          const gparams = [];
+          if (gpStr !== undefined) {
+            for (const gp of gpStr.split(',').map(s => s.trim()).filter(Boolean)) {
+              const vm = gp.match(/^([A-Za-z_]\w*)\s*:\s*([A-Za-z_]\w*)$/);
+              if (vm) gparams.push({ name: vm[1], isVal: true, vtype: vm[2] });
+              else if (/^[A-Za-z_]\w*$/.test(gp)) gparams.push({ name: gp, isVal: false, vtype: null });
+              else addDiag('E003', lno, raw.indexOf(gp) + 1, gp.length, `invalid generic parameter \`${gp}\``, 'use `T` or `n: Pos`');
+            }
+          }
+          envTypes[tname] = { name: tname, base: baseTy, gparams, pred: wherePred ? wherePred.trim() : null, line: lno };
+          proofs.push(`[line ${lno}] [type] ${tname}${gparams.length ? '<' + gparams.map(g => g.isVal ? g.name + ': ' + g.vtype : g.name).join(', ') + '>' : ''} = ${baseTy}${wherePred ? ' where ' + wherePred.trim() : ''}`);
         }
         continue;
       }
@@ -475,20 +557,29 @@ pub fn main() -> i64 {
       if (braceDepth === 0) {
         const fnStart = trimmed.match(/^(?:pub\s+)?fn\b/);
         if (fnStart) {
-          const fm = trimmed.match(/^(?:pub\s+)?fn\s+([A-Za-z_]\w*)\s*\(([^)]*)\)(?:\s*->\s*([A-Za-z_]\w*))?(?:\s+requires\s+([^{]+))?\s*(\{)?/);
+          const fm = trimmed.match(/^(?:pub\s+)?fn\s+([A-Za-z_]\w*)(?:\s*<([^>]*)>)?\s*\(([^)]*)\)(?:\s*->\s*([A-Za-z_]\w*(?:\s*<[^>]*>)?))?(?:\s+requires\s+([^{]+))?\s*(\{)?/);
           if (!fm) {
             addDiag('E004', lno, 1, trimmed.length,
               'malformed function signature',
               'expected `pub fn name(param: i64) -> i64 { ... }`');
           } else {
-            const [, fname, paramsStr, retTy, reqExpr, openBrace] = fm;
+            const [, fname, fnGpStr, paramsStr, retTy, reqExpr, openBrace] = fm;
+            const fnGParams = [];
+            const activeTParams = new Set();
+            if (fnGpStr !== undefined) {
+              for (const gp of fnGpStr.split(',').map(s => s.trim()).filter(Boolean)) {
+                const vm = gp.match(/^([A-Za-z_]\w*)\s*:\s*([A-Za-z_]\w*)$/);
+                if (vm) fnGParams.push({ name: vm[1], isVal: true, vtype: vm[2] });
+                else if (/^[A-Za-z_]\w*$/.test(gp)) { fnGParams.push({ name: gp, isVal: false, vtype: null }); activeTParams.add(gp); }
+              }
+            }
             if (!openBrace) {
               addDiag('E004', lno, raw.length, 1, `missing \`{\` to start body of function \`${fname}\``, 'add `{` at the end of the function header');
             }
             const params = [];
             if (paramsStr.trim()) {
               for (const part of paramsStr.split(',')) {
-                const pm = part.trim().match(/^(?:mut\s+)?([A-Za-z_]\w*)(?:\s*:\s*[A-Za-z_]\w*)?$/);
+                const pm = part.trim().match(/^(?:mut\s+)?([A-Za-z_]\w*)(?:\s*:\s*([A-Za-z_]\w*(?:\s*<[^>]*>)?))?$/);
                 if (!pm) {
                   addDiag('E004', lno, raw.indexOf(part.trim()) + 1, part.trim().length,
                     `invalid parameter \`${part.trim()}\` in \`${fname}\``, 'use `name: i64`');
@@ -535,6 +626,44 @@ pub fn main() -> i64 {
       }
     }
 
+    // Validate all type base & generic value param types (T001)
+    for (const td of Object.values(envTypes)) {
+      if (!BUILTIN_TYPES.has(td.base) && !envTypes[td.base]) {
+        addDiag('T001', td.line, 1, td.base.length, `unknown base type \`${td.base}\` in \`${td.name}\``);
+      }
+      for (const gp of td.gparams) {
+        if (gp.isVal && !BUILTIN_TYPES.has(gp.vtype) && !envTypes[gp.vtype]) {
+          addDiag('T001', td.line, 1, gp.vtype.length, `unknown type \`${gp.vtype}\` for generic value parameter \`${gp.name}\``);
+        }
+      }
+    }
+    // Validate let/var type annotations & refinement predicates inside function bodies
+    for (const fn of Object.values(envFns)) {
+      const constEnv = {};
+      const varTypes = {};
+      const isLet = new Set();
+      for (const bl of fn.bodyLines) {
+        const lm = bl.text.match(/^(let|var)\s+(?:mut\s+)?([A-Za-z_]\w*)(?:\s*:\s*([^=]+))?\s*=\s*(.+?);?$/);
+        if (lm) {
+          const [, kw, vname, vtyRaw, rhs] = lm;
+          if (kw === 'let') isLet.add(vname);
+          const cv = evalConstExpr(rhs, null, constEnv);
+          if (cv !== null) constEnv[vname] = cv;
+          if (vtyRaw) {
+            const baseTy = validateTypeUsage(vtyRaw.trim(), bl.lno, bl.raw.indexOf(vtyRaw.trim()) + 1, null, constEnv);
+            if (baseTy) varTypes[vname] = baseTy;
+            if (baseTy && cv !== null) {
+              const r = checkRefinement(baseTy, cv);
+              if (!r.ok) {
+                addDiag('DT002', bl.lno, bl.raw.indexOf(rhs) + 1, rhs.length,
+                  `refinement type violation: value ${cv} does not satisfy \`${r.type}\` (where ${r.pred})`,
+                  `change \`${vname}\` to satisfy \`${r.pred}\``);
+              }
+            }
+          }
+        }
+      }
+    }
     if (!envFns.main && Object.keys(envFns).length > 0) {
       addDiag('E006', 1, 1, 1, 'missing entry point function `pub fn main() -> i64`', 'add `pub fn main() -> i64 { ... return 0 }`');
     }

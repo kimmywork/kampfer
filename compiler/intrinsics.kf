@@ -1,0 +1,303 @@
+// =========================================================================
+// Kampfer 0.5.0 Attribute-Driven Intrinsic & Extern Registry (compiler/intrinsics.kf)
+//
+// Parses declarative attributes on function declarations:
+//   @module("name")                 — sets active namespace for following decls
+//   @extern("c_symbol")             — binds fn to external/runtime symbol
+//   @extern("c_symbol", default_i)  — binds 0-arg fn with constant i64 argument
+//   @intrinsic("llvm.name")         — binds fn to LLVM hardware/optimizer intrinsic
+//   @intrinsic("llvm.name", imm)    — binds fn to LLVM intrinsic with immediate arg
+//
+// Replaces hardcoded if-else builtin chains in codegen.kf with a unified table.
+// =========================================================================
+
+// reg_kind: 1 = @extern, 2 = @intrinsic, 3 = @extern with default const arg,
+//           4 = @intrinsic with trailing i1 imm (cttz/ctlz),
+//           5 = @intrinsic with duplicated arg0 (fshl/fshr),
+//           6 = @intrinsic with trailing i64 imm (expect),
+//           7 = @intrinsic assume (icmp ne + @llvm.assume)
+
+pub fn reg_add(
+    reg_mod: Vec,
+    reg_fn: Vec,
+    reg_kind: Vec,
+    reg_sym: Vec,
+    reg_arity: Vec,
+    reg_imm: Vec,
+    mname: str,
+    fname: str,
+    kind: i64,
+    sym: str,
+    arity: i64,
+    imm: i64
+) -> i64 {
+    // Update existing entry if same (mod, fn) already registered
+    let n = reg_mod.len()
+    var i: i64 = 0
+    while i < n {
+        if str.eq(reg_mod[i], mname) == 1 && str.eq(reg_fn[i], fname) == 1 {
+            reg_kind[i] = kind
+            reg_sym[i] = sym
+            reg_arity[i] = arity
+            reg_imm[i] = imm
+            return i
+        }
+        i += 1
+    }
+    reg_mod.push(mname)
+    reg_fn.push(fname)
+    reg_kind.push(kind)
+    reg_sym.push(sym)
+    reg_arity.push(arity)
+    reg_imm.push(imm)
+    n
+}
+
+pub fn reg_lookup(reg_mod: Vec, reg_fn: Vec, mname: str, fname: str) -> i64 {
+    let n = reg_mod.len()
+    var i: i64 = 0
+    while i < n {
+        if str.eq(reg_mod[i], mname) == 1 && str.eq(reg_fn[i], fname) == 1 {
+            return i
+        }
+        i += 1
+    }
+    -1
+}
+
+pub fn reg_has_mod(reg_mod: Vec, mname: str) -> i64 {
+    let n = reg_mod.len()
+    var i: i64 = 0
+    while i < n {
+        if str.eq(reg_mod[i], mname) == 1 {
+            return 1
+        }
+        i += 1
+    }
+    0
+}
+
+pub fn classify_intrinsic_kind(sym: str, has_imm: i64) -> i64 {
+    if str.eq(sym, "llvm.assume") == 1 { return 7 }
+    if str.eq(sym, "llvm.cttz.i64") == 1 || str.eq(sym, "llvm.ctlz.i64") == 1 { return 4 }
+    if str.eq(sym, "llvm.fshl.i64") == 1 || str.eq(sym, "llvm.fshr.i64") == 1 { return 5 }
+    if str.eq(sym, "llvm.expect.i64") == 1 { return 6 }
+    if has_imm == 1 { return 6 }
+    2
+}
+
+pub fn emit_registered_call(
+    idx: i64,
+    reg_kind: Vec,
+    reg_sym: Vec,
+    reg_imm: Vec,
+    a: Vec,
+    argc: i64,
+    st: Vec,
+    out: StrBuf
+) -> i64 {
+    let k = reg_kind[idx]
+    let sym = reg_sym[idx]
+    let imm = reg_imm[idx]
+    let t = next_tmp(st)
+
+    if k == 1 {
+        // @extern("sym")
+        out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @"); out.push_str(sym); out.push_str("(")
+        var i: i64 = 0
+        while i < argc {
+            if i > 0 { out.push_str(", ") }
+            out.push_str("i64 %t"); out.push_i64(a[i])
+            i += 1
+        }
+        out.push_str(")\n")
+        return t
+    }
+    if k == 3 {
+        // @extern("sym", default_const_arg)
+        out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @"); out.push_str(sym); out.push_str("(")
+        var i: i64 = 0
+        while i < argc {
+            if i > 0 { out.push_str(", ") }
+            out.push_str("i64 %t"); out.push_i64(a[i])
+            i += 1
+        }
+        if argc > 0 { out.push_str(", ") }
+        out.push_str("i64 "); out.push_i64(imm); out.push_str(")\n")
+        return t
+    }
+    if k == 2 {
+        // @intrinsic("llvm.ctpop.i64") / @intrinsic("llvm.bswap.i64")
+        out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @"); out.push_str(sym); out.push_str("(")
+        var i: i64 = 0
+        while i < argc {
+            if i > 0 { out.push_str(", ") }
+            out.push_str("i64 %t"); out.push_i64(a[i])
+            i += 1
+        }
+        out.push_str(")\n")
+        return t
+    }
+    if k == 4 {
+        // @intrinsic("llvm.cttz.i64", false) / @intrinsic("llvm.ctlz.i64", false)
+        out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @"); out.push_str(sym)
+        out.push_str("(i64 %t"); out.push_i64(a[0])
+        if imm == 0 { out.push_str(", i1 false)\n") } else { out.push_str(", i1 true)\n") }
+        return t
+    }
+    if k == 5 {
+        // @intrinsic("llvm.fshl.i64") / @intrinsic("llvm.fshr.i64"): funnel shift (x, x, r)
+        out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @"); out.push_str(sym)
+        out.push_str("(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 %t"); out.push_i64(a[0])
+        out.push_str(", i64 %t"); out.push_i64(a[1]); out.push_str(")\n")
+        return t
+    }
+    if k == 6 {
+        // @intrinsic("llvm.expect.i64", 1)
+        out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @"); out.push_str(sym)
+        out.push_str("(i64 %t"); out.push_i64(a[0]); out.push_str(", i64 "); out.push_i64(imm); out.push_str(")\n")
+        return t
+    }
+    if k == 7 {
+        // @intrinsic("llvm.assume")
+        let hc = next_tmp(st)
+        out.push_str("  %t"); out.push_i64(hc); out.push_str(" = icmp ne i64 %t"); out.push_i64(a[0]); out.push_str(", 0\n")
+        out.push_str("  call void @llvm.assume(i1 %t"); out.push_i64(hc); out.push_str(")\n")
+        out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 0, 0\n")
+        return t
+    }
+    out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 0, 0\n")
+    t
+}
+
+// Parse `@module("...")`, `@extern("...")`, `@intrinsic("...")` declarations
+// across the entire token stream before codegen.
+pub fn collect_attr_decls(
+    src: str,
+    tk: Vec,
+    ts: Vec,
+    te: Vec,
+    sm_starts: Vec,
+    sm_ends: Vec,
+    sm_mods: Vec,
+    reg_mod: Vec,
+    reg_fn: Vec,
+    reg_kind: Vec,
+    reg_sym: Vec,
+    reg_arity: Vec,
+    reg_imm: Vec
+) -> i64 {
+    var p: i64 = 0
+    var cur_mod: str = ""
+    var brace_depth: i64 = 0
+    while tk[p] != 0 {
+        if tk[p] == 32 { brace_depth += 1; p += 1; continue }
+        if tk[p] == 33 { if brace_depth > 0 { brace_depth -= 1 }; p += 1; continue }
+        if brace_depth == 0 && tk[p] == 45 {
+            p += 1
+            if tk[p] == 3 {
+                let aname = str.slice(src, ts[p], te[p])
+                p += 1
+                var arg_str: str = ""
+                var has_imm: i64 = 0
+                var imm_val: i64 = 0
+                if tk[p] == 30 {
+                    p += 1
+                    if tk[p] == 2 {
+                        arg_str = str.slice(src, ts[p], te[p])
+                        p += 1
+                    }
+                    if tk[p] == 36 {
+                        p += 1
+                        has_imm = 1
+                        if tk[p] == 1 {
+                            imm_val = str.parse_i64(str.slice(src, ts[p], te[p]))
+                            p += 1
+                        } else if tk[p] == 24 {
+                            imm_val = 1
+                            p += 1
+                        } else if tk[p] == 25 {
+                            imm_val = 0
+                            p += 1
+                        }
+                    }
+                    while tk[p] != 31 && tk[p] != 0 { p += 1 }
+                    if tk[p] == 31 { p += 1 }
+                }
+                if str.eq(aname, "module") == 1 {
+                    cur_mod = arg_str
+                    continue
+                }
+                if str.eq(aname, "extern") == 1 || str.eq(aname, "intrinsic") == 1 {
+                    let is_intr = str.eq(aname, "intrinsic")
+                    if tk[p] == 10 { p += 1 }
+                    if tk[p] == 11 {
+                        p += 1
+                        if tk[p] == 3 {
+                            let fname = str.slice(src, ts[p], te[p])
+                            let fn_off = ts[p]
+                            p += 1
+                            var arity: i64 = 0
+                            if tk[p] == 30 {
+                                p += 1
+                                while tk[p] != 31 && tk[p] != 0 {
+                                    if tk[p] == 14 { p += 1 }
+                                    if tk[p] == 3 {
+                                        arity += 1
+                                        p += 1
+                                        if tk[p] == 37 {
+                                            p += 1
+                                            // skip type
+                                            if tk[p] == 55 { p += 1 }
+                                            if tk[p] == 14 { p += 1 }
+                                            if tk[p] == 3 { p += 1 }
+                                            if tk[p] == 72 {
+                                                var gd: i64 = 1
+                                                p += 1
+                                                while tk[p] != 0 && gd > 0 {
+                                                    if tk[p] == 72 { gd += 1 }
+                                                    if tk[p] == 74 { gd -= 1 }
+                                                    p += 1
+                                                }
+                                            }
+                                            if tk[p] == 34 {
+                                                p += 1
+                                                while tk[p] != 35 && tk[p] != 0 { p += 1 }
+                                                if tk[p] == 35 { p += 1 }
+                                            }
+                                        }
+                                    } else {
+                                        p += 1
+                                    }
+                                    if tk[p] == 36 { p += 1 }
+                                }
+                                if tk[p] == 31 { p += 1 }
+                            }
+                            // Determine effective module name
+                            var eff_mod: str = cur_mod
+                            if str.len(eff_mod) == 0 {
+                                let fi = sm_find_file_idx(sm_starts, sm_ends, fn_off)
+                                if fi >= 0 { eff_mod = sm_mods[fi] }
+                            }
+                            var rk: i64 = 1
+                            if is_intr == 1 {
+                                rk = classify_intrinsic_kind(arg_str, has_imm)
+                            } else if has_imm == 1 {
+                                rk = 3
+                            }
+                            reg_add(reg_mod, reg_fn, reg_kind, reg_sym, reg_arity, reg_imm, eff_mod, fname, rk, arg_str, arity, imm_val)
+                            // Also register bare name if no module specified
+                            if str.len(eff_mod) == 0 {
+                                reg_add(reg_mod, reg_fn, reg_kind, reg_sym, reg_arity, reg_imm, "", fname, rk, arg_str, arity, imm_val)
+                            }
+                        }
+                    }
+                    continue
+                }
+            }
+            continue
+        }
+        p += 1
+    }
+    reg_mod.len()
+}

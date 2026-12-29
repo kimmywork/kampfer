@@ -1,25 +1,51 @@
 // =========================================================================
-// Kampfer 0.4.1 Multi-Module Self-Hosting Compiler Entry (compiler/main.kf)
+// Kampfer 0.5.0 Multi-Module Self-Hosting Compiler Entry (compiler/main.kf)
 // =========================================================================
 
 use lexer
+use loader
+use intrinsics
+use types
+use diag
 use codegen
 use runtime_core
 use runtime_hw
-use loader
-use diag
 
-pub fn compile_to_llvm_target(src0: str, target_arch: i64) -> str {
-    // target_arch: 0=x86_64-pc-linux-gnu, 1=arm64-apple-macosx14.0.0, 2=aarch64-unknown-linux-gnu
-    var src: str = src0
-    if target_arch != 3 && str_contains(src, str.concat("pub fn ", "kf_rt_vec_new")) == 0 {
+pub fn compile_unit_to_llvm(
+    user_src: str,
+    target_arch: i64,
+    sm_paths: Vec,
+    sm_mods: Vec,
+    sm_starts: Vec,
+    sm_ends: Vec,
+    alias_k: Vec,
+    alias_v: Vec
+) -> str {
+    // target_arch: 0=x86_64-pc-linux-gnu, 1=arm64-apple-macosx14.0.0, 2=aarch64-unknown-linux-gnu, 3=wasm32
+    let prefix = StrBuf.new()
+    let bi_src = load_builtins_source()
+    if str.len(bi_src) > 0 {
+        prefix.push_str(bi_src)
+        prefix.push_str("\n")
+    }
+    if target_arch != 3 && str_contains(user_src, str.concat("pub fn ", "kf_rt_vec_new")) == 0 {
         let rt_src = load_runtime_source()
         if str.len(rt_src) > 0 {
-            let comb = StrBuf.new()
-            comb.push_str(rt_src)
-            comb.push_str("\n")
-            comb.push_str(src)
-            src = comb.to_str()
+            prefix.push_str(rt_src)
+            prefix.push_str("\n")
+        }
+    }
+    let pre_str = prefix.to_str()
+    let pre_len = str.len(pre_str)
+    var src: str = user_src
+    if pre_len > 0 {
+        src = str.concat(pre_str, user_src)
+        // Shift Source Map byte ranges by pre_len so user diagnostics report exact file:line:col
+        var smi: i64 = 0
+        while smi < sm_starts.len() {
+            sm_starts[smi] = sm_starts[smi] + pre_len
+            sm_ends[smi] = sm_ends[smi] + pre_len
+            smi += 1
         }
     }
 
@@ -27,11 +53,87 @@ pub fn compile_to_llvm_target(src0: str, target_arch: i64) -> str {
     let ts = Vec.with_capacity(4096)
     let te = Vec.with_capacity(4096)
     lex_all(src, tk, ts, te)
-    if check_syntax_diagnostics(src, tk, ts, te) > 0 { return "" }
+
+    // 1. Collect attribute-driven @extern / @intrinsic / @module declarations
+    let reg_mod = Vec.with_capacity(128)
+    let reg_fn = Vec.with_capacity(128)
+    let reg_kind = Vec.with_capacity(128)
+    let reg_sym = Vec.with_capacity(128)
+    let reg_arity = Vec.with_capacity(128)
+    let reg_imm = Vec.with_capacity(128)
+    collect_attr_decls(src, tk, ts, te, sm_starts, sm_ends, sm_mods, reg_mod, reg_fn, reg_kind, reg_sym, reg_arity, reg_imm)
+
+    // 2. Run Multi-Pass Frontend Checks (Syntax, Types, Generics, Dependent Refinements)
+    let ty_names = Vec.with_capacity(64)
+    let ty_bases = Vec.with_capacity(64)
+    let ty_gp_s = Vec.with_capacity(64)
+    let ty_gp_c = Vec.with_capacity(64)
+    let ty_pred_s = Vec.with_capacity(64)
+    let ty_pred_e = Vec.with_capacity(64)
+    let gp_name = Vec.with_capacity(128)
+    let gp_is_val = Vec.with_capacity(128)
+    let gp_vtype = Vec.with_capacity(128)
+
+    let fn_names = Vec.with_capacity(256)
+    let fn_gp_s = Vec.with_capacity(256)
+    let fn_gp_c = Vec.with_capacity(256)
+    let fn_p_s = Vec.with_capacity(256)
+    let fn_p_c = Vec.with_capacity(256)
+    let fp_names = Vec.with_capacity(1024)
+    let fp_types = Vec.with_capacity(1024)
+    let fn_ret_types = Vec.with_capacity(256)
+    let fn_req_s = Vec.with_capacity(256)
+    let fn_req_e = Vec.with_capacity(256)
+    let fn_body_tok = Vec.with_capacity(256)
+    let fn_is_attr = Vec.with_capacity(256)
+
+    let ferrs = run_frontend_checks(
+        src, tk, ts, te,
+        sm_paths, sm_starts, sm_ends,
+        ty_names, ty_bases, ty_gp_s, ty_gp_c, ty_pred_s, ty_pred_e,
+        gp_name, gp_is_val, gp_vtype,
+        fn_names, fn_gp_s, fn_gp_c, fn_p_s, fn_p_c,
+        fp_names, fp_types, fn_ret_types, fn_req_s, fn_req_e,
+        fn_body_tok, fn_is_attr
+    )
+    if ferrs > 0 { return "" }
+
+    // 3. Monomorphization queue & codegen context (stored in st[11])
+    let mono_fn_idx = Vec.with_capacity(64)
+    let mono_mangled = Vec.with_capacity(64)
+    let mono_vs = Vec.with_capacity(64)
+    let mono_vc = Vec.with_capacity(64)
+    let mono_vnames = Vec.with_capacity(128)
+    let mono_vvals = Vec.with_capacity(128)
+    let cur_mv_n = Vec.with_capacity(8)
+    let cur_mv_v = Vec.with_capacity(8)
+
+    let ctx = Vec.with_capacity(24)
+    ctx.push(reg_mod)      // 0
+    ctx.push(reg_fn)       // 1
+    ctx.push(reg_kind)     // 2
+    ctx.push(reg_sym)      // 3
+    ctx.push(reg_imm)      // 4
+    ctx.push(alias_k)      // 5
+    ctx.push(alias_v)      // 6
+    ctx.push(fn_names)     // 7
+    ctx.push(fn_gp_s)      // 8
+    ctx.push(fn_gp_c)      // 9
+    ctx.push(gp_name)      // 10
+    ctx.push(gp_is_val)    // 11
+    ctx.push(mono_fn_idx)  // 12
+    ctx.push(mono_mangled) // 13
+    ctx.push(mono_vs)      // 14
+    ctx.push(mono_vc)      // 15
+    ctx.push(mono_vnames)  // 16
+    ctx.push(mono_vvals)   // 17
+    ctx.push(cur_mv_n)     // 18
+    ctx.push(cur_mv_v)     // 19
 
     let st = Vec.with_capacity(16)
     var i: i64 = 0
     while i < 16 { st.push(0); i += 1 }
+    st[11] = ctx
 
     let vs = Vec.with_capacity(256)
     let ve = Vec.with_capacity(256)
@@ -56,7 +158,30 @@ pub fn compile_to_llvm_target(src0: str, target_arch: i64) -> str {
     let fn_out = StrBuf.new()
     let str_out = StrBuf.new()
 
+    // 4. Emit all concrete (non-generic, non-extern) functions
+    var pending_extern: i64 = 0
     while tk[st[0]] != 0 {
+        if tk[st[0]] == 45 {
+            // Skip `@attr(...)`
+            st[0] = st[0] + 1
+            if tk[st[0]] == 3 {
+                let an = tok_str(src, ts, te, st[0])
+                if str.eq(an, "extern") == 1 || str.eq(an, "intrinsic") == 1 {
+                    pending_extern = 1
+                }
+                st[0] = st[0] + 1
+            }
+            if tk[st[0]] == 30 {
+                var pd: i64 = 1
+                st[0] = st[0] + 1
+                while tk[st[0]] != 0 && pd > 0 {
+                    if tk[st[0]] == 30 { pd += 1 }
+                    if tk[st[0]] == 31 { pd -= 1 }
+                    st[0] = st[0] + 1
+                }
+            }
+            continue
+        }
         if tk[st[0]] == 3 && str.eq(tok_str(src, ts, te, st[0]), "use") == 1 {
             st[0] = st[0] + 1
             while tk[st[0]] != 0 {
@@ -71,12 +196,17 @@ pub fn compile_to_llvm_target(src0: str, target_arch: i64) -> str {
                 }
                 if tk[st[0]] == 39 { st[0] = st[0] + 1 } else { break }
             }
+            if tk[st[0]] == 3 && str.eq(tok_str(src, ts, te, st[0]), "as") == 1 {
+                st[0] = st[0] + 1
+                if tk[st[0]] == 3 { st[0] = st[0] + 1 }
+            }
             if tk[st[0]] == 38 { st[0] = st[0] + 1 }
             continue
         }
         if tk[st[0]] == 3 && str.eq(tok_str(src, ts, te, st[0]), "type") == 1 {
             st[0] = st[0] + 1
-            while tk[st[0]] != 0 && tk[st[0]] != 38 && tk[st[0]] != 10 && tk[st[0]] != 11 {
+            while tk[st[0]] != 0 && tk[st[0]] != 38 && tk[st[0]] != 10 && tk[st[0]] != 11 && tk[st[0]] != 45 {
+                if tk[st[0]] == 3 && (str.eq(tok_str(src, ts, te, st[0]), "type") == 1 || str.eq(tok_str(src, ts, te, st[0]), "use") == 1) { break }
                 st[0] = st[0] + 1
             }
             if tk[st[0]] == 38 { st[0] = st[0] + 1 }
@@ -88,6 +218,50 @@ pub fn compile_to_llvm_target(src0: str, target_arch: i64) -> str {
             let fnp = st[0]
             let fname = tok_str(src, ts, te, fnp)
             st[0] = fnp + 1
+
+            // Skip generic function templates here (emitted via monomorphization queue below!)
+            if tk[st[0]] == 72 {
+                var gd: i64 = 1
+                st[0] = st[0] + 1
+                while tk[st[0]] != 0 && gd > 0 {
+                    if tk[st[0]] == 72 { gd += 1 }
+                    if tk[st[0]] == 74 { gd -= 1 }
+                    st[0] = st[0] + 1
+                }
+                while tk[st[0]] != 32 && tk[st[0]] != 38 && tk[st[0]] != 0 { st[0] = st[0] + 1 }
+                if tk[st[0]] == 32 {
+                    var bd: i64 = 1
+                    st[0] = st[0] + 1
+                    while tk[st[0]] != 0 && bd > 0 {
+                        if tk[st[0]] == 32 { bd += 1 }
+                        if tk[st[0]] == 33 { bd -= 1 }
+                        st[0] = st[0] + 1
+                    }
+                } else if tk[st[0]] == 38 {
+                    st[0] = st[0] + 1
+                }
+                pending_extern = 0
+                continue
+            }
+
+            // Skip `@extern` / `@intrinsic` bodyless declarations
+            if pending_extern == 1 {
+                pending_extern = 0
+                while tk[st[0]] != 38 && tk[st[0]] != 32 && tk[st[0]] != 0 { st[0] = st[0] + 1 }
+                if tk[st[0]] == 38 {
+                    st[0] = st[0] + 1
+                } else if tk[st[0]] == 32 {
+                    var bd: i64 = 1
+                    st[0] = st[0] + 1
+                    while tk[st[0]] != 0 && bd > 0 {
+                        if tk[st[0]] == 32 { bd += 1 }
+                        if tk[st[0]] == 33 { bd -= 1 }
+                        st[0] = st[0] + 1
+                    }
+                }
+                continue
+            }
+
             if tk[st[0]] == 30 { st[0] = st[0] + 1 }
             st[1] = 0
             st[2] = 0
@@ -147,8 +321,6 @@ pub fn compile_to_llvm_target(src0: str, target_arch: i64) -> str {
                 st[0] = req_pos
                 let rv = parse_expr(src, tk, ts, te, st, fn_out, str_out, vs, ve, vid, vkind, ss, se, sl, 1)
                 let rc = next_tmp(st)
-                let l_ok = next_lbl(st)
-                let l_trap = next_lbl(st)
                 fn_out.push_str("  %t"); fn_out.push_i64(rc); fn_out.push_str(" = icmp ne i64 %t"); fn_out.push_i64(rv); fn_out.push_str(", 0\n")
                 fn_out.push_str("  call void @llvm.assume(i1 %t"); fn_out.push_i64(rc); fn_out.push_str(")\n")
                 st[0] = body_pos
@@ -158,6 +330,91 @@ pub fn compile_to_llvm_target(src0: str, target_arch: i64) -> str {
             continue
         }
         st[0] = st[0] + 1
+    }
+
+    // 5. Drain Monomorphization Queue — emit specialized concrete LLVM functions!
+    var mi: i64 = 0
+    while mi < mono_fn_idx.len() {
+        let fidx = mono_fn_idx[mi]
+        let mangled = mono_mangled[mi]
+        let btok = fn_body_tok[fidx]
+        if btok >= 0 {
+            let bind_n = Vec.with_capacity(8)
+            let bind_v = Vec.with_capacity(8)
+            var bi: i64 = 0
+            while bi < mono_vc[mi] {
+                bind_n.push(mono_vnames[mono_vs[mi] + bi])
+                bind_v.push(mono_vvals[mono_vs[mi] + bi])
+                bi += 1
+            }
+            ctx[18] = bind_n
+            ctx[19] = bind_v
+
+            let pc = fn_p_c[fidx]
+            let ps = fn_p_s[fidx]
+            st[1] = 0
+            st[2] = 0
+            st[3] = 0
+            st[5] = 0
+            st[8] = pc
+
+            // Bind parameters into vs/ve/vid/vkind using token spans from the original signature
+            // Scan backwards from btok to find parameter token spans
+            var scan_p: i64 = btok - 1
+            while scan_p > 0 && tk[scan_p] != 11 { scan_p -= 1 }
+            // scan_p is at `fn`, scan_p+1 is name
+            st[6] = ts[scan_p + 1]
+            st[7] = te[scan_p + 1]
+            var pp_cur: i64 = scan_p + 2
+            if tk[pp_cur] == 72 {
+                var gd: i64 = 1
+                pp_cur += 1
+                while tk[pp_cur] != 0 && gd > 0 {
+                    if tk[pp_cur] == 72 { gd += 1 }
+                    if tk[pp_cur] == 74 { gd -= 1 }
+                    pp_cur += 1
+                }
+            }
+            if tk[pp_cur] == 30 { pp_cur += 1 }
+            var pi2: i64 = 0
+            while tk[pp_cur] != 31 && tk[pp_cur] != 0 {
+                if tk[pp_cur] == 14 { pp_cur += 1 }
+                let pp = pp_cur
+                pp_cur += 1
+                var pk: i64 = 0
+                if tk[pp_cur] == 37 {
+                    pp_cur += 1
+                    if tk[pp_cur] == 3 && str.eq(tok_str(src, ts, te, pp_cur), "Bytes") == 1 { pk = 2 }
+                    let ptmp = Vec.with_capacity(2)
+                    ptmp.push(pp_cur)
+                    skip_type_full(tk, ptmp)
+                    pp_cur = ptmp[0]
+                }
+                add_var(st, vs, ve, vid, vkind, ts[pp], te[pp], -pi2 - 1, pk)
+                pi2 += 1
+                if tk[pp_cur] == 36 { pp_cur += 1 } else { break }
+            }
+
+            fn_out.push_str("define i64 @kf_fn_"); fn_out.push_str(mangled); fn_out.push_str("(")
+            var pi3: i64 = 0
+            while pi3 < pc {
+                if pi3 > 0 { fn_out.push_str(", ") }
+                fn_out.push_str("i64 %arg"); fn_out.push_i64(pi3)
+                pi3 += 1
+            }
+            fn_out.push_str(") {\nentry:\n")
+            pi3 = 0
+            while pi3 < pc {
+                fn_out.push_str("  %p"); fn_out.push_i64(pi3); fn_out.push_str(" = alloca i64\n")
+                fn_out.push_str("  store i64 %arg"); fn_out.push_i64(pi3); fn_out.push_str(", i64* %p"); fn_out.push_i64(pi3); fn_out.push_str("\n")
+                pi3 += 1
+            }
+            fn_out.push_str("  br label %tco_entry\ntco_entry:\n")
+            st[0] = btok
+            parse_block(src, tk, ts, te, st, fn_out, str_out, vs, ve, vid, vkind, ss, se, sl, brk, cont, 1)
+            fn_out.push_str("}\n\n")
+        }
+        mi += 1
     }
 
     let full = StrBuf.new()
@@ -252,6 +509,16 @@ pub fn compile_to_llvm_target(src0: str, target_arch: i64) -> str {
     full.to_str()
 }
 
+pub fn compile_to_llvm_target(src0: str, target_arch: i64) -> str {
+    let sm_paths = Vec.with_capacity(4)
+    let sm_mods = Vec.with_capacity(4)
+    let sm_starts = Vec.with_capacity(4)
+    let sm_ends = Vec.with_capacity(4)
+    let alias_k = Vec.with_capacity(4)
+    let alias_v = Vec.with_capacity(4)
+    compile_unit_to_llvm(src0, target_arch, sm_paths, sm_mods, sm_starts, sm_ends, alias_k, alias_v)
+}
+
 pub fn compile_to_llvm(src: str) -> str {
     compile_to_llvm_target(src, 0)
 }
@@ -259,12 +526,28 @@ pub fn compile_to_llvm(src: str) -> str {
 pub fn main() -> i64 {
     let argc = args.count()
     if argc < 1 {
-        println_str("kampfer 0.4.1 (zero-C unified LLVM IR: x86-64/arm64/wasm32)")
+        println_str("kampfer 0.5.0 (zero-C self-hosted LLVM IR: generics, dependent types, @extern/@intrinsic)")
         return 0
     }
     let cmd = args.get(0)
     if str.eq(cmd, "--version") == 1 || str.eq(cmd, "version") == 1 {
-        println_str("kampfer 0.4.1 (zero-C multi-module LLVM IR: x86-64/arm64/wasm32, stage-verified)")
+        println_str("kampfer 0.5.0 (zero-C multi-module LLVM IR: generics, dependent types, x86-64/arm64/wasm32)")
+        return 0
+    }
+    if str.eq(cmd, "check") == 1 && argc >= 2 {
+        let in_path = args.get(1)
+        let sm_paths = Vec.with_capacity(32)
+        let sm_mods = Vec.with_capacity(32)
+        let sm_starts = Vec.with_capacity(32)
+        let sm_ends = Vec.with_capacity(32)
+        let alias_k = Vec.with_capacity(16)
+        let alias_v = Vec.with_capacity(16)
+        let lerr = Vec.with_capacity(2)
+        lerr.push(0)
+        let src = load_program_with_map(in_path, sm_paths, sm_mods, sm_starts, sm_ends, alias_k, alias_v, lerr)
+        if lerr[0] > 0 { return 1 }
+        let ir = compile_unit_to_llvm(src, 0, sm_paths, sm_mods, sm_starts, sm_ends, alias_k, alias_v)
+        if str.len(ir) == 0 { return 1 }
         return 0
     }
     if str.eq(cmd, "emit-llvm") == 1 && argc >= 2 {
@@ -286,8 +569,17 @@ pub fn main() -> i64 {
             if str.eq(tv, "aarch64-unknown-linux-gnu") == 1 || str.eq(tv, "aarch64") == 1 { ta = 2 }
             if str.eq(tv, "wasm32") == 1 || str.eq(tv, "wasm32-unknown-unknown") == 1 { ta = 3 }
         }
-        let src = load_program_source(in_path)
-        let ir = compile_to_llvm_target(src, ta)
+        let sm_paths = Vec.with_capacity(32)
+        let sm_mods = Vec.with_capacity(32)
+        let sm_starts = Vec.with_capacity(32)
+        let sm_ends = Vec.with_capacity(32)
+        let alias_k = Vec.with_capacity(16)
+        let alias_v = Vec.with_capacity(16)
+        let lerr = Vec.with_capacity(2)
+        lerr.push(0)
+        let src = load_program_with_map(in_path, sm_paths, sm_mods, sm_starts, sm_ends, alias_k, alias_v, lerr)
+        if lerr[0] > 0 { return 1 }
+        let ir = compile_unit_to_llvm(src, ta, sm_paths, sm_mods, sm_starts, sm_ends, alias_k, alias_v)
         if str.len(ir) == 0 { return 1 }
         fs.write_file(out_path, ir)
         return 0
@@ -305,8 +597,17 @@ pub fn main() -> i64 {
             if str.eq(tv, "aarch64-unknown-linux-gnu") == 1 || str.eq(tv, "aarch64") == 1 { ta = 2 }
             if str.eq(tv, "wasm32") == 1 || str.eq(tv, "wasm32-unknown-unknown") == 1 { ta = 3 }
         }
-        let src = load_program_source(in_path)
-        let ir = compile_to_llvm_target(src, ta)
+        let sm_paths = Vec.with_capacity(32)
+        let sm_mods = Vec.with_capacity(32)
+        let sm_starts = Vec.with_capacity(32)
+        let sm_ends = Vec.with_capacity(32)
+        let alias_k = Vec.with_capacity(16)
+        let alias_v = Vec.with_capacity(16)
+        let lerr = Vec.with_capacity(2)
+        lerr.push(0)
+        let src = load_program_with_map(in_path, sm_paths, sm_mods, sm_starts, sm_ends, alias_k, alias_v, lerr)
+        if lerr[0] > 0 { return 1 }
+        let ir = compile_unit_to_llvm(src, ta, sm_paths, sm_mods, sm_starts, sm_ends, alias_k, alias_v)
         if str.len(ir) == 0 { return 1 }
         let tmp_ll = str.concat(out_path, ".tmp.ll")
         fs.write_file(tmp_ll, ir)
@@ -321,6 +622,6 @@ pub fn main() -> i64 {
         if rc != 0 { return 1 }
         return 0
     }
-    println_str("usage: kampfer [emit-llvm|build|--version] <file.kf> [-o <out>]")
+    println_str("usage: kampfer [check|emit-llvm|build|--version] <file.kf> [-o <out>]")
     1
 }

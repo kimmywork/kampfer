@@ -1,0 +1,365 @@
+// =========================================================================
+// Kampfer 0.5.0 Generics, Monomorphization & Dependent Type Engine
+// (compiler/types.kf)
+//
+// Compile-time support for:
+//  - Refinement type aliases: `type Pos = i64 where self > 0;`
+//  - Chained refinements:     `type SmallPos = Pos where self < 100;`
+//  - Generic & dependent types: `type SizedVec<T, n: Pos> = Vec;`
+//  - Generic functions:       `pub fn scale<T, n: Pos>(x: T) -> T { x * n }`
+//  - Full compile-time constant expression & predicate evaluator
+//  - Monomorphization queue for concrete generic function instantiations
+// =========================================================================
+
+pub fn is_builtin_type(name: str) -> i64 {
+    if str.eq(name, "i64") == 1 || str.eq(name, "i32") == 1 || str.eq(name, "i16") == 1 || str.eq(name, "i8") == 1 ||
+       str.eq(name, "u64") == 1 || str.eq(name, "u32") == 1 || str.eq(name, "u16") == 1 || str.eq(name, "u8") == 1 ||
+       str.eq(name, "f64") == 1 || str.eq(name, "f32") == 1 || str.eq(name, "bool") == 1 || str.eq(name, "str") == 1 ||
+       str.eq(name, "void") == 1 || str.eq(name, "usize") == 1 || str.eq(name, "isize") == 1 ||
+       str.eq(name, "Vec") == 1 || str.eq(name, "Bytes") == 1 || str.eq(name, "StrBuf") == 1 ||
+       str.eq(name, "HashMap") == 1 || str.eq(name, "BinaryHeap") == 1 || str.eq(name, "AtomicI64") == 1 ||
+       str.eq(name, "Exist") == 1 || str.eq(name, "Option") == 1 || str.eq(name, "Result") == 1 {
+        return 1
+    }
+    0
+}
+
+pub fn find_type_idx(ty_names: Vec, name: str) -> i64 {
+    let n = ty_names.len()
+    var i: i64 = 0
+    while i < n {
+        if str.eq(ty_names[i], name) == 1 { return i }
+        i += 1
+    }
+    -1
+}
+
+pub fn find_fn_idx(fn_names: Vec, name: str) -> i64 {
+    let n = fn_names.len()
+    var i: i64 = 0
+    while i < n {
+        if str.eq(fn_names[i], name) == 1 { return i }
+        i += 1
+    }
+    -1
+}
+
+pub fn list_has_str(v: Vec, s: str) -> i64 {
+    let n = v.len()
+    var i: i64 = 0
+    while i < n {
+        if str.eq(v[i], s) == 1 { return 1 }
+        i += 1
+    }
+    0
+}
+
+pub fn ct_parse_int(src: str, s: i64, e: i64) -> i64 {
+    var v: i64 = 0
+    var i: i64 = s
+    while i < e {
+        let c = str.byte_at(src, i)
+        if c >= 48 && c <= 57 {
+            v = v * 10 + (c - 48)
+        }
+        i += 1
+    }
+    v
+}
+
+// =========================================================================
+// Compile-Time Constant Expression Evaluator (Recursive Descent)
+// Evaluates expressions over integer literals, `self`, and bound constants.
+// =========================================================================
+
+pub fn ct_prec(k: i64) -> i64 {
+    if k == 77 { return 1 }
+    if k == 76 { return 2 }
+    if k == 56 { return 3 }
+    if k == 57 { return 4 }
+    if k == 55 { return 5 }
+    if k == 70 || k == 71 { return 6 }
+    if k == 72 || k == 73 || k == 74 || k == 75 { return 7 }
+    if k == 58 || k == 59 { return 8 }
+    if k == 50 || k == 51 { return 9 }
+    if k == 52 || k == 53 || k == 54 { return 10 }
+    0
+}
+
+pub fn eval_ct_primary(
+    src: str, tk: Vec, ts: Vec, te: Vec,
+    pbox: Vec, end_tok: i64,
+    self_has: i64, self_val: i64,
+    env_n: Vec, env_v: Vec, env_k: Vec, env_cnt: i64,
+    ok_box: Vec
+) -> i64 {
+    let p = pbox[0]
+    if p >= end_tok || tk[p] == 0 {
+        ok_box[0] = 0
+        return 0
+    }
+    let k = tk[p]
+    if k == 1 {
+        pbox[0] = p + 1
+        return ct_parse_int(src, ts[p], te[p])
+    }
+    if k == 24 {
+        pbox[0] = p + 1
+        return 1
+    }
+    if k == 25 {
+        pbox[0] = p + 1
+        return 0
+    }
+    if k == 51 {
+        pbox[0] = p + 1
+        let v = eval_ct_primary(src, tk, ts, te, pbox, end_tok, self_has, self_val, env_n, env_v, env_k, env_cnt, ok_box)
+        return 0 - v
+    }
+    if k == 60 {
+        pbox[0] = p + 1
+        let v = eval_ct_primary(src, tk, ts, te, pbox, end_tok, self_has, self_val, env_n, env_v, env_k, env_cnt, ok_box)
+        if v == 0 { return 1 }
+        return 0
+    }
+    if k == 30 {
+        pbox[0] = p + 1
+        let v = eval_ct_expr(src, tk, ts, te, pbox, end_tok, 1, self_has, self_val, env_n, env_v, env_k, env_cnt, ok_box)
+        if pbox[0] < end_tok && tk[pbox[0]] == 31 { pbox[0] = pbox[0] + 1 }
+        return v
+    }
+    if k == 3 {
+        let nm = str.slice(src, ts[p], te[p])
+        pbox[0] = p + 1
+        if self_has == 1 && str.eq(nm, "self") == 1 {
+            return self_val
+        }
+        // Search lexical env from innermost to outermost
+        var i: i64 = env_cnt - 1
+        while i >= 0 {
+            if str.eq(env_n[i], nm) == 1 {
+                if env_k[i] == 1 {
+                    return env_v[i]
+                }
+                ok_box[0] = 0
+                return 0
+            }
+            i -= 1
+        }
+        ok_box[0] = 0
+        return 0
+    }
+    ok_box[0] = 0
+    0
+}
+
+pub fn eval_ct_expr(
+    src: str, tk: Vec, ts: Vec, te: Vec,
+    pbox: Vec, end_tok: i64, min_prec: i64,
+    self_has: i64, self_val: i64,
+    env_n: Vec, env_v: Vec, env_k: Vec, env_cnt: i64,
+    ok_box: Vec
+) -> i64 {
+    var lhs: i64 = eval_ct_primary(src, tk, ts, te, pbox, end_tok, self_has, self_val, env_n, env_v, env_k, env_cnt, ok_box)
+    while pbox[0] < end_tok && tk[pbox[0]] != 0 {
+        let op = tk[pbox[0]]
+        let pr = ct_prec(op)
+        if pr < min_prec { break }
+        pbox[0] = pbox[0] + 1
+        let rhs = eval_ct_expr(src, tk, ts, te, pbox, end_tok, pr + 1, self_has, self_val, env_n, env_v, env_k, env_cnt, ok_box)
+        if ok_box[0] == 0 { return 0 }
+        if op == 50 { lhs = lhs + rhs }
+        else if op == 51 { lhs = lhs - rhs }
+        else if op == 52 { lhs = lhs * rhs }
+        else if op == 53 {
+            if rhs == 0 { ok_box[0] = 0; return 0 }
+            lhs = lhs / rhs
+        }
+        else if op == 54 {
+            if rhs == 0 { ok_box[0] = 0; return 0 }
+            lhs = lhs % rhs
+        }
+        else if op == 55 { lhs = lhs & rhs }
+        else if op == 56 { lhs = lhs | rhs }
+        else if op == 57 { lhs = lhs ^ rhs }
+        else if op == 58 { lhs = lhs << rhs }
+        else if op == 59 { lhs = lhs >> rhs }
+        else if op == 70 { if lhs == rhs { lhs = 1 } else { lhs = 0 } }
+        else if op == 71 { if lhs != rhs { lhs = 1 } else { lhs = 0 } }
+        else if op == 72 { if lhs < rhs { lhs = 1 } else { lhs = 0 } }
+        else if op == 73 { if lhs <= rhs { lhs = 1 } else { lhs = 0 } }
+        else if op == 74 { if lhs > rhs { lhs = 1 } else { lhs = 0 } }
+        else if op == 75 { if lhs >= rhs { lhs = 1 } else { lhs = 0 } }
+        else if op == 76 { if lhs != 0 && rhs != 0 { lhs = 1 } else { lhs = 0 } }
+        else if op == 77 { if lhs != 0 || rhs != 0 { lhs = 1 } else { lhs = 0 } }
+    }
+    lhs
+}
+
+pub fn eval_const_slice(
+    src: str, tk: Vec, ts: Vec, te: Vec,
+    start_tok: i64, end_tok: i64,
+    self_has: i64, self_val: i64,
+    env_n: Vec, env_v: Vec, env_k: Vec, env_cnt: i64,
+    ok_box: Vec
+) -> i64 {
+    ok_box[0] = 1
+    let pbox = Vec.with_capacity(2)
+    pbox.push(start_tok)
+    let res = eval_ct_expr(src, tk, ts, te, pbox, end_tok, 1, self_has, self_val, env_n, env_v, env_k, env_cnt, ok_box)
+    if pbox[0] != end_tok {
+        ok_box[0] = 0
+        return 0
+    }
+    res
+}
+
+pub fn slice_tokens_text(src: str, ts: Vec, te: Vec, s_tok: i64, e_tok: i64) -> str {
+    if s_tok < 0 || e_tok <= s_tok { return "" }
+    str.slice(src, ts[s_tok], te[e_tok - 1])
+}
+
+// =========================================================================
+// Refinement Type Checker (walks inheritance chain: SmallPos -> Pos -> i64)
+// Returns 1 if value satisfies all `where` predicates, 0 if violated.
+// =========================================================================
+
+pub fn check_refinement_chain(
+    tname: str,
+    val: i64,
+    src: str, tk: Vec, ts: Vec, te: Vec,
+    ty_names: Vec, ty_bases: Vec, ty_pred_s: Vec, ty_pred_e: Vec,
+    fail_info: Vec
+) -> i64 {
+    var cur: str = tname
+    var depth: i64 = 0
+    let empty_v = Vec.with_capacity(1)
+    let ok_box = Vec.with_capacity(2)
+    ok_box.push(1)
+    while depth < 16 {
+        let idx = find_type_idx(ty_names, cur)
+        if idx < 0 { return 1 }
+        let ps = ty_pred_s[idx]
+        let pe = ty_pred_e[idx]
+        if ps >= 0 && pe > ps {
+            let sat = eval_const_slice(src, tk, ts, te, ps, pe, 1, val, empty_v, empty_v, empty_v, 0, ok_box)
+            if ok_box[0] == 1 && sat == 0 {
+                fail_info[0] = cur
+                fail_info[1] = slice_tokens_text(src, ts, te, ps, pe)
+                return 0
+            }
+        }
+        cur = ty_bases[idx]
+        depth += 1
+    }
+    1
+}
+
+// =========================================================================
+// Parse `<T, n: Pos>` Generic Parameter List on `type` or `fn`
+// Appends to `gp_name`, `gp_is_val`, `gp_vtype`; returns count added.
+// =========================================================================
+
+pub fn parse_generic_param_list(
+    src: str, tk: Vec, ts: Vec, te: Vec,
+    pbox: Vec,
+    gp_name: Vec, gp_is_val: Vec, gp_vtype: Vec
+) -> i64 {
+    if tk[pbox[0]] != 72 { return 0 }
+    pbox[0] = pbox[0] + 1
+    var cnt: i64 = 0
+    while tk[pbox[0]] != 74 && tk[pbox[0]] != 0 {
+        if tk[pbox[0]] == 3 {
+            let pname = str.slice(src, ts[pbox[0]], te[pbox[0]])
+            pbox[0] = pbox[0] + 1
+            if tk[pbox[0]] == 37 {
+                // Value parameter: `n: Pos` or `N: i64`
+                pbox[0] = pbox[0] + 1
+                var vt: str = "i64"
+                if tk[pbox[0]] == 3 {
+                    vt = str.slice(src, ts[pbox[0]], te[pbox[0]])
+                    pbox[0] = pbox[0] + 1
+                }
+                gp_name.push(pname)
+                gp_is_val.push(1)
+                gp_vtype.push(vt)
+                cnt += 1
+            } else {
+                // Type parameter: `T`
+                gp_name.push(pname)
+                gp_is_val.push(0)
+                gp_vtype.push("")
+                cnt += 1
+            }
+        } else {
+            pbox[0] = pbox[0] + 1
+        }
+        if tk[pbox[0]] == 36 {
+            pbox[0] = pbox[0] + 1
+        } else {
+            break
+        }
+    }
+    if tk[pbox[0]] == 74 { pbox[0] = pbox[0] + 1 }
+    cnt
+}
+
+// Skip a type expression including nested `<...>` and `[...]`
+pub fn skip_type_full(tk: Vec, pbox: Vec) -> i64 {
+    if tk[pbox[0]] == 55 { pbox[0] = pbox[0] + 1 }
+    if tk[pbox[0]] == 14 { pbox[0] = pbox[0] + 1 }
+    if tk[pbox[0]] == 3 { pbox[0] = pbox[0] + 1 }
+    if tk[pbox[0]] == 72 {
+        var d: i64 = 1
+        pbox[0] = pbox[0] + 1
+        while tk[pbox[0]] != 0 && d > 0 {
+            if tk[pbox[0]] == 72 { d += 1 }
+            if tk[pbox[0]] == 74 { d -= 1 }
+            pbox[0] = pbox[0] + 1
+        }
+    }
+    if tk[pbox[0]] == 34 {
+        pbox[0] = pbox[0] + 1
+        while tk[pbox[0]] != 35 && tk[pbox[0]] != 0 { pbox[0] = pbox[0] + 1 }
+        if tk[pbox[0]] == 35 { pbox[0] = pbox[0] + 1 }
+    }
+    0
+}
+
+// =========================================================================
+// Monomorphization Queue Helpers
+// =========================================================================
+
+pub fn mono_find(mono_mangled: Vec, mangled: str) -> i64 {
+    let n = mono_mangled.len()
+    var i: i64 = 0
+    while i < n {
+        if str.eq(mono_mangled[i], mangled) == 1 { return i }
+        i += 1
+    }
+    -1
+}
+
+pub fn mono_register(
+    mono_fn_idx: Vec, mono_mangled: Vec,
+    mono_vs: Vec, mono_vc: Vec,
+    mono_vnames: Vec, mono_vvals: Vec,
+    fidx: i64, mangled: str,
+    bind_names: Vec, bind_vals: Vec
+) -> i64 {
+    let ex = mono_find(mono_mangled, mangled)
+    if ex >= 0 { return ex }
+    let vs_start = mono_vnames.len()
+    let bn = bind_names.len()
+    var i: i64 = 0
+    while i < bn {
+        mono_vnames.push(bind_names[i])
+        mono_vvals.push(bind_vals[i])
+        i += 1
+    }
+    mono_fn_idx.push(fidx)
+    mono_mangled.push(mangled)
+    mono_vs.push(vs_start)
+    mono_vc.push(bn)
+    mono_mangled.len() - 1
+}

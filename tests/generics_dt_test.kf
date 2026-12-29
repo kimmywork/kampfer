@@ -1,0 +1,44 @@
+// =========================================================================
+// Kampfer 0.5.0 Generics, Monomorphization & Dependent Types Test Suite
+// =========================================================================
+
+type Pos = i64 where self > 0;
+type SmallPos = Pos where self < 100;
+type Even = i64 where self % 2 == 0;
+type SizedVec<T, n: Pos> = Vec;
+
+pub fn identity<T>(x: T) -> T {
+    x
+}
+
+pub fn scale<T, n: Pos>(x: T) -> T {
+    x * n
+}
+
+pub fn add_pos(a: Pos, b: SmallPos) -> Pos {
+    a + b
+}
+
+pub fn safe_div(a: i64, b: i64) -> i64 requires b != 0 {
+    a / b
+}
+
+pub fn main() -> i64 {
+    let p: Pos = 5
+    let sp: SmallPos = 42
+    let ev: Even = 16
+    let v: SizedVec<i64, 4> = Vec.with_capacity(4)
+    v.push(identity<i64>(10))
+    v.push(scale<i64, 4>(7))
+    v.push(scale<i64, 3>(9))
+    v.push(add_pos(p, sp))
+
+    let s = v[0] + v[1] + v[2] + v[3] + safe_div(100, 5) + ev
+    // 10 + 28 + 27 + 47 + 20 + 16 = 148
+    if s != 148 {
+        println_str("FAIL")
+        return 1
+    }
+    println_str("GENERICS_DT_ALL_PASS")
+    0
+}

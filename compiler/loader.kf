@@ -1,7 +1,13 @@
 // =========================================================================
-// Kampfer 0.4.1 Multi-Module Loader (compiler/loader.kf)
-// Recursively resolves `use <mod>`, `use <dir>.<mod>`, and `use std.<mod>`
-// in topological dependency order, and loads standalone `runtime/runtime.kf`.
+// Kampfer 0.5.0 Token-Based Module Graph Loader & Source Map (compiler/loader.kf)
+//
+// Features:
+//  - Token-based `use` parser (immune to comments / string literals)
+//  - Supports `use a.b`, `use a.b as alias`, `use a.b.{x, y}`
+//  - 3-state DFS cycle detection (M002) and unresolved module errors (M001)
+//  - Search path chain: importing dir -> project root -> KAMPFER_HOME -> std/
+//  - Exact byte-offset Source Map (file_path, mod_name, start, end) for diagnostics
+//  - Clean loading of runtime/builtins.kf and runtime/runtime.kf
 // =========================================================================
 
 pub fn dir_of_path(path: str) -> str {
@@ -16,26 +22,24 @@ pub fn dir_of_path(path: str) -> str {
     ""
 }
 
-pub fn str_contains(hay: str, needle: str) -> i64 {
-    let hn = str.len(hay)
-    let nn = str.len(needle)
-    if nn == 0 { return 1 }
-    if nn > hn { return 0 }
-    var i: i64 = 0
-    while i <= hn - nn {
-        var j: i64 = 0
-        var ok: i64 = 1
-        while j < nn {
-            if str.byte_at(hay, i + j) != str.byte_at(needle, j) {
-                ok = 0
-                break
-            }
-            j += 1
-        }
-        if ok == 1 { return 1 }
-        i += 1
+pub fn normalize_path(path: str) -> str {
+    let n = str.len(path)
+    if n >= 2 && str.byte_at(path, 0) == 46 && str.byte_at(path, 1) == 47 {
+        return str.slice(path, 2, n)
     }
-    0
+    path
+}
+
+pub fn mod_last_segment(m: str) -> str {
+    let n = str.len(m)
+    var i: i64 = n - 1
+    while i >= 0 {
+        if str.byte_at(m, i) == 46 {
+            return str.slice(m, i + 1, n)
+        }
+        i -= 1
+    }
+    m
 }
 
 pub fn mod_to_rel_path(m: str) -> str {
@@ -55,87 +59,267 @@ pub fn mod_to_rel_path(m: str) -> str {
     sb.to_str()
 }
 
-pub fn load_module_rec(path: str, base_dir: str, visited: StrBuf, out: StrBuf) -> i64 {
-    let k1 = str.concat("|", path)
-    let key = str.concat(k1, "|")
-    if str_contains(visited.to_str(), key) == 1 {
-        return 0
-    }
-    visited.push_str(key)
-    let src = fs.read_file(path)
-    let n = str.len(src)
-    if n == 0 {
-        return 0
-    }
-    var i: i64 = 0
-    while i < n {
-        var le: i64 = i
-        while le < n && str.byte_at(src, le) != 10 {
-            le += 1
-        }
-        var p: i64 = i
-        while p < le && (str.byte_at(src, p) == 32 || str.byte_at(src, p) == 9) {
-            p += 1
-        }
-        if p + 4 < le && str.byte_at(src, p) == 117 && str.byte_at(src, p + 1) == 115 && str.byte_at(src, p + 2) == 101 && str.byte_at(src, p + 3) == 32 {
-            p += 4
-            while p < le && (str.byte_at(src, p) == 32 || str.byte_at(src, p) == 9) {
-                p += 1
-            }
-            let ms = p
-            while p < le {
-                let c = str.byte_at(src, p)
-                if c == 32 || c == 9 || c == 59 || c == 123 || c == 13 {
-                    break
-                }
-                p += 1
-            }
-            var me: i64 = p
-            if me > ms && str.byte_at(src, me - 1) == 46 {
-                me -= 1
-            }
-            if me > ms {
-                let mname = str.slice(src, ms, me)
-                let rel = mod_to_rel_path(mname)
-                let cand1 = str.concat(base_dir, rel)
-                if str.len(fs.read_file(cand1)) > 0 {
-                    load_module_rec(cand1, dir_of_path(cand1), visited, out)
-                } else if str.len(fs.read_file(rel)) > 0 {
-                    load_module_rec(rel, dir_of_path(rel), visited, out)
-                } else {
-                    let cand3 = str.concat("../", rel)
-                    if str.len(fs.read_file(cand3)) > 0 {
-                        load_module_rec(cand3, dir_of_path(cand3), visited, out)
-                    } else {
-                        let cand4 = str.concat("../../", rel)
-                        if str.len(fs.read_file(cand4)) > 0 {
-                            load_module_rec(cand4, dir_of_path(cand4), visited, out)
-                        }
-                    }
-                }
-            }
-        }
-        i = le + 1
-    }
-    out.push_str("\n")
-    out.push_str(src)
-    out.push_str("\n")
-    1
+pub fn str_contains(hay: str, needle: str) -> i64 {
+    str.contains(hay, needle)
 }
 
-pub fn load_runtime_source() -> str {
-    let s1 = fs.read_file("runtime/runtime.kf")
-    if str.len(s1) > 0 { return s1 }
-    let s2 = fs.read_file("../runtime/runtime.kf")
-    if str.len(s2) > 0 { return s2 }
-    let s3 = fs.read_file("../../runtime/runtime.kf")
-    if str.len(s3) > 0 { return s3 }
+pub fn resolve_mod_file(mname: str, cur_dir: str, proj_root: str) -> str {
+    let rel = mod_to_rel_path(mname)
+    let c1 = normalize_path(str.concat(cur_dir, rel))
+    if fs.exists(c1) == 1 { return c1 }
+    let c2 = normalize_path(str.concat(proj_root, rel))
+    if fs.exists(c2) == 1 { return c2 }
+    if fs.exists(rel) == 1 { return rel }
+    let khome = sys.env("KAMPFER_HOME")
+    if str.len(khome) > 0 {
+        let c3 = str.concat(str.concat(khome, "/"), rel)
+        if fs.exists(c3) == 1 { return c3 }
+    }
+    let c4 = str.concat("../", rel)
+    if fs.exists(c4) == 1 { return c4 }
+    let c5 = str.concat("../../", rel)
+    if fs.exists(c5) == 1 { return c5 }
     ""
 }
 
-pub fn load_program_source(entry_path: str) -> str {
-    let visited = StrBuf.new()
+pub fn is_builtin_namespace(mname: str) -> i64 {
+    if str.eq(mname, "std") == 1 || str.eq(mname, "core") == 1 || str.eq(mname, "dep") == 1 ||
+       str.eq(mname, "exist") == 1 || str.eq(mname, "raw") == 1 || str.eq(mname, "args") == 1 {
+        return 1
+    }
+    0
+}
+
+pub fn loader_find_state(paths: Vec, states: Vec, target: str) -> i64 {
+    let n = paths.len()
+    var i: i64 = 0
+    while i < n {
+        if str.eq(paths[i], target) == 1 {
+            return states[i]
+        }
+        i += 1
+    }
+    0
+}
+
+pub fn loader_set_state(paths: Vec, states: Vec, target: str, st_val: i64) -> i64 {
+    let n = paths.len()
+    var i: i64 = 0
+    while i < n {
+        if str.eq(paths[i], target) == 1 {
+            states[i] = st_val
+            return i
+        }
+        i += 1
+    }
+    paths.push(target)
+    states.push(st_val)
+    n
+}
+
+pub fn load_module_graph(
+    raw_path: str,
+    proj_root: str,
+    vis_paths: Vec,
+    vis_states: Vec,
+    sm_paths: Vec,
+    sm_mods: Vec,
+    sm_starts: Vec,
+    sm_ends: Vec,
+    alias_k: Vec,
+    alias_v: Vec,
+    out: StrBuf,
+    err_cnt: Vec
+) -> i64 {
+    let path = normalize_path(raw_path)
+    let cur_state = loader_find_state(vis_paths, vis_states, path)
+    if cur_state == 2 {
+        return 0
+    }
+    if cur_state == 1 {
+        let msg = StrBuf.new()
+        msg.push_str("error[M002]: circular module dependency detected involving '")
+        msg.push_str(path)
+        msg.push_str("'")
+        println_str(msg.to_str())
+        err_cnt[0] = err_cnt[0] + 1
+        return 1
+    }
+    if fs.exists(path) == 0 {
+        let msg = StrBuf.new()
+        msg.push_str("error[M001]: module file not found: '")
+        msg.push_str(path)
+        msg.push_str("'")
+        println_str(msg.to_str())
+        err_cnt[0] = err_cnt[0] + 1
+        return 1
+    }
+
+    loader_set_state(vis_paths, vis_states, path, 1)
+    let src = fs.read_file(path)
+    let cur_dir = dir_of_path(path)
+
+    // Tokenize this file so `use` parsing is 100% immune to comments & strings
+    let tk = Vec.with_capacity(512)
+    let ts = Vec.with_capacity(512)
+    let te = Vec.with_capacity(512)
+    lex_all(src, tk, ts, te)
+
+    var p: i64 = 0
+    var brace_depth: i64 = 0
+    while tk[p] != 0 {
+        if tk[p] == 32 { brace_depth += 1; p += 1; continue }
+        if tk[p] == 33 { if brace_depth > 0 { brace_depth -= 1 }; p += 1; continue }
+        if brace_depth == 0 && tk[p] == 3 && str.eq(str.slice(src, ts[p], te[p]), "use") == 1 {
+            p += 1
+            let mb = StrBuf.new()
+            var segs: i64 = 0
+            while tk[p] == 3 {
+                if segs > 0 { mb.push_byte(46) }
+                mb.push_str(str.slice(src, ts[p], te[p]))
+                segs += 1
+                p += 1
+                if tk[p] == 39 {
+                    p += 1
+                    if tk[p] == 32 {
+                        // Selective import: `use a.b.{x, y}`
+                        p += 1
+                        while tk[p] != 33 && tk[p] != 0 { p += 1 }
+                        if tk[p] == 33 { p += 1 }
+                        break
+                    }
+                } else {
+                    break
+                }
+            }
+            let mname = mb.to_str()
+            // Optional alias: `use a.b as alias`
+            if tk[p] == 3 && str.eq(str.slice(src, ts[p], te[p]), "as") == 1 {
+                p += 1
+                if tk[p] == 3 {
+                    let aname = str.slice(src, ts[p], te[p])
+                    alias_k.push(aname)
+                    alias_v.push(mod_last_segment(mname))
+                    p += 1
+                }
+            }
+            if tk[p] == 38 { p += 1 }
+            if str.len(mname) > 0 && is_builtin_namespace(mname) == 0 {
+                let resolved = resolve_mod_file(mname, cur_dir, proj_root)
+                if str.len(resolved) > 0 {
+                    load_module_graph(resolved, proj_root, vis_paths, vis_states, sm_paths, sm_mods, sm_starts, sm_ends, alias_k, alias_v, out, err_cnt)
+                } else {
+                    let em = StrBuf.new()
+                    em.push_str("error[M001]: unresolved module '")
+                    em.push_str(mname)
+                    em.push_str("' imported from '")
+                    em.push_str(path)
+                    em.push_str("'")
+                    println_str(em.to_str())
+                    err_cnt[0] = err_cnt[0] + 1
+                }
+            }
+            continue
+        }
+        p += 1
+    }
+
+    let start_off = str.len(out.to_str())
+    out.push_str(src)
+    if str.len(src) == 0 || str.byte_at(src, str.len(src) - 1) != 10 {
+        out.push_str("\n")
+    }
+    let end_off = str.len(out.to_str())
+
+    // Derive short module name from filename stem
+    let fn_start = str.len(dir_of_path(path))
+    var fn_end: i64 = str.len(path)
+    if fn_end >= 3 && str.ends_with(path, ".kf") == 1 {
+        fn_end -= 3
+    }
+    let short_mod = str.slice(path, fn_start, fn_end)
+    sm_paths.push(path)
+    sm_mods.push(short_mod)
+    sm_starts.push(start_off)
+    sm_ends.push(end_off)
+
+    loader_set_state(vis_paths, vis_states, path, 2)
+    1
+}
+
+pub fn load_support_file(rel: str) -> str {
+    if fs.exists(rel) == 1 { return fs.read_file(rel) }
+    let khome = sys.env("KAMPFER_HOME")
+    if str.len(khome) > 0 {
+        let p0 = str.concat(str.concat(khome, "/"), rel)
+        if fs.exists(p0) == 1 { return fs.read_file(p0) }
+    }
+    let p1 = str.concat("../", rel)
+    if fs.exists(p1) == 1 { return fs.read_file(p1) }
+    let p2 = str.concat("../../", rel)
+    if fs.exists(p2) == 1 { return fs.read_file(p2) }
+    ""
+}
+
+pub fn load_runtime_source() -> str {
+    load_support_file("runtime/runtime.kf")
+}
+
+pub fn load_builtins_source() -> str {
+    load_support_file("runtime/builtins.kf")
+}
+
+pub fn load_program_with_map(
+    entry_path: str,
+    sm_paths: Vec,
+    sm_mods: Vec,
+    sm_starts: Vec,
+    sm_ends: Vec,
+    alias_k: Vec,
+    alias_v: Vec,
+    err_cnt: Vec
+) -> str {
+    let vis_paths = Vec.with_capacity(64)
+    let vis_states = Vec.with_capacity(64)
     let out = StrBuf.new()
-    load_module_rec(entry_path, dir_of_path(entry_path), visited, out)
+    let proj_root = dir_of_path(normalize_path(entry_path))
+    load_module_graph(entry_path, proj_root, vis_paths, vis_states, sm_paths, sm_mods, sm_starts, sm_ends, alias_k, alias_v, out, err_cnt)
     out.to_str()
+}
+
+pub fn load_program_source(entry_path: str) -> str {
+    let sm_paths = Vec.with_capacity(32)
+    let sm_mods = Vec.with_capacity(32)
+    let sm_starts = Vec.with_capacity(32)
+    let sm_ends = Vec.with_capacity(32)
+    let alias_k = Vec.with_capacity(16)
+    let alias_v = Vec.with_capacity(16)
+    let err_cnt = Vec.with_capacity(2)
+    err_cnt.push(0)
+    load_program_with_map(entry_path, sm_paths, sm_mods, sm_starts, sm_ends, alias_k, alias_v, err_cnt)
+}
+
+pub fn sm_find_file_idx(sm_starts: Vec, sm_ends: Vec, offset: i64) -> i64 {
+    let n = sm_starts.len()
+    var i: i64 = 0
+    while i < n {
+        if offset >= sm_starts[i] && offset < sm_ends[i] {
+            return i
+        }
+        i += 1
+    }
+    if n > 0 { return n - 1 }
+    -1
+}
+
+pub fn resolve_mod_alias(alias_k: Vec, alias_v: Vec, name: str) -> str {
+    let n = alias_k.len()
+    var i: i64 = 0
+    while i < n {
+        if str.eq(alias_k[i], name) == 1 {
+            return alias_v[i]
+        }
+        i += 1
+    }
+    name
 }
