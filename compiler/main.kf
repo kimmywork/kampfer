@@ -7,7 +7,10 @@ use loader
 use intrinsics
 use types
 use diag
+use ir
+use raw_ir
 use codegen
+use codegen_stmt
 use runtime_core
 use runtime_hw
 
@@ -426,36 +429,19 @@ pub fn compile_unit_to_llvm(
                 let msym2 = mf_lookup(mf_mod, mf_fn, mf_sym, ctx[31], fname)
                 if str.len(msym2) > 0 { emit_sym = msym2 }
             }
-            if str.starts_with(fname, "kf_rt_") == 1 {
-                fn_out.push_str("define internal i64 @"); fn_out.push_str(fname); fn_out.push_str("(")
-            } else {
-                fn_out.push_str("define i64 @kf_fn_"); fn_out.push_str(emit_sym); fn_out.push_str("(")
-            }
-            var pi: i64 = 0
-            while pi < pc {
-                if pi > 0 { fn_out.push_str(", ") }
-                fn_out.push_str("i64 %arg"); fn_out.push_i64(pi)
-                pi += 1
-            }
-            fn_out.push_str(") {\nentry:\n")
-            pi = 0
-            while pi < pc {
-                fn_out.push_str("  %p"); fn_out.push_i64(pi); fn_out.push_str(" = alloca i64\n")
-                fn_out.push_str("  store i64 %arg"); fn_out.push_i64(pi); fn_out.push_str(", i64* %p"); fn_out.push_i64(pi); fn_out.push_str("\n")
-                pi += 1
-            }
-            fn_out.push_str("  br label %tco_entry\ntco_entry:\n")
+            var is_rt_fn: i64 = 0
+            var hdr_sym: str = emit_sym
+            if str.starts_with(fname, "kf_rt_") == 1 { is_rt_fn = 1; hdr_sym = fname }
+            ir_fn_header(fn_out, hdr_sym, is_rt_fn, pc)
             if req_pos >= 0 {
                 let body_pos = st[0]
                 st[0] = req_pos
                 let rv = parse_expr(src, tk, ts, te, st, fn_out, str_out, vs, ve, vid, vkind, ss, se, sl, 1)
-                let rc = next_tmp(st)
-                fn_out.push_str("  %t"); fn_out.push_i64(rc); fn_out.push_str(" = icmp ne i64 %t"); fn_out.push_i64(rv); fn_out.push_str(", 0\n")
-                fn_out.push_str("  call void @llvm.assume(i1 %t"); fn_out.push_i64(rc); fn_out.push_str(")\n")
+                ir_assume_ne_zero(st, fn_out, rv)
                 st[0] = body_pos
             }
             parse_block(src, tk, ts, te, st, fn_out, str_out, vs, ve, vid, vkind, ss, se, sl, brk, cont, 1)
-            fn_out.push_str("}\n\n")
+            ir_fn_end(fn_out)
             continue
         }
         st[0] = st[0] + 1
@@ -524,24 +510,10 @@ pub fn compile_unit_to_llvm(
                 if tk[pp_cur] == 36 { pp_cur += 1 } else { break }
             }
 
-            fn_out.push_str("define i64 @kf_fn_"); fn_out.push_str(mangled); fn_out.push_str("(")
-            var pi3: i64 = 0
-            while pi3 < pc {
-                if pi3 > 0 { fn_out.push_str(", ") }
-                fn_out.push_str("i64 %arg"); fn_out.push_i64(pi3)
-                pi3 += 1
-            }
-            fn_out.push_str(") {\nentry:\n")
-            pi3 = 0
-            while pi3 < pc {
-                fn_out.push_str("  %p"); fn_out.push_i64(pi3); fn_out.push_str(" = alloca i64\n")
-                fn_out.push_str("  store i64 %arg"); fn_out.push_i64(pi3); fn_out.push_str(", i64* %p"); fn_out.push_i64(pi3); fn_out.push_str("\n")
-                pi3 += 1
-            }
-            fn_out.push_str("  br label %tco_entry\ntco_entry:\n")
+            ir_fn_header(fn_out, mangled, 0, pc)
             st[0] = btok
             parse_block(src, tk, ts, te, st, fn_out, str_out, vs, ve, vid, vkind, ss, se, sl, brk, cont, 1)
-            fn_out.push_str("}\n\n")
+            ir_fn_end(fn_out)
         }
         mi += 1
     }
