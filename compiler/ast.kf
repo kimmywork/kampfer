@@ -1,0 +1,431 @@
+// =========================================================================
+// Kampfer 0.6.0-dev Typed AST Layer (compiler/ast.kf)
+//
+// Single-pass recursive-descent AST builder over token arrays (tk, ts, te).
+// Note: Kampfer does not yet implement the `enum` keyword, so AST nodes use
+// an arena-indexed tagged struct layout (`AstPool` + `AST_*` node kinds).
+// =========================================================================
+
+pub fn AST_INT() -> i64 { 1 }
+pub fn AST_STR() -> i64 { 2 }
+pub fn AST_IDENT() -> i64 { 3 }
+pub fn AST_BOOL() -> i64 { 4 }
+pub fn AST_UNOP() -> i64 { 10 }
+pub fn AST_BINOP() -> i64 { 11 }
+pub fn AST_CALL() -> i64 { 12 }
+pub fn AST_METHOD_CALL() -> i64 { 13 }
+pub fn AST_FIELD() -> i64 { 14 }
+pub fn AST_LET() -> i64 { 20 }
+pub fn AST_ASSIGN() -> i64 { 21 }
+pub fn AST_IF() -> i64 { 22 }
+pub fn AST_WHILE() -> i64 { 23 }
+pub fn AST_RET() -> i64 { 24 }
+pub fn AST_BLOCK() -> i64 { 25 }
+pub fn AST_FN() -> i64 { 30 }
+pub fn AST_STRUCT() -> i64 { 31 }
+pub fn AST_IMPL() -> i64 { 32 }
+
+pub struct AstPool {
+    kind: Vec,
+    name: Vec,
+    op: Vec,
+    val: Vec,
+    ty: Vec,
+    off: Vec,
+    lhs: Vec,
+    rhs: Vec,
+    aux: Vec,
+    kid_s: Vec,
+    kid_c: Vec,
+    kids: Vec,
+    mod_name: Vec,
+    is_lin: Vec,
+    req_node: Vec,
+}
+
+impl AstPool {
+    pub fn new() -> AstPool {
+        AstPool {
+            kind: Vec.with_capacity(512),
+            name: Vec.with_capacity(512),
+            op: Vec.with_capacity(512),
+            val: Vec.with_capacity(512),
+            ty: Vec.with_capacity(512),
+            off: Vec.with_capacity(512),
+            lhs: Vec.with_capacity(512),
+            rhs: Vec.with_capacity(512),
+            aux: Vec.with_capacity(512),
+            kid_s: Vec.with_capacity(512),
+            kid_c: Vec.with_capacity(512),
+            kids: Vec.with_capacity(1024),
+            mod_name: Vec.with_capacity(512),
+            is_lin: Vec.with_capacity(512),
+            req_node: Vec.with_capacity(512),
+        }
+    }
+
+    pub fn add_node(&self, k: i64, nm: str, op_s: str, v: i64, t: str, byte_off: i64, l: i64, r: i64, ax: i64) -> i64 {
+        let kd = self.kind
+        let id = kd.len()
+        kd.push(k)
+        let n_v = self.name; n_v.push(nm)
+        let o_v = self.op; o_v.push(op_s)
+        let v_v = self.val; v_v.push(v)
+        let t_v = self.ty; t_v.push(t)
+        let off_v = self.off; off_v.push(byte_off)
+        let l_v = self.lhs; l_v.push(l)
+        let r_v = self.rhs; r_v.push(r)
+        let ax_v = self.aux; ax_v.push(ax)
+        let ks = self.kid_s; ks.push(0)
+        let kc = self.kid_c; kc.push(0)
+        let mn = self.mod_name; mn.push("")
+        let il = self.is_lin; il.push(0)
+        let rn = self.req_node; rn.push(-1)
+        id
+    }
+
+    pub fn set_kids(&self, nid: i64, child_ids: Vec) -> i64 {
+        let karr = self.kids
+        let start = karr.len()
+        var i: i64 = 0
+        while i < child_ids.len() {
+            karr.push(child_ids[i])
+            i += 1
+        }
+        let ks = self.kid_s
+        let kc = self.kid_c
+        ks[nid] = start
+        kc[nid] = child_ids.len()
+        nid
+    }
+
+    pub fn count(&self) -> i64 {
+        let kd = self.kind
+        kd.len()
+    }
+}
+
+pub fn ast_op_text(k: i64) -> str {
+    if k == 50 { return "+" }
+    if k == 51 { return "-" }
+    if k == 52 { return "*" }
+    if k == 53 { return "/" }
+    if k == 54 { return "%" }
+    if k == 55 { return "&" }
+    if k == 56 { return "|" }
+    if k == 57 { return "^" }
+    if k == 58 { return "<<" }
+    if k == 59 { return ">>" }
+    if k == 60 { return "!" }
+    if k == 70 { return "==" }
+    if k == 71 { return "!=" }
+    if k == 72 { return "<" }
+    if k == 73 { return "<=" }
+    if k == 74 { return ">" }
+    if k == 75 { return ">=" }
+    if k == 76 { return "&&" }
+    if k == 77 { return "||" }
+    ""
+}
+
+pub fn ast_prec(k: i64) -> i64 {
+    if k == 77 { return 1 }
+    if k == 76 { return 2 }
+    if k == 70 || k == 71 { return 3 }
+    if k == 72 || k == 73 || k == 74 || k == 75 { return 4 }
+    if k == 56 { return 5 }
+    if k == 57 { return 6 }
+    if k == 55 { return 7 }
+    if k == 58 || k == 59 { return 8 }
+    if k == 50 || k == 51 { return 9 }
+    if k == 52 || k == 53 || k == 54 { return 10 }
+    0
+}
+
+pub fn ast_tok(src: str, ts: Vec, te: Vec, p: i64) -> str {
+    str.slice(src, ts[p], te[p])
+}
+
+pub fn ast_parse_primary(pool: AstPool, src: str, tk: Vec, ts: Vec, te: Vec, pbox: Vec) -> i64 {
+    let p = pbox[0]
+    let k = tk[p]
+    if k == 1 {
+        let tx = ast_tok(src, ts, te, p)
+        pbox[0] = p + 1
+        return pool.add_node(AST_INT(), "", "", str.parse_i64(tx), "i64", ts[p], -1, -1, 0)
+    }
+    if k == 2 {
+        let tx = ast_tok(src, ts, te, p)
+        pbox[0] = p + 1
+        return pool.add_node(AST_STR(), tx, "", 0, "str", ts[p], -1, -1, 0)
+    }
+    if k == 24 {
+        pbox[0] = p + 1
+        return pool.add_node(AST_BOOL(), "true", "", 1, "bool", ts[p], -1, -1, 0)
+    }
+    if k == 25 {
+        pbox[0] = p + 1
+        return pool.add_node(AST_BOOL(), "false", "", 0, "bool", ts[p], -1, -1, 0)
+    }
+    if k == 51 || k == 60 {
+        pbox[0] = p + 1
+        let inner = ast_parse_primary(pool, src, tk, ts, te, pbox)
+        return pool.add_node(AST_UNOP(), "", ast_op_text(k), 0, "i64", ts[p], inner, -1, 0)
+    }
+    if k == 30 {
+        pbox[0] = p + 1
+        let inner = ast_parse_expr(pool, src, tk, ts, te, pbox, 1)
+        if tk[pbox[0]] == 31 { pbox[0] = pbox[0] + 1 }
+        return inner
+    }
+    if k == 3 {
+        let nm = ast_tok(src, ts, te, p)
+        pbox[0] = p + 1
+        var node = pool.add_node(AST_IDENT(), nm, "", 0, "", ts[p], -1, -1, 0)
+        // Postfix: .field / .method(...) / (...)
+        while tk[pbox[0]] == 39 || tk[pbox[0]] == 30 {
+            if tk[pbox[0]] == 39 && tk[pbox[0] + 1] == 3 {
+                let mn = ast_tok(src, ts, te, pbox[0] + 1)
+                let moff = ts[pbox[0] + 1]
+                pbox[0] = pbox[0] + 2
+                if tk[pbox[0]] == 30 {
+                    pbox[0] = pbox[0] + 1
+                    let args_v = Vec.with_capacity(8)
+                    while tk[pbox[0]] != 31 && tk[pbox[0]] != 0 {
+                        let ap0 = pbox[0]
+                        args_v.push(ast_parse_expr(pool, src, tk, ts, te, pbox, 1))
+                        if pbox[0] == ap0 { pbox[0] = pbox[0] + 1 }
+                        if tk[pbox[0]] == 36 { pbox[0] = pbox[0] + 1 } else { break }
+                    }
+                    if tk[pbox[0]] == 31 { pbox[0] = pbox[0] + 1 }
+                    let call_id = pool.add_node(AST_METHOD_CALL(), mn, "", 0, "", moff, node, -1, 0)
+                    pool.set_kids(call_id, args_v)
+                    node = call_id
+                } else {
+                    node = pool.add_node(AST_FIELD(), mn, "", 0, "", moff, node, -1, 0)
+                }
+            } else if tk[pbox[0]] == 30 {
+                pbox[0] = pbox[0] + 1
+                let args_v = Vec.with_capacity(8)
+                while tk[pbox[0]] != 31 && tk[pbox[0]] != 0 {
+                    args_v.push(ast_parse_expr(pool, src, tk, ts, te, pbox, 1))
+                    if tk[pbox[0]] == 36 { pbox[0] = pbox[0] + 1 } else { break }
+                }
+                if tk[pbox[0]] == 31 { pbox[0] = pbox[0] + 1 }
+                let call_id = pool.add_node(AST_CALL(), nm, "", 0, "", ts[p], node, -1, 0)
+                pool.set_kids(call_id, args_v)
+                node = call_id
+            } else {
+                break
+            }
+        }
+        return node
+    }
+    pbox[0] = p + 1
+    -1
+}
+
+pub fn ast_parse_expr(pool: AstPool, src: str, tk: Vec, ts: Vec, te: Vec, pbox: Vec, min_prec: i64) -> i64 {
+    var lhs = ast_parse_primary(pool, src, tk, ts, te, pbox)
+    while tk[pbox[0]] != 0 {
+        let opk = tk[pbox[0]]
+        let pr = ast_prec(opk)
+        if pr < min_prec { break }
+        let op_off = ts[pbox[0]]
+        pbox[0] = pbox[0] + 1
+        let rhs = ast_parse_expr(pool, src, tk, ts, te, pbox, pr + 1)
+        lhs = pool.add_node(AST_BINOP(), "", ast_op_text(opk), 0, "i64", op_off, lhs, rhs, 0)
+    }
+    lhs
+}
+
+pub fn ast_parse_block(pool: AstPool, src: str, tk: Vec, ts: Vec, te: Vec, pbox: Vec) -> i64 {
+    let start_off = ts[pbox[0]]
+    if tk[pbox[0]] == 32 { pbox[0] = pbox[0] + 1 }
+    let stmts = Vec.with_capacity(16)
+    while tk[pbox[0]] != 33 && tk[pbox[0]] != 0 {
+        let blk_start_p = pbox[0]
+        let k = tk[blk_start_p]
+        if k == 38 { pbox[0] = pbox[0] + 1; continue }
+        if k == 12 || k == 13 {
+            let is_mut: i64 = 0
+            var is_var_mut: i64 = is_mut
+            if k == 13 { is_var_mut = 1 }
+            let loff = ts[pbox[0]]
+            pbox[0] = pbox[0] + 1
+            var vname: str = ""
+            if tk[pbox[0]] == 3 { vname = ast_tok(src, ts, te, pbox[0]); pbox[0] = pbox[0] + 1 }
+            var vty: str = ""
+            if tk[pbox[0]] == 37 {
+                pbox[0] = pbox[0] + 1
+                if tk[pbox[0]] == 3 { vty = ast_tok(src, ts, te, pbox[0]); pbox[0] = pbox[0] + 1 }
+            }
+            var init_id: i64 = -1
+            if tk[pbox[0]] == 61 {
+                pbox[0] = pbox[0] + 1
+                init_id = ast_parse_expr(pool, src, tk, ts, te, pbox, 1)
+            }
+            stmts.push(pool.add_node(AST_LET(), vname, "", is_var_mut, vty, loff, init_id, -1, 0))
+            continue
+        }
+        if k == 20 {
+            let roff = ts[pbox[0]]
+            pbox[0] = pbox[0] + 1
+            let val_id = ast_parse_expr(pool, src, tk, ts, te, pbox, 1)
+            stmts.push(pool.add_node(AST_RET(), "", "", 0, "", roff, val_id, -1, 0))
+            continue
+        }
+        if k == 15 {
+            let ioff = ts[pbox[0]]
+            pbox[0] = pbox[0] + 1
+            let cond_id = ast_parse_expr(pool, src, tk, ts, te, pbox, 1)
+            let then_id = ast_parse_block(pool, src, tk, ts, te, pbox)
+            var else_id: i64 = -1
+            if tk[pbox[0]] == 16 {
+                pbox[0] = pbox[0] + 1
+                else_id = ast_parse_block(pool, src, tk, ts, te, pbox)
+            }
+            stmts.push(pool.add_node(AST_IF(), "", "", 0, "", ioff, cond_id, then_id, else_id))
+            continue
+        }
+        if k == 17 {
+            let woff = ts[pbox[0]]
+            pbox[0] = pbox[0] + 1
+            let cond_id = ast_parse_expr(pool, src, tk, ts, te, pbox, 1)
+            let body_id = ast_parse_block(pool, src, tk, ts, te, pbox)
+            stmts.push(pool.add_node(AST_WHILE(), "", "", 0, "", woff, cond_id, body_id, -1))
+            continue
+        }
+        let ex = ast_parse_expr(pool, src, tk, ts, te, pbox, 1)
+        if ex >= 0 {
+            if tk[pbox[0]] == 61 {
+                let aoff = ts[pbox[0]]
+                pbox[0] = pbox[0] + 1
+                let rhs = ast_parse_expr(pool, src, tk, ts, te, pbox, 1)
+                stmts.push(pool.add_node(AST_ASSIGN(), "", "=", 0, "", aoff, ex, rhs, -1))
+            } else {
+                stmts.push(ex)
+            }
+        }
+        if pbox[0] == blk_start_p { pbox[0] = pbox[0] + 1 }
+    }
+    if tk[pbox[0]] == 33 { pbox[0] = pbox[0] + 1 }
+    let blk = pool.add_node(AST_BLOCK(), "", "", 0, "", start_off, -1, -1, 0)
+    pool.set_kids(blk, stmts)
+    blk
+}
+
+pub fn ast_parse_program(src: str, tk: Vec, ts: Vec, te: Vec, out_fns: Vec) -> AstPool {
+    let pool = AstPool.new()
+    let pbox = Vec.with_capacity(2)
+    pbox.push(0)
+    var cur_impl: str = ""
+    while tk[pbox[0]] != 0 {
+        let p = pbox[0]
+        let k = tk[p]
+        if k == 11 && tk[p + 1] == 3 {
+            let fname = ast_tok(src, ts, te, p + 1)
+            let foff = ts[p + 1]
+            pbox[0] = p + 2
+            // Skip optional generics <...>
+            if tk[pbox[0]] == 72 {
+                var gd: i64 = 1
+                pbox[0] = pbox[0] + 1
+                while tk[pbox[0]] != 0 && gd > 0 {
+                    if tk[pbox[0]] == 72 { gd += 1 }
+                    else if tk[pbox[0]] == 74 { gd -= 1 }
+                    pbox[0] = pbox[0] + 1
+                }
+            }
+            let params = Vec.with_capacity(8)
+            if tk[pbox[0]] == 30 {
+                pbox[0] = pbox[0] + 1
+                while tk[pbox[0]] != 31 && tk[pbox[0]] != 0 {
+                    if tk[pbox[0]] == 55 { pbox[0] = pbox[0] + 1 }
+                    if tk[pbox[0]] == 14 { pbox[0] = pbox[0] + 1 }
+                    if tk[pbox[0]] == 3 {
+                        let pn = ast_tok(src, ts, te, pbox[0])
+                        pbox[0] = pbox[0] + 1
+                        var pt: str = "i64"
+                        if tk[pbox[0]] == 37 {
+                            pbox[0] = pbox[0] + 1
+                            if tk[pbox[0]] == 3 { pt = ast_tok(src, ts, te, pbox[0]); pbox[0] = pbox[0] + 1 }
+                            if tk[pbox[0]] == 72 {
+                                var gd2: i64 = 1
+                                pbox[0] = pbox[0] + 1
+                                while tk[pbox[0]] != 0 && gd2 > 0 {
+                                    if tk[pbox[0]] == 72 { gd2 += 1 }
+                                    else if tk[pbox[0]] == 74 { gd2 -= 1 }
+                                    pbox[0] = pbox[0] + 1
+                                }
+                            }
+                        }
+                        params.push(pool.add_node(AST_IDENT(), pn, "", 0, pt, ts[pbox[0] - 1], -1, -1, 0))
+                    }
+                    if tk[pbox[0]] == 36 { pbox[0] = pbox[0] + 1 } else { break }
+                }
+                if tk[pbox[0]] == 31 { pbox[0] = pbox[0] + 1 }
+            }
+            var rty: str = "i64"
+            if tk[pbox[0]] == 42 {
+                pbox[0] = pbox[0] + 1
+                if tk[pbox[0]] == 3 { rty = ast_tok(src, ts, te, pbox[0]); pbox[0] = pbox[0] + 1 }
+            }
+            if tk[pbox[0]] == 26 {
+                pbox[0] = pbox[0] + 1
+                while tk[pbox[0]] != 32 && tk[pbox[0]] != 38 && tk[pbox[0]] != 0 { pbox[0] = pbox[0] + 1 }
+            }
+            var req_id: i64 = -1
+            if tk[pbox[0]] == 3 && str.eq(ast_tok(src, ts, te, pbox[0]), "requires") == 1 {
+                pbox[0] = pbox[0] + 1
+                req_id = ast_parse_expr(pool, src, tk, ts, te, pbox, 1)
+            }
+            var body_id: i64 = -1
+            if tk[pbox[0]] == 32 {
+                body_id = ast_parse_block(pool, src, tk, ts, te, pbox)
+            }
+            var full_name: str = fname
+            if str.len(cur_impl) > 0 {
+                full_name = str.concat(cur_impl, str.concat("__", fname))
+            }
+            let fn_id = pool.add_node(AST_FN(), full_name, "", params.len(), rty, foff, body_id, -1, req_id)
+            pool.set_kids(fn_id, params)
+            let rn = pool.req_node
+            rn[fn_id] = req_id
+            out_fns.push(fn_id)
+            continue
+        }
+        pbox[0] = p + 1
+    }
+    pool
+}
+
+pub fn ast_dump(pool: AstPool, fns: Vec) -> str {
+    let sb = StrBuf.new()
+    let kd = pool.kind
+    let nm = pool.name
+    let ty = pool.ty
+    let kc = pool.kid_c
+    let ks = pool.kid_s
+    let kids = pool.kids
+    let rn = pool.req_node
+    sb.push_str("=== Kampfer Typed AST ("); sb.push_i64(fns.len()); sb.push_str(" fns, ")
+    sb.push_i64(pool.count()); sb.push_str(" nodes) ===\n")
+    var i: i64 = 0
+    while i < fns.len() {
+        let fid = fns[i]
+        sb.push_str("fn "); sb.push_str(nm[fid]); sb.push_str("(")
+        var pi: i64 = 0
+        while pi < kc[fid] {
+            if pi > 0 { sb.push_str(", ") }
+            let pid = kids[ks[fid] + pi]
+            sb.push_str(nm[pid]); sb.push_str(": "); sb.push_str(ty[pid])
+            pi += 1
+        }
+        sb.push_str(") -> "); sb.push_str(ty[fid])
+        if rn[fid] >= 0 { sb.push_str(" [requires node #"); sb.push_i64(rn[fid]); sb.push_str("]") }
+        sb.push_str("\n")
+        i += 1
+    }
+    sb.to_str()
+}

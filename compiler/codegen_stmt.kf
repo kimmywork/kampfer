@@ -50,6 +50,7 @@ pub fn parse_block(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, st
                 if str.eq(rn, "json") == 1 && str.eq(rm, "parse") == 1 { vk = 6 }
             }
             var dep_len: i64 = 0
+            var is_borrowed: i64 = 0
             if k == 12 && tk[rp] == 1 && tk[rp + 1] != 50 && tk[rp + 1] != 51 && tk[rp + 1] != 52 && tk[rp + 1] != 53 {
                 dep_len = parse_int_lit(src, ts[rp], te[rp])
             }
@@ -115,8 +116,8 @@ pub fn parse_block(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, st
                             let fi3 = find_field_idx(ctx_l[23], ctx_l[21][si3], ctx_l[22][si3], tok_str(src, ts, te, rp + 2))
                             if fi3 >= 0 {
                                 vty = ctx_l[30][ctx_l[21][si3] + fi3]
-                                if str.eq(vty, "Vec") == 1 { vk = 1 }
-                                if str.eq(vty, "Bytes") == 1 { vk = 2 }
+                                if str.eq(vty, "Vec") == 1 { vk = 1; is_borrowed = 1 }
+                                if str.eq(vty, "Bytes") == 1 { vk = 2; is_borrowed = 1 }
                                 if str.eq(vty, "str") == 1 { vk = 3 }
                             }
                         }
@@ -129,6 +130,7 @@ pub fn parse_block(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, st
             add_var(st, vs, ve, vid, vkind, ts[np], te[np], slot, vk)
             if st[3] > 0 && st[3] <= 256 {
                 vkind[256 + st[3] - 1] = dep_len
+                vkind[512 + st[3] - 1] = is_borrowed
                 let vty_arr = st[11][27]
                 vty_arr[st[3] - 1] = vty
             }
@@ -408,7 +410,7 @@ pub fn parse_block(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, st
     if is_fn_body == 0 {
         var di: i64 = st[3] - 1
         while di >= saved_vars {
-            if vkind[di] == 1 {
+            if vkind[di] == 1 && vkind[512 + di] == 0 {
                 let dv = ir_load_var(st, out, vid[di])
                 ir_call_i64_1(st, out, "kf_rt_vec_drop", dv)
             }

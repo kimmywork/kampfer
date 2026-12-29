@@ -1166,7 +1166,21 @@ pub fn run_frontend_checks(
                 // 2) Builtin / Dependent module calls: `dep.nonzero`, `dep.bounds`, `dep.range`, `math.clamp`, `mem.align_up`
                 if tk[cur + 1] == 39 && tk[cur + 2] == 3 && tk[cur + 3] == 30 {
                     let mname = str.slice(src, ts[cur + 2], te[cur + 2])
-                    if str.eq(id_name, "dep") == 1 || str.eq(id_name, "math") == 1 || str.eq(id_name, "mem") == 1 {
+                    var q_mod_name: str = id_name
+                    var q_is_inst: i64 = 0
+                    var q_lei: i64 = env_cnt - 1
+                    while q_lei >= 0 {
+                        if str.eq(env_n[q_lei], id_name) == 1 {
+                            if str.len(env_ty[q_lei]) > 0 {
+                                q_mod_name = env_ty[q_lei]
+                                q_is_inst = 1
+                            }
+                            break
+                        }
+                        q_lei -= 1
+                    }
+                    let q_sym_chk = mf_lookup(mf_mod, mf_fn, mf_sym, q_mod_name, mname)
+                    if str.eq(id_name, "dep") == 1 || str.eq(id_name, "math") == 1 || str.eq(id_name, "mem") == 1 || str.len(q_sym_chk) > 0 {
                         // Collect argument token slices
                         let a_s = Vec.with_capacity(4)
                         let a_e = Vec.with_capacity(4)
@@ -1228,15 +1242,16 @@ pub fn run_frontend_checks(
                                 errs_box[0] = errs_box[0] + diag_report_at(src, ts[a_s[1]], "DT002", "dependent type violation: mem.align_up requires power-of-two alignment", sm_paths, sm_starts, sm_ends)
                             }
                         }
-                        // Cross-module type checking (arity E009, literal type T001, refinement/requires DT002)
-                        let q_sym = mf_lookup(mf_mod, mf_fn, mf_sym, id_name, mname)
-                        if str.len(q_sym) > 0 {
-                            let qfi = find_fn_idx(fn_names, q_sym)
+                        // Cross-module & impl-method type checking (arity E009, literal type T001, refinement/requires DT002)
+                        if str.len(q_sym_chk) > 0 {
+                            let qfi = find_fn_idx(fn_names, q_sym_chk)
                             if qfi >= 0 && fn_is_attr[qfi] == 0 {
-                                let q_exp_pc = fn_p_c[qfi]
+                                let q_off: i64 = q_is_inst
+                                var q_exp_pc: i64 = fn_p_c[qfi] - q_off
+                                if q_exp_pc < 0 { q_exp_pc = 0 }
                                 if a_s.len() != q_exp_pc {
                                     let qm = StrBuf.new()
-                                    qm.push_str("wrong number of arguments in cross-module call to '")
+                                    qm.push_str("wrong number of arguments in call to '")
                                     qm.push_str(id_name); qm.push_str("."); qm.push_str(mname)
                                     qm.push_str("': expected "); qm.push_i64(q_exp_pc)
                                     qm.push_str(", found "); qm.push_i64(a_s.len())
@@ -1247,7 +1262,7 @@ pub fn run_frontend_checks(
                                 let q_req_k = Vec.with_capacity(8)
                                 var qai: i64 = 0
                                 while qai < a_s.len() && qai < q_exp_pc {
-                                    let qpidx = fn_p_s[qfi] + qai
+                                    let qpidx = fn_p_s[qfi] + q_off + qai
                                     let qpty = fp_types[qpidx]
                                     let qas = a_s[qai]
                                     let qae = a_e[qai]

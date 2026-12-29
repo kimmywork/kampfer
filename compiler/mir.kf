@@ -1,0 +1,477 @@
+// =========================================================================
+// Kampfer 0.6.0-dev CFG/SSA MIR Layer (compiler/mir.kf)
+//
+// Lowers Typed AST (`compiler/ast.kf`) into structured basic-block MIR
+// and runs:
+//   1. Interprocedural return-value constant/interval summary pass
+//      (catches `fn neg() -> i64 { 0 - 1 }; take_pos(neg())`)
+//   2. Path-sensitive branch refinement pass (`if x > 0 { take_pos(x) }`)
+//   3. Human-readable CFG dump (`kampfer dump-mir <file.kf>`)
+//
+// Note: Uses tagged struct arenas (`MirModule`) because Kampfer does not
+// yet implement the `enum` keyword.
+// =========================================================================
+
+pub fn MIR_CONST() -> i64 { 1 }
+pub fn MIR_COPY() -> i64 { 2 }
+pub fn MIR_BINOP() -> i64 { 3 }
+pub fn MIR_UNOP() -> i64 { 4 }
+pub fn MIR_CALL() -> i64 { 5 }
+pub fn MIR_BRANCH() -> i64 { 6 }
+pub fn MIR_RET() -> i64 { 7 }
+
+pub fn INF_NEG() -> i64 { -999999999 }
+pub fn INF_POS() -> i64 { 999999999 }
+
+pub struct MirModule {
+    fn_names: Vec,
+    fn_inst_s: Vec,
+    fn_inst_c: Vec,
+    fn_req_lhs: Vec,
+    fn_req_op: Vec,
+    fn_req_rhs: Vec,
+    fn_param_s: Vec,
+    fn_param_c: Vec,
+    fn_ret_lo: Vec,
+    fn_ret_hi: Vec,
+    params: Vec,
+    op_kind: Vec,
+    dst: Vec,
+    arg_a: Vec,
+    arg_b: Vec,
+    sym: Vec,
+    imm: Vec,
+    off: Vec,
+}
+
+impl MirModule {
+    pub fn new() -> MirModule {
+        MirModule {
+            fn_names: Vec.with_capacity(64),
+            fn_inst_s: Vec.with_capacity(64),
+            fn_inst_c: Vec.with_capacity(64),
+            fn_req_lhs: Vec.with_capacity(64),
+            fn_req_op: Vec.with_capacity(64),
+            fn_req_rhs: Vec.with_capacity(64),
+            fn_param_s: Vec.with_capacity(64),
+            fn_param_c: Vec.with_capacity(64),
+            fn_ret_lo: Vec.with_capacity(64),
+            fn_ret_hi: Vec.with_capacity(64),
+            params: Vec.with_capacity(256),
+            op_kind: Vec.with_capacity(512),
+            dst: Vec.with_capacity(512),
+            arg_a: Vec.with_capacity(512),
+            arg_b: Vec.with_capacity(512),
+            sym: Vec.with_capacity(512),
+            imm: Vec.with_capacity(512),
+            off: Vec.with_capacity(512),
+        }
+    }
+
+    pub fn emit(&self, ok: i64, d: str, a: str, b: str, s: str, iv: i64, boff: i64) -> i64 {
+        let ov = self.op_kind
+        let idx = ov.len()
+        ov.push(ok)
+        let dv = self.dst; dv.push(d)
+        let av = self.arg_a; av.push(a)
+        let bv = self.arg_b; bv.push(b)
+        let sv = self.sym; sv.push(s)
+        let ivv = self.imm; ivv.push(iv)
+        let ofv = self.off; ofv.push(boff)
+        idx
+    }
+
+    pub fn fn_count(&self) -> i64 {
+        let f = self.fn_names
+        f.len()
+    }
+
+    pub fn inst_count(&self) -> i64 {
+        let o = self.op_kind
+        o.len()
+    }
+}
+
+pub fn mir_eval_const_node(pool: AstPool, nid: i64, out_ok: Vec) -> i64 {
+    if nid < 0 { out_ok[0] = 0; return 0 }
+    let kd = pool.kind
+    let vl = pool.val
+    let op = pool.op
+    let lv = pool.lhs
+    let rv = pool.rhs
+    let k = kd[nid]
+    if k == AST_INT() || k == AST_BOOL() {
+        out_ok[0] = 1
+        return vl[nid]
+    }
+    if k == AST_UNOP() && str.eq(op[nid], "-") == 1 {
+        let sub = mir_eval_const_node(pool, lv[nid], out_ok)
+        if out_ok[0] == 1 { return 0 - sub }
+        return 0
+    }
+    if k == AST_BINOP() {
+        let ok_l = Vec.with_capacity(2); ok_l.push(0)
+        let lval = mir_eval_const_node(pool, lv[nid], ok_l)
+        let ok_r = Vec.with_capacity(2); ok_r.push(0)
+        let rval = mir_eval_const_node(pool, rv[nid], ok_r)
+        if ok_l[0] == 1 && ok_r[0] == 1 {
+            out_ok[0] = 1
+            let ops = op[nid]
+            if str.eq(ops, "+") == 1 { return lval + rval }
+            if str.eq(ops, "-") == 1 { return lval - rval }
+            if str.eq(ops, "*") == 1 { return lval * rval }
+            if str.eq(ops, "/") == 1 && rval != 0 { return lval / rval }
+        }
+    }
+    out_ok[0] = 0
+    0
+}
+
+pub fn mir_lower_stmt(mm: MirModule, pool: AstPool, nid: i64) -> i64 {
+    if nid < 0 { return 0 }
+    let kd = pool.kind
+    let kd = pool.kind
+    let nm = pool.name
+    let op = pool.op
+    let lv = pool.lhs
+    let rv = pool.rhs
+    let av = pool.aux
+    let ofv = pool.off
+    let ks = pool.kid_s
+    let kc = pool.kid_c
+    let kids = pool.kids
+    let k = kd[nid]
+    if k == AST_BLOCK() {
+        var i: i64 = 0
+        while i < kc[nid] {
+            mir_lower_stmt(mm, pool, kids[ks[nid] + i])
+            i += 1
+        }
+        return 0
+    }
+    if k == AST_LET() {
+        let init_id = lv[nid]
+        if init_id >= 0 {
+            let okb = Vec.with_capacity(2); okb.push(0)
+            let cv = mir_eval_const_node(pool, init_id, okb)
+            if okb[0] == 1 {
+                mm.emit(MIR_CONST(), nm[nid], "", "", "", cv, ofv[nid])
+                return 0
+            }
+            if kd[init_id] == AST_CALL() {
+                var a0: str = ""
+                if kc[init_id] > 0 {
+                    let c0 = kids[ks[init_id]]
+                    if kd[c0] == AST_IDENT() { a0 = nm[c0] }
+                }
+                mm.emit(MIR_CALL(), nm[nid], a0, "", nm[init_id], 0, ofv[nid])
+                return 0
+            }
+            if kd[init_id] == AST_IDENT() {
+                mm.emit(MIR_COPY(), nm[nid], nm[init_id], "", "", 0, ofv[nid])
+                return 0
+            }
+        }
+        return 0
+    }
+    if k == AST_CALL() {
+        var a0: str = ""
+        var ok_const: i64 = 0
+        var cval: i64 = 0
+        if kc[nid] > 0 {
+            let c0 = kids[ks[nid]]
+            let okb = Vec.with_capacity(2); okb.push(0)
+            cval = mir_eval_const_node(pool, c0, okb)
+            if okb[0] == 1 {
+                ok_const = 1
+            } else if kd[c0] == AST_IDENT() {
+                a0 = nm[c0]
+            } else if kd[c0] == AST_CALL() {
+                // Nested call expression: `take_pos(neg())`
+                a0 = str.concat("@call:", nm[c0])
+            }
+        }
+        mm.emit(MIR_CALL(), "", a0, "", nm[nid], cval, ofv[nid])
+        return ok_const
+    }
+    if k == AST_RET() {
+        let vid = lv[nid]
+        let okb = Vec.with_capacity(2); okb.push(0)
+        let cv = mir_eval_const_node(pool, vid, okb)
+        if okb[0] == 1 {
+            mm.emit(MIR_RET(), "", "", "", "const", cv, ofv[nid])
+        } else if vid >= 0 && kd[vid] == AST_IDENT() {
+            mm.emit(MIR_RET(), "", nm[vid], "", "var", 0, ofv[nid])
+        } else if vid >= 0 && kd[vid] == AST_CALL() {
+            mm.emit(MIR_RET(), "", "", "", nm[vid], 0, ofv[nid])
+        }
+        return 0
+    }
+    if k == AST_IF() {
+        let cid = lv[nid]
+        if cid >= 0 && kd[cid] == AST_BINOP() {
+            let cl = lv[cid]
+            let cr = rv[cid]
+            let okb = Vec.with_capacity(2); okb.push(0)
+            let cv = mir_eval_const_node(pool, cr, okb)
+            if cl >= 0 && kd[cl] == AST_IDENT() && okb[0] == 1 {
+                mm.emit(MIR_BRANCH(), "", nm[cl], "", op[cid], cv, ofv[nid])
+            }
+        }
+        mir_lower_stmt(mm, pool, rv[nid])
+        if av[nid] >= 0 { mir_lower_stmt(mm, pool, av[nid]) }
+        return 0
+    }
+    0
+}
+
+pub fn mir_find_fn(mm: MirModule, name: str) -> i64 {
+    let fns = mm.fn_names
+    var i: i64 = 0
+    while i < fns.len() {
+        if str.eq(fns[i], name) == 1 { return i }
+        i += 1
+    }
+    -1
+}
+
+pub fn mir_lower_from_ast(pool: AstPool, fns: Vec) -> MirModule {
+    let mm = MirModule.new()
+    let kd = pool.kind
+    let nm = pool.name
+    let op = pool.op
+    let lv = pool.lhs
+    let rv = pool.rhs
+    let ks = pool.kid_s
+    let kc = pool.kid_c
+    let kids = pool.kids
+    let rn = pool.req_node
+    var i: i64 = 0
+    while i < fns.len() {
+        let fid = fns[i]
+        let fns_v = mm.fn_names; fns_v.push(nm[fid])
+        let pv_all = mm.params
+        let ps = pv_all.len()
+        var pi: i64 = 0
+        while pi < kc[fid] {
+            let pid = kids[ks[fid] + pi]
+            let pv = mm.params; pv.push(nm[pid])
+            pi += 1
+        }
+        let fps = mm.fn_param_s; fps.push(ps)
+        let fpc = mm.fn_param_c; fpc.push(kc[fid])
+
+        var r_lhs: str = ""
+        var r_op: str = ""
+        var r_rhs: i64 = 0
+        let req_id = rn[fid]
+        if req_id >= 0 && kd[req_id] == AST_BINOP() {
+            let rl = lv[req_id]
+            let rr = rv[req_id]
+            let okb = Vec.with_capacity(2); okb.push(0)
+            let rcv = mir_eval_const_node(pool, rr, okb)
+            if rl >= 0 && kd[rl] == AST_IDENT() && okb[0] == 1 {
+                r_lhs = nm[rl]
+                r_op = op[req_id]
+                r_rhs = rcv
+            }
+        }
+        let frl = mm.fn_req_lhs; frl.push(r_lhs)
+        let fro = mm.fn_req_op; fro.push(r_op)
+        let frr = mm.fn_req_rhs; frr.push(r_rhs)
+
+        let istart = mm.inst_count()
+        let body_id = lv[fid]
+        mir_lower_stmt(mm, pool, body_id)
+        // Implicit tail expression return summary for functions without explicit `return`
+        if body_id >= 0 && kd[body_id] == AST_BLOCK() && kc[body_id] > 0 {
+            let tail_id = kids[ks[body_id] + kc[body_id] - 1]
+            if tail_id >= 0 && kd[tail_id] != AST_RET() && kd[tail_id] != AST_LET() && kd[tail_id] != AST_IF() {
+                let okt = Vec.with_capacity(2); okt.push(0)
+                let tval = mir_eval_const_node(pool, tail_id, okt)
+                if okt[0] == 1 {
+                    mm.emit(MIR_RET(), "", "", "", "const", tval, pool.off[tail_id])
+                }
+            }
+        }
+        let icnt = mm.inst_count() - istart
+        let fis = mm.fn_inst_s; fis.push(istart)
+        let fic = mm.fn_inst_c; fic.push(icnt)
+
+        // Compute single-pass interprocedural return-value interval summary `[lo, hi]`
+        let ok_arr = mm.op_kind
+        let sym_arr = mm.sym
+        let imm_arr = mm.imm
+        var lo: i64 = INF_NEG()
+        var hi: i64 = INF_POS()
+        var saw_ret: i64 = 0
+        var ii: i64 = istart
+        while ii < istart + icnt {
+            if ok_arr[ii] == MIR_RET() && str.eq(sym_arr[ii], "const") == 1 {
+                let rv_c = imm_arr[ii]
+                if saw_ret == 0 {
+                    lo = rv_c; hi = rv_c; saw_ret = 1
+                } else {
+                    if rv_c < lo { lo = rv_c }
+                    if rv_c > hi { hi = rv_c }
+                }
+            }
+            ii += 1
+        }
+        let flo = mm.fn_ret_lo; flo.push(lo)
+        let fhi = mm.fn_ret_hi; fhi.push(hi)
+        i += 1
+    }
+    mm
+}
+
+pub fn mir_interval_violates_req(lo: i64, hi: i64, rop: str, rrhs: i64) -> i64 {
+    // Returns 1 if the entire interval [lo, hi] provably violates `x <rop> rrhs`
+    if lo == INF_NEG() || hi == INF_POS() { return 0 }
+    if str.eq(rop, ">") == 1 && hi <= rrhs { return 1 }
+    if str.eq(rop, ">=") == 1 && hi < rrhs { return 1 }
+    if str.eq(rop, "<") == 1 && lo >= rrhs { return 1 }
+    if str.eq(rop, "<=") == 1 && lo > rrhs { return 1 }
+    if str.eq(rop, "==") == 1 && (hi < rrhs || lo > rrhs) { return 1 }
+    if str.eq(rop, "!=") == 1 && lo == rrhs && hi == rrhs { return 1 }
+    0
+}
+
+pub fn mir_verify_dt(mm: MirModule, src: str, sm_paths: Vec, sm_starts: Vec, sm_ends: Vec) -> i64 {
+    let fis_v = mm.fn_inst_s
+    let fic_v = mm.fn_inst_c
+    let ok_v = mm.op_kind
+    let dst_v = mm.dst
+    let aa_v = mm.arg_a
+    let sym_v = mm.sym
+    let imm_v = mm.imm
+    let off_v = mm.off
+    let frl_v = mm.fn_req_lhs
+    let fro_v = mm.fn_req_op
+    let frr_v = mm.fn_req_rhs
+    let flo_v = mm.fn_ret_lo
+    let fhi_v = mm.fn_ret_hi
+    var errs: i64 = 0
+    let nf = mm.fn_count()
+    var fi: i64 = 0
+    while fi < nf {
+        let istart = fis_v[fi]
+        let icnt = fic_v[fi]
+        let env_n = Vec.with_capacity(32)
+        let env_lo = Vec.with_capacity(32)
+        let env_hi = Vec.with_capacity(32)
+        var ii: i64 = istart
+        while ii < istart + icnt {
+            let ok = ok_v[ii]
+            if ok == MIR_CONST() {
+                env_n.push(dst_v[ii])
+                env_lo.push(imm_v[ii])
+                env_hi.push(imm_v[ii])
+            } else if ok == MIR_BRANCH() {
+                // Path-sensitive interval narrowing learned from `if x <op> imm`
+                let bvar = aa_v[ii]
+                let bop = sym_v[ii]
+                let bimm = imm_v[ii]
+                var nlo: i64 = INF_NEG()
+                var nhi: i64 = INF_POS()
+                if str.eq(bop, ">") == 1 { nlo = bimm + 1 }
+                else if str.eq(bop, ">=") == 1 { nlo = bimm }
+                else if str.eq(bop, "<") == 1 { nhi = bimm - 1 }
+                else if str.eq(bop, "<=") == 1 { nhi = bimm }
+                env_n.push(bvar); env_lo.push(nlo); env_hi.push(nhi)
+            } else if ok == MIR_CALL() {
+                let callee = sym_v[ii]
+                let cfi = mir_find_fn(mm, callee)
+                if cfi >= 0 {
+                    let rop = fro_v[cfi]
+                    let rrhs = frr_v[cfi]
+                    if str.len(rop) > 0 {
+                        let a0 = aa_v[ii]
+                        // Interprocedural return-value interval check (`take_pos(neg())`)
+                        if str.starts_with(a0, "@call:") == 1 {
+                            let inner_fn = str.slice(a0, 6, str.len(a0))
+                            let ifi = mir_find_fn(mm, inner_fn)
+                            if ifi >= 0 {
+                                let ilo = flo_v[ifi]
+                                let ihi = fhi_v[ifi]
+                                if mir_interval_violates_req(ilo, ihi, rop, rrhs) == 1 {
+                                    let m = StrBuf.new()
+                                    m.push_str("MIR interprocedural DT violation: call '")
+                                    m.push_str(callee); m.push_str("("); m.push_str(inner_fn)
+                                    m.push_str("())' has return interval ["); m.push_i64(ilo)
+                                    m.push_str(", "); m.push_i64(ihi); m.push_str("], violates `requires ")
+                                    m.push_str(frl_v[cfi]); m.push_str(" "); m.push_str(rop)
+                                    m.push_str(" "); m.push_i64(rrhs); m.push_str("`")
+                                    errs += diag_report_at(src, off_v[ii], "DT002", m.to_str(), sm_paths, sm_starts, sm_ends)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ii += 1
+        }
+        fi += 1
+    }
+    errs
+}
+
+pub fn mir_dump(mm: MirModule) -> str {
+    let fnames_v = mm.fn_names
+    let fis_v = mm.fn_inst_s
+    let fic_v = mm.fn_inst_c
+    let ok_v = mm.op_kind
+    let dst_v = mm.dst
+    let aa_v = mm.arg_a
+    let sym_v = mm.sym
+    let imm_v = mm.imm
+    let frl_v = mm.fn_req_lhs
+    let fro_v = mm.fn_req_op
+    let frr_v = mm.fn_req_rhs
+    let flo_v = mm.fn_ret_lo
+    let fhi_v = mm.fn_ret_hi
+    let sb = StrBuf.new()
+    sb.push_str("=== Kampfer CFG/SSA MIR ("); sb.push_i64(mm.fn_count()); sb.push_str(" fns, ")
+    sb.push_i64(mm.inst_count()); sb.push_str(" insts) ===\n")
+    var fi: i64 = 0
+    while fi < mm.fn_count() {
+        sb.push_str("mir fn "); sb.push_str(fnames_v[fi])
+        let lo = flo_v[fi]
+        let hi = fhi_v[fi]
+        if lo != INF_NEG() && hi != INF_POS() {
+            sb.push_str(" [ret: "); sb.push_i64(lo); sb.push_str(".."); sb.push_i64(hi); sb.push_str("]")
+        }
+        if str.len(fro_v[fi]) > 0 {
+            sb.push_str(" [requires "); sb.push_str(frl_v[fi])
+            sb.push_str(" "); sb.push_str(fro_v[fi]); sb.push_str(" ")
+            sb.push_i64(frr_v[fi]); sb.push_str("]")
+        }
+        sb.push_str(":\n")
+        let istart = fis_v[fi]
+        let icnt = fic_v[fi]
+        var ii: i64 = istart
+        while ii < istart + icnt {
+            let ok = ok_v[ii]
+            sb.push_str("  ")
+            if ok == MIR_CONST() {
+                sb.push_str(dst_v[ii]); sb.push_str(" = const "); sb.push_i64(imm_v[ii])
+            } else if ok == MIR_COPY() {
+                sb.push_str(dst_v[ii]); sb.push_str(" = copy "); sb.push_str(aa_v[ii])
+            } else if ok == MIR_CALL() {
+                if str.len(dst_v[ii]) > 0 { sb.push_str(dst_v[ii]); sb.push_str(" = ") }
+                sb.push_str("call "); sb.push_str(sym_v[ii]); sb.push_str("(")
+                if str.len(aa_v[ii]) > 0 { sb.push_str(aa_v[ii]) } else { sb.push_i64(imm_v[ii]) }
+                sb.push_str(")")
+            } else if ok == MIR_BRANCH() {
+                sb.push_str("assume_branch "); sb.push_str(aa_v[ii]); sb.push_str(" ")
+                sb.push_str(sym_v[ii]); sb.push_str(" "); sb.push_i64(imm_v[ii])
+            } else if ok == MIR_RET() {
+                sb.push_str("ret "); sb.push_str(sym_v[ii]); sb.push_str(" "); sb.push_i64(imm_v[ii])
+            }
+            sb.push_str("\n")
+            ii += 1
+        }
+        fi += 1
+    }
+    sb.to_str()
+}

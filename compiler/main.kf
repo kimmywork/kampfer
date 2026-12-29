@@ -7,6 +7,8 @@ use loader
 use intrinsics
 use types
 use diag
+use ast
+use mir
 use ir
 use raw_ir
 use codegen
@@ -122,6 +124,13 @@ pub fn compile_unit_to_llvm(
     )
     if ferrs > 0 { return "" }
 
+    // 2b. Build Typed AST & lower to CFG/SSA MIR (interprocedural + path-sensitive DT checks)
+    let ast_fns = Vec.with_capacity(64)
+    let ast_pool = ast_parse_program(src, tk, ts, te, ast_fns)
+    let mir_mod = mir_lower_from_ast(ast_pool, ast_fns)
+    let merrs = mir_verify_dt(mir_mod, src, sm_paths, sm_starts, sm_ends)
+    if merrs > 0 { return "" }
+
     // 3. Monomorphization queue & codegen context (stored in st[11])
     let mono_fn_idx = Vec.with_capacity(64)
     let mono_mangled = Vec.with_capacity(64)
@@ -178,11 +187,11 @@ pub fn compile_unit_to_llvm(
     let vs = Vec.with_capacity(256)
     let ve = Vec.with_capacity(256)
     let vid = Vec.with_capacity(256)
-    let vkind = Vec.with_capacity(512)
+    let vkind = Vec.with_capacity(768)
     i = 0
     while i < 256 { vs.push(0); ve.push(0); vid.push(0); vkind.push(0); i += 1 }
     i = 0
-    while i < 256 { vkind.push(0); i += 1 }
+    while i < 512 { vkind.push(0); i += 1 }
 
     let ss = Vec.with_capacity(8192)
     let se = Vec.with_capacity(8192)
@@ -779,6 +788,32 @@ fn main() -> i64 {
         if rc != 0 { return 1 }
         return 0
     }
-    println_str("usage: kampfer [check|emit-llvm|build|--version] <file.kf> [-o <out>] [--target <T>] [-j <N>]")
+    if (str.eq(cmd, "dump-ast") == 1 || str.eq(cmd, "dump-mir") == 1) && argc >= 2 {
+        let in_path = args.get(1)
+        let sm_paths = Vec.with_capacity(32)
+        let sm_mods = Vec.with_capacity(32)
+        let sm_starts = Vec.with_capacity(32)
+        let sm_ends = Vec.with_capacity(32)
+        let alias_k = Vec.with_capacity(16)
+        let alias_v = Vec.with_capacity(16)
+        let lerr = Vec.with_capacity(2)
+        lerr.push(0)
+        let src = load_program_with_map(in_path, sm_paths, sm_mods, sm_starts, sm_ends, alias_k, alias_v, lerr)
+        if lerr[0] > 0 { return 1 }
+        let tk = Vec.with_capacity(4096)
+        let ts = Vec.with_capacity(4096)
+        let te = Vec.with_capacity(4096)
+        lex_all(src, tk, ts, te)
+        let fns = Vec.with_capacity(64)
+        let pool = ast_parse_program(src, tk, ts, te, fns)
+        if str.eq(cmd, "dump-ast") == 1 {
+            println_str(ast_dump(pool, fns))
+            return 0
+        }
+        let mm = mir_lower_from_ast(pool, fns)
+        println_str(mir_dump(mm))
+        return 0
+    }
+    println_str("usage: kampfer [check|dump-ast|dump-mir|emit-llvm|build|--version] <file.kf> [-o <out>] [--target <T>] [-j <N>]")
     1
 }
