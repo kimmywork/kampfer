@@ -1074,6 +1074,130 @@ pub fn main() -> i64 {
     }
   }
 
+
+  // =========================================================================
+  // REAL Self-Hosted Kampfer 0.5.0 WebAssembly Compiler Bridge (docs/kampfer.wasm)
+  // =========================================================================
+  const KAMPFER_BUILTINS_KF = "// =========================================================================\n// Kampfer 0.5.0 Declarative Builtin & Intrinsic Bindings (runtime/builtins.kf)\n//\n// All runtime FFI and LLVM hardware intrinsics are declared here via\n// `@module`, `@extern`, and `@intrinsic` attributes \u2014 zero hardcoded\n// builtin if-else chains in compiler/codegen.kf.\n// =========================================================================\n\n@module(\"Vec\")\n@extern(\"kf_rt_vec_new\", 16) pub fn new() -> Vec;\n@extern(\"kf_rt_vec_new\") pub fn with_capacity(cap: i64) -> Vec;\n\n@module(\"Bytes\")\n@extern(\"kf_rt_bytes_zeroed\") pub fn zeroed(n: i64) -> Bytes;\n@extern(\"kf_rt_bytes_from_str\") pub fn from_str(s: str) -> Bytes;\n@extern(\"kf_rt_bytes_to_str\") pub fn to_str(b: Bytes) -> str;\n\n@module(\"bytes\")\n@extern(\"kf_rt_bytes_from_str\") pub fn from_str(s: str) -> Bytes;\n@extern(\"kf_rt_bytes_to_str\") pub fn to_str(b: Bytes) -> str;\n@extern(\"kf_rt_bytes_find_byte\") pub fn find_byte(b: Bytes, byte: i64) -> i64;\n@extern(\"kf_rt_bytes_fill\") pub fn fill(b: Bytes, val: i64) -> i64;\n@extern(\"kf_rt_bytes_eq\") pub fn eq(a: Bytes, b: Bytes) -> i64;\n@extern(\"kf_rt_bytes_read_u64_le\") pub fn read_u64_le(b: Bytes, off: i64) -> i64;\n\n@module(\"StrBuf\")\n@extern(\"kf_rt_sb_new\") pub fn new() -> StrBuf;\n\n@module(\"HashMap\")\n@extern(\"kf_rt_map_new\", 16) pub fn new() -> HashMap;\n@extern(\"kf_rt_map_new\") pub fn with_capacity(cap: i64) -> HashMap;\n\n@module(\"BinaryHeap\")\n@extern(\"kf_rt_heap_new\", 16) pub fn new() -> BinaryHeap;\n@extern(\"kf_rt_heap_new\") pub fn with_capacity(cap: i64) -> BinaryHeap;\n\n@module(\"AtomicI64\")\n@extern(\"kf_rt_atomic_new\") pub fn new(v: i64) -> AtomicI64;\n\n@module(\"args\")\n@extern(\"kf_rt_args_count\") pub fn count() -> i64;\n@extern(\"kf_rt_args_get\") pub fn get(idx: i64) -> str;\n@extern(\"kf_rt_args_i64\") pub fn i64(idx: i64) -> i64;\n\n@module(\"str\")\n@extern(\"kf_rt_str_len\") pub fn len(s: str) -> i64;\n@extern(\"kf_rt_str_byte_at\") pub fn byte_at(s: str, i: i64) -> i64;\n@extern(\"kf_rt_str_eq\") pub fn eq(a: str, b: str) -> i64;\n@extern(\"kf_rt_str_slice\") pub fn slice(s: str, a: i64, b: i64) -> str;\n@extern(\"kf_rt_str_concat\") pub fn concat(a: str, b: str) -> str;\n@extern(\"kf_rt_str_from_i64\") pub fn from_i64(n: i64) -> str;\n@extern(\"kf_rt_str_parse_i64\") pub fn parse_i64(s: str) -> i64;\n@extern(\"kf_rt_str_contains\") pub fn contains(hay: str, needle: str) -> i64;\n@extern(\"kf_rt_str_find\") pub fn find(hay: str, needle: str) -> i64;\n@extern(\"kf_rt_str_starts_with\") pub fn starts_with(s: str, pre: str) -> i64;\n@extern(\"kf_rt_str_ends_with\") pub fn ends_with(s: str, suf: str) -> i64;\n\n@module(\"fs\")\n@extern(\"kf_rt_fs_read\") pub fn read_file(path: str) -> str;\n@extern(\"kf_rt_fs_read\") pub fn read_text(path: str) -> str;\n@extern(\"kf_rt_fs_write\") pub fn write_file(path: str, content: str) -> i64;\n@extern(\"kf_rt_fs_write\") pub fn write_text(path: str, content: str) -> i64;\n@extern(\"kf_rt_fs_append\") pub fn append_text(path: str, content: str) -> i64;\n@extern(\"kf_rt_fs_exists\") pub fn exists(path: str) -> i64;\n@extern(\"kf_rt_fs_remove\") pub fn remove(path: str) -> i64;\n@extern(\"kf_rt_fs_mkdir\") pub fn mkdir(path: str) -> i64;\n\n@module(\"sys\")\n@extern(\"kf_rt_sys_exec\") pub fn exec(cmd: str) -> i64;\n@extern(\"kf_rt_sys_env\") pub fn env(key: str) -> str;\n@extern(\"kf_rt_sys_cwd\") pub fn cwd() -> str;\n@extern(\"kf_rt_sys_pid\") pub fn pid() -> i64;\n@extern(\"kf_rt_sys_os\") pub fn os() -> str;\n@extern(\"kf_rt_sys_arch\") pub fn arch() -> str;\n@extern(\"kf_rt_sys_exit\") pub fn exit(code: i64) -> i64;\n\n@module(\"io\")\n@extern(\"kf_rt_print_str\") pub fn print_str(s: str) -> i64;\n@extern(\"kf_rt_print_i64\") pub fn print_i64(n: i64) -> i64;\n@extern(\"kf_rt_io_flush\") pub fn flush() -> i64;\n\n@module(\"time\")\n@extern(\"kf_rt_time_now_ns\") pub fn now_ns() -> i64;\n@extern(\"kf_rt_time_unix_sec\") pub fn unix_sec() -> i64;\n@extern(\"kf_rt_time_sleep_ms\") pub fn sleep_ms(ms: i64) -> i64;\n\n@module(\"sync\")\n@extern(\"kf_rt_atomic_new\") pub fn new(v: i64) -> AtomicI64;\n@extern(\"kf_rt_atomic_load\") pub fn load(a: AtomicI64) -> i64;\n@extern(\"kf_rt_atomic_store\") pub fn store(a: AtomicI64, v: i64) -> i64;\n@extern(\"kf_rt_atomic_fetch_add\") pub fn fetch_add(a: AtomicI64, d: i64) -> i64;\n@extern(\"kf_rt_atomic_cas\") pub fn cas(a: AtomicI64, exp: i64, neu: i64) -> i64;\n\n@module(\"rand\")\n@extern(\"kf_rt_rand_splitmix64\") pub fn splitmix64(x: i64) -> i64;\n\n@module(\"hash\")\n@extern(\"kf_rt_crc32c_bytes\") pub fn crc32c_bytes(b: Bytes) -> i64;\n@extern(\"kf_rt_wyhash_u64\") pub fn wyhash_u64(x: i64) -> i64;\n@extern(\"kf_rt_fnv1a_bytes\") pub fn fnv1a_bytes(b: Bytes) -> i64;\n\n@module(\"crypto\")\n@extern(\"kf_rt_sha256_bytes\") pub fn sha256_bytes(b: Bytes) -> str;\n@extern(\"kf_rt_ct_eq_bytes\") pub fn ct_eq_bytes(a: Bytes, b: Bytes) -> i64;\n\n@module(\"enc\")\n@extern(\"kf_rt_b64_dec\") pub fn base64_decode(s: str) -> Bytes;\n@extern(\"kf_rt_hex_encode_bytes\") pub fn hex_encode_bytes(b: Bytes) -> str;\n\n@module(\"sort\")\n@extern(\"kf_rt_sort_asc\") pub fn asc(v: Vec) -> i64;\n@extern(\"kf_rt_sort_desc\") pub fn desc(v: Vec) -> i64;\n@extern(\"kf_rt_sort_is_sorted\") pub fn is_sorted(v: Vec) -> i64;\n@extern(\"kf_rt_sort_binary_search\") pub fn binary_search(v: Vec, target: i64) -> i64;\n\n@module(\"json\")\n@extern(\"kf_rt_json_parse\") pub fn parse(s: str) -> i64;\n\n@module(\"regex\")\n@extern(\"kf_rt_regex_is_match\") pub fn is_match(pat: str, text: str) -> i64;\n\n@module(\"cli\")\n@extern(\"kf_rt_cli_is_tty\") pub fn is_tty() -> i64;\n\n@module(\"toml\")\n@extern(\"kf_rt_toml_is_valid\") pub fn is_valid(s: str) -> i64;\n\n@module(\"yaml\")\n@extern(\"kf_rt_yaml_is_valid\") pub fn is_valid(s: str) -> i64;\n\n@module(\"exist\")\n@extern(\"kf_rt_exist_pack\") pub fn pack(v: i64, tag: i64) -> Exist;\n@extern(\"kf_rt_exist_val\") pub fn val(e: Exist) -> i64;\n@extern(\"kf_rt_exist_tag\") pub fn tag(e: Exist) -> i64;\n\n@module(\"mem\")\n@extern(\"kf_rt_mem_load\") pub fn load(off: i64) -> i64;\n@extern(\"kf_rt_mem_store\") pub fn store(off: i64, val: i64) -> i64;\n@extern(\"kf_rt_mem_load8\") pub fn load8(off: i64) -> i64;\n@extern(\"kf_rt_mem_store8\") pub fn store8(off: i64, val: i64) -> i64;\n@extern(\"kf_rt_mem_align_up\") pub fn align_up(x: i64, align: i64) -> i64;\n@extern(\"kf_rt_mem_is_pot\") pub fn is_power_of_two(x: i64) -> i64;\n\n@module(\"bits\")\n@intrinsic(\"llvm.cttz.i64\", false) pub fn ctz(x: i64) -> i64;\n@intrinsic(\"llvm.ctlz.i64\", false) pub fn clz(x: i64) -> i64;\n@intrinsic(\"llvm.ctpop.i64\") pub fn popcnt(x: i64) -> i64;\n@intrinsic(\"llvm.bswap.i64\") pub fn bswap(x: i64) -> i64;\n@intrinsic(\"llvm.fshl.i64\") pub fn rotl(x: i64, r: i64) -> i64;\n@intrinsic(\"llvm.fshr.i64\") pub fn rotr(x: i64, r: i64) -> i64;\n@extern(\"kf_rt_bits_blsr\") pub fn blsr(x: i64) -> i64;\n\n@module(\"hint\")\n@intrinsic(\"llvm.assume\") pub fn assume(cond: i64) -> i64;\n@intrinsic(\"llvm.expect.i64\", 1) pub fn likely(cond: i64) -> i64;\n@intrinsic(\"llvm.expect.i64\", 0) pub fn unlikely(cond: i64) -> i64;\n\n@module(\"math\")\n@extern(\"kf_rt_math_abs\") pub fn abs(x: i64) -> i64;\n@extern(\"kf_rt_math_min\") pub fn min(a: i64, b: i64) -> i64;\n@extern(\"kf_rt_math_max\") pub fn max(a: i64, b: i64) -> i64;\n@extern(\"kf_rt_math_clamp\") pub fn clamp(x: i64, lo: i64, hi: i64) -> i64;\n\n@module(\"prelude\")\n@extern(\"kf_rt_prelude_some\") pub fn some(x: i64) -> Exist;\n@extern(\"kf_rt_prelude_none\") pub fn none() -> Exist;\n@extern(\"kf_rt_prelude_ok\") pub fn ok(x: i64) -> Exist;\n@extern(\"kf_rt_prelude_err\") pub fn err(x: i64) -> Exist;\n@extern(\"kf_rt_prelude_is_some\") pub fn is_some(e: Exist) -> i64;\n@extern(\"kf_rt_prelude_is_some\") pub fn is_ok(e: Exist) -> i64;\n@extern(\"kf_rt_prelude_unwrap_or\") pub fn unwrap_or(e: Exist, def: i64) -> i64;\n\n@module(\"test\")\n@extern(\"kf_rt_test_assert_eq\") pub fn assert_eq(a: i64, b: i64) -> i64;\n@extern(\"kf_rt_test_assert_true\") pub fn assert_true(c: i64) -> i64;\n\n@module(\"\")\n";
+  let kampferWasmMod = null;
+  let kampferWasmLoadError = null;
+  let kampferWasmPromise = null;
+
+  async function loadRealKampferWasm() {
+    if (kampferWasmMod) return kampferWasmMod;
+    if (kampferWasmLoadError) return null;
+    if (!kampferWasmPromise) {
+      kampferWasmPromise = (async () => {
+        try {
+          const resp = await fetch('kampfer.wasm');
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          const bytes = await resp.arrayBuffer();
+          kampferWasmMod = await WebAssembly.compile(bytes);
+          return kampferWasmMod;
+        } catch (e) {
+          kampferWasmLoadError = e.message || String(e);
+          return null;
+        }
+      })();
+    }
+    return kampferWasmPromise;
+  }
+
+  function parseKampferDiagBlocks(rawBlocks, src) {
+    const srcLines = src.split('\n');
+    const out = [];
+    for (const blk of rawBlocks) {
+      const m = blk.match(/^error\[([A-Z0-9]+)\]:\s*([^\n]+)/);
+      if (!m) continue;
+      const code = m[1];
+      const msg = m[2].trim();
+      const lm = blk.match(/-->\s+[^:]+:(\d+):(\d+)/);
+      const line = lm ? parseInt(lm[1], 10) : 1;
+      const col = lm ? parseInt(lm[2], 10) : 1;
+      out.push({
+        code, line, col, len: 1, msg,
+        help: 'reported directly by self-hosted kampfer.wasm v0.5.0',
+        snippet: srcLines[line - 1] || ''
+      });
+    }
+    return out;
+  }
+
+  function runRealKampferWasm(sourceText) {
+    const t0 = performance.now();
+    let mem = null;
+    const strings = new Map();
+    const vecs = new Map();
+    const sbs = new Map();
+    let nextHandle = 0x100000000n;
+    const rawDiags = [];
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+
+    function readStr(h) {
+      if (strings.has(h)) return strings.get(h);
+      const ptr = Number(h);
+      if (!mem || ptr <= 0 || ptr >= mem.buffer.byteLength) return '';
+      const u8 = new Uint8Array(mem.buffer);
+      let end = ptr;
+      while (end < u8.length && u8[end] !== 0) end++;
+      return decoder.decode(u8.subarray(ptr, end));
+    }
+    function internStr(s) {
+      const h = nextHandle++;
+      strings.set(h, s);
+      return h;
+    }
+
+    const imports = {
+      env: {
+        kf_rt_str_len: (h) => BigInt(encoder.encode(readStr(h)).length),
+        kf_rt_str_byte_at: (h, i) => {
+          const b = encoder.encode(readStr(h));
+          const idx = Number(i);
+          return (idx >= 0 && idx < b.length) ? BigInt(b[idx]) : 0n;
+        },
+        kf_rt_str_eq: (a, b) => readStr(a) === readStr(b) ? 1n : 0n,
+        kf_rt_str_slice: (h, a, b) => {
+          const buf = encoder.encode(readStr(h));
+          const s = Math.max(0, Number(a)), e = Math.min(buf.length, Number(b));
+          return internStr(decoder.decode(buf.subarray(s, Math.max(s, e))));
+        },
+        kf_rt_str_concat: (a, b) => internStr(readStr(a) + readStr(b)),
+        kf_rt_str_from_i64: (n) => internStr(n.toString()),
+        kf_rt_str_starts_with: (a, b) => readStr(a).startsWith(readStr(b)) ? 1n : 0n,
+        kf_rt_str_ends_with: (a, b) => readStr(a).endsWith(readStr(b)) ? 1n : 0n,
+        kf_rt_str_contains: (a, b) => readStr(a).includes(readStr(b)) ? 1n : 0n,
+        kf_rt_str_find: (a, b) => BigInt(readStr(a).indexOf(readStr(b))),
+        kf_rt_str_parse_i64: (h) => { try { return BigInt(parseInt(readStr(h), 10) || 0); } catch { return 0n; } },
+        kf_rt_vec_new: () => { const h = nextHandle++; vecs.set(h, []); return h; },
+        kf_rt_vec_len: (h) => BigInt((vecs.get(h) || []).length),
+        kf_rt_vec_push: (h, v) => { const a = vecs.get(h); if (a) a.push(v); return 0n; },
+        kf_rt_vec_get: (h, i) => { const a = vecs.get(h); const idx = Number(i); return (a && idx >= 0 && idx < a.length) ? a[idx] : 0n; },
+        kf_rt_vec_set: (h, i, v) => { const a = vecs.get(h); const idx = Number(i); if (a) a[idx] = v; return 0n; },
+        kf_rt_vec_drop: (h) => { vecs.delete(h); return 0n; },
+        kf_rt_sb_new: () => { const h = nextHandle++; sbs.set(h, []); return h; },
+        kf_rt_sb_push: (h, s) => { const a = sbs.get(h); if (a) a.push(readStr(s)); return 0n; },
+        kf_rt_sb_push_byte: (h, b) => { const a = sbs.get(h); if (a) a.push(String.fromCharCode(Number(b) & 255)); return 0n; },
+        kf_rt_sb_push_i64: (h, n) => { const a = sbs.get(h); if (a) a.push(n.toString()); return 0n; },
+        kf_rt_sb_to_str: (h) => internStr((sbs.get(h) || []).join('')),
+        kf_rt_println_str: (h) => { rawDiags.push(readStr(h)); return 0n; },
+        kf_rt_println_i64: (n) => { rawDiags.push(n.toString()); return 0n; },
+        kf_rt_fs_exists: (h) => readStr(h) === 'runtime/builtins.kf' ? 1n : 0n,
+        kf_rt_fs_read: (h) => readStr(h) === 'runtime/builtins.kf' ? internStr(KAMPFER_BUILTINS_KF) : internStr(''),
+        kf_rt_sys_env: () => internStr(''),
+      }
+    };
+
+    const inst = new WebAssembly.Instance(kampferWasmMod, imports);
+    mem = inst.exports.memory;
+    const irHandle = inst.exports.kf_fn_compile_to_llvm_target(internStr(sourceText), 3n);
+    const ir = readStr(irHandle);
+    const compileMs = performance.now() - t0;
+    const diags = parseKampferDiagBlocks(rawDiags, sourceText);
+    return { ok: diags.length === 0 && ir.length > 0, diags, llvm: ir, compileMs };
+  }
+
   let lastWasmBytes = null;
 
   async function runPlayground() {
@@ -1083,12 +1207,29 @@ pub fn main() -> i64 {
     statusEl.textContent = 'COMPILING...';
     statusEl.className = '';
 
+    const wasmMod = await loadRealKampferWasm();
     const res = compileKampfer(src);
+    let usingRealWasm = false;
+    if (wasmMod) {
+      try {
+        const wr = runRealKampferWasm(src);
+        usingRealWasm = true;
+        res.diags = wr.diags;
+        res.ok = wr.ok;
+        res.compileMs = wr.compileMs;
+        if (wr.llvm && wr.llvm.length > 0) res.llvm = wr.llvm;
+        else if (wr.diags.length > 0) res.llvm = '; Compilation aborted by kampfer.wasm v0.5.0 due to ' + wr.diags.length + ' error(s).';
+      } catch (we) {
+        res.proofs.push('[kampfer.wasm runtime error: ' + (we.message || we) + ']');
+      }
+    } else if (kampferWasmLoadError) {
+      res.proofs.push('[note: serve over HTTP to run real kampfer.wasm (' + kampferWasmLoadError + ')]');
+    }
     renderDiagnostics(res.diags, res.proofs);
 
     document.getElementById('m-errors').textContent = String(res.diags.length);
     document.getElementById('m-proofs').textContent = String(res.proofs.length);
-    document.getElementById('m-compile').textContent = res.compileMs.toFixed(2) + ' ms';
+    document.getElementById('m-compile').textContent = res.compileMs.toFixed(2) + ' ms' + (usingRealWasm ? ' (kampfer.wasm)' : ' (fallback)');
     document.getElementById('out-llvm').textContent = res.llvm;
 
     if (res.diags.length > 0) {
