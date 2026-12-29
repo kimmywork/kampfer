@@ -14,6 +14,8 @@ use raw_ir
 use parallel
 use runtime_core
 use runtime_hw
+use proof_kernel
+use verify_semantics
 
 pub fn compile_unit_to_llvm(
     user_src: str,
@@ -78,6 +80,16 @@ pub fn compile_unit_to_llvm(
     if mir_dt_err > 0 { return "" }
     let pf_err = ast_verify_proofs(ast_pool, ast_fns, src, sm_paths, sm_starts, sm_ends)
     if pf_err > 0 { return "" }
+    let pk_errs = Vec.with_capacity(8)
+    let pk_err = kern_verify_all_theorems(ast_pool, pk_errs)
+    if pk_err > 0 {
+        var pei: i64 = 0
+        while pei < pk_errs.len() {
+            println_str(pk_errs[pei])
+            pei += 1
+        }
+        return ""
+    }
 
     // 4. Lower AST/MIR -> LLVM 19 IR via IrBuilder + intrinsics/raw_ir + runtime
     mcg_compile_to_llvm_full(
@@ -135,12 +147,44 @@ pub fn detect_host_target() -> i64 {
 fn main() -> i64 {
     let argc = args.count()
     if argc < 1 {
-        println_str("kampfer 0.5.0 (zero-C pure-MIR self-hosted LLVM 19 IR compiler)")
+        println_str("kampfer 0.6.0 (zero-C pure-MIR self-hosted LLVM 19 IR compiler)")
         return 0
     }
     let cmd = args.get(0)
     if str.eq(cmd, "--version") == 1 || str.eq(cmd, "version") == 1 {
-        println_str("kampfer 0.5.0 (zero-C pure-MIR multi-module LLVM IR: generics, dependent types, x86-64/arm64/wasm32)")
+        println_str("kampfer 0.6.0 (zero-C pure-MIR multi-module LLVM IR: generics, dependent types, x86-64/arm64/wasm32)")
+        return 0
+    }
+    if str.eq(cmd, "verify") == 1 && argc >= 2 {
+        let in_path = args.get(1)
+        let sm_paths = Vec.with_capacity(32)
+        let sm_mods = Vec.with_capacity(32)
+        let sm_starts = Vec.with_capacity(32)
+        let sm_ends = Vec.with_capacity(32)
+        let alias_k = Vec.with_capacity(16)
+        let alias_v = Vec.with_capacity(16)
+        let lerr = Vec.with_capacity(2)
+        lerr.push(0)
+        let src = load_program_with_map(in_path, sm_paths, sm_mods, sm_starts, sm_ends, alias_k, alias_v, lerr)
+        if lerr[0] > 0 { return 1 }
+        let tk = Vec.with_capacity(4096)
+        let ts = Vec.with_capacity(4096)
+        let te = Vec.with_capacity(4096)
+        lex_all(src, tk, ts, te)
+        let ast_fns = Vec.with_capacity(64)
+        let ast_pool = ast_parse_program(src, tk, ts, te, ast_fns)
+        let pk_errs = Vec.with_capacity(8)
+        let n_err = kern_verify_all_theorems(ast_pool, pk_errs)
+        let n_thm = kern_count_theorems(ast_pool)
+        if n_err > 0 {
+            var pei: i64 = 0
+            while pei < pk_errs.len() {
+                println_str(pk_errs[pei])
+                pei += 1
+            }
+            return 1
+        }
+        println_str(str.concat("[kampfer] proof kernel verified ", str.concat(str.from_i64(n_thm), " theorem(s) with 0 error(s) (100% erased at codegen)")))
         return 0
     }
     if str.eq(cmd, "check") == 1 && argc >= 2 {

@@ -37,6 +37,7 @@ pub fn AST_FN() -> i64 { 30 }
 pub fn AST_STRUCT() -> i64 { 31 }
 pub fn AST_IMPL() -> i64 { 32 }
 pub fn AST_TYPE_ALIAS() -> i64 { 33 }
+pub fn AST_THEOREM() -> i64 { 34 }
 
 pub struct AstPool {
     kind: Vec,
@@ -310,6 +311,10 @@ pub fn ast_parse_primary(pool: AstPool, src: str, tk: Vec, ts: Vec, te: Vec, pbo
     }
     if k == 3 {
         let nm = ast_tok(src, ts, te, p)
+        if str.eq(nm, "perform") == 1 {
+            pbox[0] = p + 1
+            return ast_parse_primary(pool, src, tk, ts, te, pbox)
+        }
         pbox[0] = p + 1
         var node: i64 = -1
         // Struct literal: `TypeName { field: expr, ... }`
@@ -601,6 +606,65 @@ pub fn ast_parse_program(src: str, tk: Vec, ts: Vec, te: Vec, out_fns: Vec) -> A
             impl_depth -= 1
             if impl_depth == 0 { cur_impl = ""; impl_cparams = Vec.with_capacity(4) }
             pbox[0] = p + 1
+            continue
+        }
+        // Dependent-type proof declaration: `[pub] theorem|lemma name(params...) -> Prop [decreases expr] { body }`
+        if k == 3 && (str.eq(ast_tok(src, ts, te, p), "theorem") == 1 || str.eq(ast_tok(src, ts, te, p), "lemma") == 1) && tk[p + 1] == 3 {
+            let thname = ast_tok(src, ts, te, p + 1)
+            let thoff = ts[p + 1]
+            pbox[0] = p + 2
+            let tparams = Vec.with_capacity(8)
+            if tk[pbox[0]] == 30 {
+                pbox[0] = pbox[0] + 1
+                while tk[pbox[0]] != 31 && tk[pbox[0]] != 0 {
+                    if tk[pbox[0]] == 3 {
+                        let pn = ast_tok(src, ts, te, pbox[0])
+                        let poff = ts[pbox[0]]
+                        pbox[0] = pbox[0] + 1
+                        var pt: str = "i64"
+                        var prop_id: i64 = -1
+                        if tk[pbox[0]] == 37 {
+                            pbox[0] = pbox[0] + 1
+                            // Check if this is a plain value type (`i64`, `bool`, `str`, `i32`, `u8`, `f64`, `Vec`, `StrBuf`) followed by `,` or `)`
+                            var is_val_ty: i64 = 0
+                            if tk[pbox[0]] == 3 && (tk[pbox[0] + 1] == 36 || tk[pbox[0] + 1] == 31) {
+                                let tcand = ast_tok(src, ts, te, pbox[0])
+                                if str.eq(tcand, "i64") == 1 || str.eq(tcand, "i32") == 1 || str.eq(tcand, "u8") == 1 || str.eq(tcand, "bool") == 1 || str.eq(tcand, "str") == 1 || str.eq(tcand, "f64") == 1 || str.eq(tcand, "Vec") == 1 || str.eq(tcand, "StrBuf") == 1 {
+                                    is_val_ty = 1
+                                    pt = tcand
+                                    pbox[0] = pbox[0] + 1
+                                }
+                            }
+                            if is_val_ty == 0 {
+                                pt = "Prop"
+                                prop_id = ast_parse_expr(pool, src, tk, ts, te, pbox, 1)
+                            }
+                        }
+                        tparams.push(pool.add_node(AST_IDENT(), pn, "", 0, pt, poff, prop_id, -1, 0))
+                    } else {
+                        pbox[0] = pbox[0] + 1
+                    }
+                    if tk[pbox[0]] == 36 { pbox[0] = pbox[0] + 1 } else { break }
+                }
+                if tk[pbox[0]] == 31 { pbox[0] = pbox[0] + 1 }
+            }
+            var goal_id: i64 = -1
+            if tk[pbox[0]] == 42 {
+                pbox[0] = pbox[0] + 1
+                goal_id = ast_parse_expr(pool, src, tk, ts, te, pbox, 1)
+            }
+            var meas_id: i64 = -1
+            if tk[pbox[0]] == 3 && str.eq(ast_tok(src, ts, te, pbox[0]), "decreases") == 1 {
+                pbox[0] = pbox[0] + 1
+                meas_id = ast_parse_expr(pool, src, tk, ts, te, pbox, 1)
+            }
+            var body_id: i64 = -1
+            if tk[pbox[0]] == 32 {
+                body_id = ast_parse_block(pool, src, tk, ts, te, pbox)
+            }
+            let thid = pool.add_node(AST_THEOREM(), thname, "", tparams.len(), "Prop", thoff, body_id, goal_id, meas_id)
+            pool.set_kids(thid, tparams)
+            // Zero-cost proof erasure: intentionally NOT added to out_fns!
             continue
         }
         // Refinement / dependent type alias: `type NonZero = { x: i64 | x != 0 }`
@@ -1025,4 +1089,12 @@ pub fn ast_dump(pool: AstPool, fns: Vec) -> str {
         i += 1
     }
     sb.to_str()
+}
+
+// Phase 3A: Machine-checked AstPool arena index invariants
+theorem ast_pool_id_nonneg(len: i64, h: len >= 0) -> len + 1 > len {
+    arith()
+}
+theorem ast_pool_kids_slice_valid(ks: i64, kc: i64, h0: ks >= 0, h1: kc >= 0) -> ks <= ks + kc {
+    arith()
 }

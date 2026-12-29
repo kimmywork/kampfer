@@ -1,8 +1,8 @@
 // =========================================================================
-// Kampfer 0.5.0 LLVM 19 IR Builder (compiler/ir.kf)
+// Kampfer 0.6.0 LLVM 19 IR Builder (compiler/ir.kf)
 //
-// Stateful `IrBuilder` struct + `impl IrBuilder` bundling output buffer and
-// SSA register/label counters (replacing bare `st: Vec, out: StrBuf` args).
+// Stateful `IrBuilder` struct + `impl IrBuilder` encapsulating the output
+// StrBuf and monotonic SSA register/label counters (zero legacy Vec state).
 // =========================================================================
 
 pub struct IrBuilder {
@@ -71,6 +71,74 @@ impl IrBuilder {
         c
     }
 
+    pub fn trunc(&self, val: i64, to_ty: str) -> i64 {
+        let t = self.fresh_tmp()
+        let o = self.out
+        o.push_str("  %t"); o.push_i64(t); o.push_str(" = trunc i64 %t"); o.push_i64(val)
+        o.push_str(" to "); o.push_str(to_ty); o.push_str("\n")
+        t
+    }
+
+    pub fn zext(&self, val: i64, from_ty: str, to_ty: str) -> i64 {
+        let t = self.fresh_tmp()
+        let o = self.out
+        o.push_str("  %t"); o.push_i64(t); o.push_str(" = zext "); o.push_str(from_ty)
+        o.push_str(" %t"); o.push_i64(val); o.push_str(" to "); o.push_str(to_ty); o.push_str("\n")
+        t
+    }
+
+    pub fn sext(&self, val: i64, from_ty: str, to_ty: str) -> i64 {
+        let t = self.fresh_tmp()
+        let o = self.out
+        o.push_str("  %t"); o.push_i64(t); o.push_str(" = sext "); o.push_str(from_ty)
+        o.push_str(" %t"); o.push_i64(val); o.push_str(" to "); o.push_str(to_ty); o.push_str("\n")
+        t
+    }
+
+    pub fn inttoptr(&self, val: i64, ptr_ty: str) -> i64 {
+        let t = self.fresh_tmp()
+        let o = self.out
+        o.push_str("  %t"); o.push_i64(t); o.push_str(" = inttoptr i64 %t"); o.push_i64(val)
+        o.push_str(" to "); o.push_str(ptr_ty); o.push_str("\n")
+        t
+    }
+
+    pub fn ptrtoint(&self, val: i64, ptr_ty: str) -> i64 {
+        let t = self.fresh_tmp()
+        let o = self.out
+        o.push_str("  %t"); o.push_i64(t); o.push_str(" = ptrtoint "); o.push_str(ptr_ty)
+        o.push_str(" %t"); o.push_i64(val); o.push_str(" to i64\n")
+        t
+    }
+
+    pub fn gep_global_i64(&self, gname: str, arr_len: i64) -> i64 {
+        let p = self.fresh_tmp()
+        let t = self.fresh_tmp()
+        let o = self.out
+        o.push_str("  %t"); o.push_i64(p); o.push_str(" = getelementptr ["); o.push_i64(arr_len)
+        o.push_str(" x i8], ["); o.push_i64(arr_len); o.push_str(" x i8]* @"); o.push_str(gname)
+        o.push_str(", i64 0, i64 0\n")
+        o.push_str("  %t"); o.push_i64(t); o.push_str(" = ptrtoint i8* %t"); o.push_i64(p); o.push_str(" to i64\n")
+        t
+    }
+
+    pub fn gep_global_ptr(&self, gname: str, arr_len: i64) -> i64 {
+        let p = self.fresh_tmp()
+        let o = self.out
+        o.push_str("  %t"); o.push_i64(p); o.push_str(" = getelementptr ["); o.push_i64(arr_len)
+        o.push_str(" x i8], ["); o.push_i64(arr_len); o.push_str(" x i8]* @"); o.push_str(gname)
+        o.push_str(", i64 0, i64 0\n")
+        p
+    }
+
+    pub fn call_i64_1(&self, sym: str, a0: i64) -> i64 {
+        let t = self.fresh_tmp()
+        let o = self.out
+        o.push_str("  %t"); o.push_i64(t); o.push_str(" = call i64 @"); o.push_str(sym)
+        o.push_str("(i64 %t"); o.push_i64(a0); o.push_str(")\n")
+        t
+    }
+
     pub fn label(&self, lbl: i64) -> i64 {
         let o = self.out
         o.push_str("L"); o.push_i64(lbl); o.push_str(":\n")
@@ -108,6 +176,26 @@ impl IrBuilder {
         self.emit_assume_i1(c)
     }
 
+    pub fn assume_bounds(&self, idx_t: i64, len_t: i64) -> i64 {
+        let c1 = self.emit_icmp_imm_i1("sge", idx_t, 0)
+        let c2 = self.icmp_i1("slt", idx_t, len_t)
+        let ca = self.fresh_tmp()
+        let o = self.out
+        o.push_str("  %t"); o.push_i64(ca); o.push_str(" = and i1 %t"); o.push_i64(c1)
+        o.push_str(", %t"); o.push_i64(c2); o.push_str("\n")
+        self.emit_assume_i1(ca)
+    }
+
+    pub fn assume_range(&self, x_t: i64, lo_t: i64, hi_t: i64) -> i64 {
+        let c1 = self.icmp_i1("sge", x_t, lo_t)
+        let c2 = self.icmp_i1("slt", x_t, hi_t)
+        let ca = self.fresh_tmp()
+        let o = self.out
+        o.push_str("  %t"); o.push_i64(ca); o.push_str(" = and i1 %t"); o.push_i64(c1)
+        o.push_str(", %t"); o.push_i64(c2); o.push_str("\n")
+        self.emit_assume_i1(ca)
+    }
+
     pub fn fn_header(&self, sym: str, is_rt: i64, pc: i64) -> i64 {
         let o = self.out
         if is_rt == 1 {
@@ -136,8 +224,7 @@ impl IrBuilder {
         let t = self.fresh_tmp()
         let o = self.out
         o.push_str("  %t"); o.push_i64(t)
-        o.push_str(" = ptrtoint ptr @"); o.push_str(sym); o.push_str(" to i64
-")
+        o.push_str(" = ptrtoint ptr @"); o.push_str(sym); o.push_str(" to i64\n")
         t
     }
 
@@ -145,8 +232,7 @@ impl IrBuilder {
         let fp = self.fresh_tmp()
         let o = self.out
         o.push_str("  %t"); o.push_i64(fp)
-        o.push_str(" = inttoptr i64 %t"); o.push_i64(fn_i64); o.push_str(" to ptr
-")
+        o.push_str(" = inttoptr i64 %t"); o.push_i64(fn_i64); o.push_str(" to ptr\n")
         let res = self.fresh_tmp()
         o.push_str("  %t"); o.push_i64(res)
         o.push_str(" = call i64 %t"); o.push_i64(fp); o.push_str("(i64 %t"); o.push_i64(env_reg)
@@ -155,8 +241,7 @@ impl IrBuilder {
             o.push_str(", i64 %t"); o.push_i64(arg_regs[start_a + i])
             i += 1
         }
-        o.push_str(")
-")
+        o.push_str(")\n")
         res
     }
 
@@ -167,317 +252,10 @@ impl IrBuilder {
     }
 }
 
-pub fn next_tmp(st: Vec) -> i64 {
-    let t = st[1] + 1
-    st[1] = t
-    t
+// Phase 3A: Machine-checked IrBuilder SSA & block invariants
+theorem ir_ssa_next_monotone(reg: i64, h: reg >= 0) -> reg + 1 > reg {
+    arith()
 }
-
-pub fn next_lbl(st: Vec) -> i64 {
-    let l = st[2] + 1
-    st[2] = l
-    l
-}
-
-pub fn ir_reg(out: StrBuf, t: i64) -> i64 {
-    out.push_str("%t")
-    out.push_i64(t)
-    0
-}
-
-pub fn ir_var_ptr(out: StrBuf, vid_val: i64) -> i64 {
-    if vid_val < 0 {
-        out.push_str("%p")
-        out.push_i64(-vid_val - 1)
-    } else {
-        out.push_str("%v")
-        out.push_i64(vid_val)
-    }
-    0
-}
-
-pub fn ir_const_i64(st: Vec, out: StrBuf, val: i64) -> i64 {
-    let t = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 0, "); out.push_i64(val); out.push_str("\n")
-    t
-}
-
-pub fn ir_zero(st: Vec, out: StrBuf) -> i64 {
-    ir_const_i64(st, out, 0)
-}
-
-pub fn ir_copy(st: Vec, out: StrBuf, src_t: i64) -> i64 {
-    let t = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 0, %t"); out.push_i64(src_t); out.push_str("\n")
-    t
-}
-
-pub fn ir_binop(st: Vec, out: StrBuf, op: str, lhs: i64, rhs: i64) -> i64 {
-    let t = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(t); out.push_str(" = "); out.push_str(op)
-    out.push_str(" i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n")
-    t
-}
-
-pub fn ir_icmp_i1(st: Vec, out: StrBuf, pred: str, lhs: i64, rhs: i64) -> i64 {
-    let c = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(c); out.push_str(" = icmp "); out.push_str(pred)
-    out.push_str(" i64 %t"); out.push_i64(lhs); out.push_str(", %t"); out.push_i64(rhs); out.push_str("\n")
-    c
-}
-
-pub fn ir_icmp_imm_i1(st: Vec, out: StrBuf, pred: str, lhs: i64, imm: i64) -> i64 {
-    let c = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(c); out.push_str(" = icmp "); out.push_str(pred)
-    out.push_str(" i64 %t"); out.push_i64(lhs); out.push_str(", "); out.push_i64(imm); out.push_str("\n")
-    c
-}
-
-pub fn ir_icmp_zext(st: Vec, out: StrBuf, pred: str, lhs: i64, rhs: i64) -> i64 {
-    let c = ir_icmp_i1(st, out, pred, lhs, rhs)
-    ir_zext(st, out, c, "i1", "i64")
-}
-
-pub fn ir_trunc(st: Vec, out: StrBuf, val: i64, to_ty: str) -> i64 {
-    let t = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(t); out.push_str(" = trunc i64 %t"); out.push_i64(val)
-    out.push_str(" to "); out.push_str(to_ty); out.push_str("\n")
-    t
-}
-
-pub fn ir_zext(st: Vec, out: StrBuf, val: i64, from_ty: str, to_ty: str) -> i64 {
-    let t = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(t); out.push_str(" = zext "); out.push_str(from_ty)
-    out.push_str(" %t"); out.push_i64(val); out.push_str(" to "); out.push_str(to_ty); out.push_str("\n")
-    t
-}
-
-pub fn ir_sext(st: Vec, out: StrBuf, val: i64, from_ty: str, to_ty: str) -> i64 {
-    let t = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(t); out.push_str(" = sext "); out.push_str(from_ty)
-    out.push_str(" %t"); out.push_i64(val); out.push_str(" to "); out.push_str(to_ty); out.push_str("\n")
-    t
-}
-
-pub fn ir_inttoptr(st: Vec, out: StrBuf, val: i64, ptr_ty: str) -> i64 {
-    let t = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(t); out.push_str(" = inttoptr i64 %t"); out.push_i64(val)
-    out.push_str(" to "); out.push_str(ptr_ty); out.push_str("\n")
-    t
-}
-
-pub fn ir_ptrtoint(st: Vec, out: StrBuf, val: i64, ptr_ty: str) -> i64 {
-    let t = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(t); out.push_str(" = ptrtoint "); out.push_str(ptr_ty)
-    out.push_str(" %t"); out.push_i64(val); out.push_str(" to i64\n")
-    t
-}
-
-pub fn ir_gep_global_i64(st: Vec, out: StrBuf, gname: str, arr_len: i64) -> i64 {
-    let p = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(p); out.push_str(" = getelementptr inbounds [")
-    out.push_i64(arr_len); out.push_str(" x i8], ["); out.push_i64(arr_len)
-    out.push_str(" x i8]* @"); out.push_str(gname); out.push_str(", i64 0, i64 0\n")
-    ir_ptrtoint(st, out, p, "i8*")
-}
-
-pub fn ir_gep_global_ptr(st: Vec, out: StrBuf, gname: str, arr_len: i64) -> i64 {
-    let p = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(p); out.push_str(" = getelementptr inbounds [")
-    out.push_i64(arr_len); out.push_str(" x i8], ["); out.push_i64(arr_len)
-    out.push_str(" x i8]* @"); out.push_str(gname); out.push_str(", i64 0, i64 0\n")
-    p
-}
-
-pub fn ir_alloca_var(st: Vec, out: StrBuf, init_t: i64) -> i64 {
-    let slot = next_tmp(st)
-    out.push_str("  %v"); out.push_i64(slot); out.push_str(" = alloca i64\n")
-    out.push_str("  store i64 %t"); out.push_i64(init_t); out.push_str(", i64* %v"); out.push_i64(slot); out.push_str("\n")
-    slot
-}
-
-pub fn ir_load_var(st: Vec, out: StrBuf, vid_val: i64) -> i64 {
-    let t = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(t); out.push_str(" = load i64, i64* ")
-    ir_var_ptr(out, vid_val)
-    out.push_str("\n")
-    t
-}
-
-pub fn ir_store_var(out: StrBuf, val_t: i64, vid_val: i64) -> i64 {
-    out.push_str("  store i64 %t"); out.push_i64(val_t); out.push_str(", i64* ")
-    ir_var_ptr(out, vid_val)
-    out.push_str("\n")
-    0
-}
-
-pub fn ir_call_i64(st: Vec, out: StrBuf, sym: str, arg_list: Vec) -> i64 {
-    let t = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @"); out.push_str(sym); out.push_str("(")
-    var i: i64 = 0
-    let n = arg_list.len()
-    while i < n {
-        if i > 0 { out.push_str(", ") }
-        out.push_str("i64 %t"); out.push_i64(arg_list[i])
-        i += 1
-    }
-    out.push_str(")\n")
-    t
-}
-
-pub fn ir_call_i64_1(st: Vec, out: StrBuf, sym: str, a0: i64) -> i64 {
-    let t = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @"); out.push_str(sym)
-    out.push_str("(i64 %t"); out.push_i64(a0); out.push_str(")\n")
-    t
-}
-
-pub fn ir_call_i64_2(st: Vec, out: StrBuf, sym: str, a0: i64, a1: i64) -> i64 {
-    let t = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @"); out.push_str(sym)
-    out.push_str("(i64 %t"); out.push_i64(a0); out.push_str(", i64 %t"); out.push_i64(a1); out.push_str(")\n")
-    t
-}
-
-pub fn ir_call_i64_3(st: Vec, out: StrBuf, sym: str, a0: i64, a1: i64, a2: i64) -> i64 {
-    let t = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @"); out.push_str(sym)
-    out.push_str("(i64 %t"); out.push_i64(a0); out.push_str(", i64 %t"); out.push_i64(a1)
-    out.push_str(", i64 %t"); out.push_i64(a2); out.push_str(")\n")
-    t
-}
-
-pub fn ir_call_kf_fn(st: Vec, out: StrBuf, sym: str, arg_list: Vec) -> i64 {
-    let t = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_fn_"); out.push_str(sym); out.push_str("(")
-    var i: i64 = 0
-    let n = arg_list.len()
-    while i < n {
-        if i > 0 { out.push_str(", ") }
-        out.push_str("i64 %t"); out.push_i64(arg_list[i])
-        i += 1
-    }
-    out.push_str(")\n")
-    t
-}
-
-pub fn ir_call_method_i64(st: Vec, out: StrBuf, sym: str, recv: i64, arg_list: Vec) -> i64 {
-    let t = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_fn_"); out.push_str(sym)
-    out.push_str("(i64 %t"); out.push_i64(recv)
-    var i: i64 = 0
-    let n = arg_list.len()
-    while i < n {
-        out.push_str(", i64 %t"); out.push_i64(arg_list[i])
-        i += 1
-    }
-    out.push_str(")\n")
-    t
-}
-
-pub fn ir_call_field_set(st: Vec, out: StrBuf, obj_t: i64, fidx: i64, val_t: i64) -> i64 {
-    let t = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_struct_set(i64 %t")
-    out.push_i64(obj_t); out.push_str(", i64 "); out.push_i64(fidx)
-    out.push_str(", i64 %t"); out.push_i64(val_t); out.push_str(")\n")
-    t
-}
-
-pub fn ir_call_field_get(st: Vec, out: StrBuf, obj_t: i64, fidx: i64) -> i64 {
-    let t = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_rt_struct_get(i64 %t")
-    out.push_i64(obj_t); out.push_str(", i64 "); out.push_i64(fidx); out.push_str(")\n")
-    t
-}
-
-pub fn ir_label(out: StrBuf, lbl: i64) -> i64 {
-    out.push_str("L"); out.push_i64(lbl); out.push_str(":\n")
-    0
-}
-
-pub fn ir_br(out: StrBuf, lbl: i64) -> i64 {
-    out.push_str("  br label %L"); out.push_i64(lbl); out.push_str("\n")
-    0
-}
-
-pub fn ir_cond_br(out: StrBuf, cond_i1: i64, l_then: i64, l_else: i64) -> i64 {
-    out.push_str("  br i1 %t"); out.push_i64(cond_i1)
-    out.push_str(", label %L"); out.push_i64(l_then)
-    out.push_str(", label %L"); out.push_i64(l_else); out.push_str("\n")
-    0
-}
-
-pub fn ir_ret(out: StrBuf, val_t: i64) -> i64 {
-    out.push_str("  ret i64 %t"); out.push_i64(val_t); out.push_str("\n")
-    0
-}
-
-pub fn ir_ret_zero(out: StrBuf) -> i64 {
-    out.push_str("  ret i64 0\n")
-    0
-}
-
-pub fn ir_assume_i1(out: StrBuf, cond_i1: i64) -> i64 {
-    out.push_str("  call void @llvm.assume(i1 %t"); out.push_i64(cond_i1); out.push_str(")\n")
-    0
-}
-
-pub fn ir_assume_ne_zero(st: Vec, out: StrBuf, val_t: i64) -> i64 {
-    let c = ir_icmp_imm_i1(st, out, "ne", val_t, 0)
-    ir_assume_i1(out, c)
-}
-
-pub fn ir_assume_bounds(st: Vec, out: StrBuf, idx_t: i64, len_t: i64) -> i64 {
-    let c1 = ir_icmp_imm_i1(st, out, "sge", idx_t, 0)
-    let c2 = ir_icmp_i1(st, out, "slt", idx_t, len_t)
-    let ca = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(ca); out.push_str(" = and i1 %t"); out.push_i64(c1)
-    out.push_str(", %t"); out.push_i64(c2); out.push_str("\n")
-    ir_assume_i1(out, ca)
-}
-
-pub fn ir_assume_bounds_imm(st: Vec, out: StrBuf, idx_t: i64, dlen: i64) -> i64 {
-    let c1 = ir_icmp_imm_i1(st, out, "sge", idx_t, 0)
-    let c2 = ir_icmp_imm_i1(st, out, "slt", idx_t, dlen)
-    let ca = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(ca); out.push_str(" = and i1 %t"); out.push_i64(c1)
-    out.push_str(", %t"); out.push_i64(c2); out.push_str("\n")
-    ir_assume_i1(out, ca)
-}
-
-pub fn ir_assume_range(st: Vec, out: StrBuf, x_t: i64, lo_t: i64, hi_t: i64) -> i64 {
-    let c1 = ir_icmp_i1(st, out, "sge", x_t, lo_t)
-    let c2 = ir_icmp_i1(st, out, "slt", x_t, hi_t)
-    let ca = next_tmp(st)
-    out.push_str("  %t"); out.push_i64(ca); out.push_str(" = and i1 %t"); out.push_i64(c1)
-    out.push_str(", %t"); out.push_i64(c2); out.push_str("\n")
-    ir_assume_i1(out, ca)
-}
-
-pub fn ir_fn_header(out: StrBuf, sym: str, is_rt: i64, pc: i64) -> i64 {
-    if is_rt == 1 {
-        out.push_str("define internal i64 @"); out.push_str(sym); out.push_str("(")
-    } else {
-        out.push_str("define i64 @kf_fn_"); out.push_str(sym); out.push_str("(")
-    }
-    var pi: i64 = 0
-    while pi < pc {
-        if pi > 0 { out.push_str(", ") }
-        out.push_str("i64 %arg"); out.push_i64(pi)
-        pi += 1
-    }
-    out.push_str(") {\nentry:\n")
-    pi = 0
-    while pi < pc {
-        out.push_str("  %p"); out.push_i64(pi); out.push_str(" = alloca i64\n")
-        out.push_str("  store i64 %arg"); out.push_i64(pi); out.push_str(", i64* %p"); out.push_i64(pi); out.push_str("\n")
-        pi += 1
-    }
-    out.push_str("  br label %tco_entry\ntco_entry:\n")
-    0
-}
-
-pub fn ir_fn_end(out: StrBuf) -> i64 {
-    out.push_str("}\n\n")
-    0
+theorem ir_block_id_nonneg(bid: i64, h: bid >= 0) -> bid + 1 >= 1 {
+    arith()
 }

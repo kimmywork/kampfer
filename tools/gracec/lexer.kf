@@ -94,6 +94,7 @@ pub fn kw_kind(s: str) -> i64 {
         if str.eq(s, "break") == 1 { return 22 }
     }
     if c0 == 99 {
+        if str.eq(s, "comptime") == 1 { return 105 }
         if str.eq(s, "continue") == 1 { return 23 }
         if str.eq(s, "const") == 1 { return 85 }
         if str.eq(s, "catch") == 1 { return 93 }

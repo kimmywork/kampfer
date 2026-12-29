@@ -383,9 +383,10 @@ pub fn mcg_first_arity(pool: AstPool, fname: str) -> i64 {
     let kd = pool.kind
     let nm = pool.name
     let kc = pool.kid_c
+    let lt = pool.lhs
     var i: i64 = 0
     while i < kd.len() {
-        if kd[i] == AST_FN() && str.eq(nm[i], fname) == 1 {
+        if kd[i] == AST_FN() && lt[i] >= 0 && str.eq(nm[i], fname) == 1 {
             return kc[i]
         }
         i += 1
@@ -446,7 +447,7 @@ pub fn mcg_resolve_method_sym(pool: AstPool, rnm: str, rty: str, mname: str, reg
         i += 1
     }
     // 3. Builtin Vec/StrBuf method fallback when receiver type is unknown
-    if str.len(rty) == 0 && (str.eq(mname, "push") == 1 || str.eq(mname, "len") == 1 || str.eq(mname, "drop") == 1 || str.eq(mname, "push_str") == 1 || str.eq(mname, "push_i64") == 1 || str.eq(mname, "push_byte") == 1 || str.eq(mname, "to_str") == 1) {
+    if (str.len(rty) == 0 || str.eq(rty, "i64") == 1) && (str.eq(mname, "push") == 1 || str.eq(mname, "len") == 1 || str.eq(mname, "drop") == 1 || str.eq(mname, "push_str") == 1 || str.eq(mname, "push_i64") == 1 || str.eq(mname, "push_byte") == 1 || str.eq(mname, "to_str") == 1) {
         return direct
     }
     // 4. Unique suffix match `*__mname`
@@ -463,8 +464,9 @@ pub fn mcg_resolve_method_sym(pool: AstPool, rnm: str, rty: str, mname: str, reg
     }
     // 5. Module-qualified free function call (e.g. `parallel.compile_and_link` -> `@mod:compile_and_link`)
     i = 0
+    let lt = pool.lhs
     while i < kd.len() {
-        if kd[i] == AST_FN() && str.eq(nm[i], mname) == 1 {
+        if kd[i] == AST_FN() && lt[i] >= 0 && str.eq(nm[i], mname) == 1 {
             return str.concat("@mod:", mname)
         }
         i += 1
@@ -1272,10 +1274,7 @@ pub fn mcg_emit_fn_llvm(pool: AstPool, fid: i64, out: StrBuf, str_out: StrBuf, s
                     let av = Vec.with_capacity(8)
                     var ma: i64 = 0
                     while ma < argc { av.push(pending_args[start_a + ma]); ma += 1 }
-                    let tst = Vec.with_capacity(2)
-                    tst.push(0); tst.push(b.tmp_cnt)
-                    let rt_t = emit_raw_call(rm, av, tst, out)
-                    b.tmp_cnt = tst[1]
+                    let rt_t = emit_raw_call(rm, av, b)
                     rnames.push(dst[ii]); rids.push(rt_t)
                     ii += 1; continue
                 }
@@ -1284,10 +1283,7 @@ pub fn mcg_emit_fn_llvm(pool: AstPool, fid: i64, out: StrBuf, str_out: StrBuf, s
                     let av = Vec.with_capacity(8)
                     var ma: i64 = 0
                     while ma < argc { av.push(pending_args[start_a + ma]); ma += 1 }
-                    let tst = Vec.with_capacity(2)
-                    tst.push(0); tst.push(b.tmp_cnt)
-                    let dt_t = emit_dep_hint(dm, av, tst, out)
-                    b.tmp_cnt = tst[1]
+                    let dt_t = emit_dep_hint(dm, av, b)
                     rnames.push(dst[ii]); rids.push(dt_t)
                     ii += 1; continue
                 }
@@ -1300,10 +1296,7 @@ pub fn mcg_emit_fn_llvm(pool: AstPool, fid: i64, out: StrBuf, str_out: StrBuf, s
                         let av = Vec.with_capacity(8)
                         var ma: i64 = 0
                         while ma < argc { av.push(pending_args[start_a + ma]); ma += 1 }
-                        let tst = Vec.with_capacity(2)
-                        tst.push(0); tst.push(b.tmp_cnt)
-                        let reg_t = emit_registered_call(ridx, reg_kind, reg_sym, reg_imm, av, argc, tst, out)
-                        b.tmp_cnt = tst[1]
+                        let reg_t = emit_registered_call(ridx, reg_kind, reg_sym, reg_imm, av, argc, b)
                         rnames.push(dst[ii]); rids.push(reg_t)
                         ii += 1; continue
                     }
@@ -1381,7 +1374,12 @@ pub fn mcg_emit_fn_llvm(pool: AstPool, fid: i64, out: StrBuf, str_out: StrBuf, s
                     out.push_str(" = call i64 @kf_rt_sb_to_str(i64 %t"); out.push_i64(recv_r); out.push_str(")\n")
                 } else if str.starts_with(ms, "@mod:") == 1 {
                     let fname2 = str.slice(ms, 5, str.len(ms))
-                    out.push_str(" = call i64 @kf_fn_"); out.push_str(fname2); out.push_str("(")
+                    var eff_fname2: str = fname2
+                    let mfa = mcg_first_arity(pool, fname2)
+                    if mfa >= 0 && mfa != argc {
+                        eff_fname2 = str.concat(fname2, str.concat("__a", str.from_i64(argc)))
+                    }
+                    out.push_str(" = call i64 @kf_fn_"); out.push_str(eff_fname2); out.push_str("(")
                     var ma: i64 = 0
                     while ma < argc {
                         if ma > 0 { out.push_str(", ") }
@@ -1922,6 +1920,7 @@ pub fn mcg_compile_to_llvm_full(
     var i: i64 = 0
     while i < fns.len() {
         let fid = fns[i]
+        if pool.lhs[fid] < 0 { i += 1; continue }
         let fn_n = nm[fid]
         let fn_key = str.concat(fn_n, str.concat("#", str.from_i64(pool.kid_c[fid])))
         var dup: i64 = 0

@@ -175,4 +175,8 @@
 @extern("kf_rt_test_assert_eq") pub fn assert_eq(a: i64, b: i64) -> i64;
 @extern("kf_rt_test_assert_true") pub fn assert_true(c: i64) -> i64;
 
+@module("Alloc")
+@extern("kf_rt_alloc") pub fn alloc(bytes: i64, align: i64) -> i64;
+@extern("kf_rt_free") pub fn free(ptr: i64, bytes: i64) -> i64;
+
 @module("")

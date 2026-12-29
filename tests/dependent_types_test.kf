@@ -1,0 +1,97 @@
+// =========================================================================
+// Kampfer 0.6.0 Dependent Types & Proof Kernel Positive Verification Suite
+// =========================================================================
+
+// 1. NbE definitional equality (constant folding + ring identities + commutativity)
+theorem nbe_const_add() -> Eq(2 + 3, 5) {
+    refl()
+}
+
+theorem nbe_add_zero(x: i64) -> Eq(x + 0, x) {
+    refl()
+}
+
+theorem nbe_mul_one(x: i64) -> Eq(x * 1, x) {
+    refl()
+}
+
+theorem nbe_add_comm(a: i64, b: i64) -> Eq(a + b, b + a) {
+    refl()
+}
+
+theorem nbe_sub_self(x: i64) -> Eq(x - x, 0) {
+    refl()
+}
+
+// 2. Equality combinators: sym, trans, subst
+theorem eq_sym_test(a: i64, b: i64, h: Eq(a, b)) -> Eq(b, a) {
+    sym(h)
+}
+
+theorem eq_trans_test(a: i64, b: i64, c: i64, h1: Eq(a, b), h2: Eq(b, c)) -> Eq(a, c) {
+    trans(h1, h2)
+}
+
+theorem eq_subst_test(a: i64, b: i64, h_eq: Eq(a, b), h_pos: a > 0) -> b > 0 {
+    subst(h_eq, h_pos)
+}
+
+// 3. Decidable linear arithmetic under hypotheses
+theorem arith_trans_lt(a: i64, b: i64, c: i64, h1: a < b, h2: b < c) -> a < c {
+    arith()
+}
+
+theorem arith_succ_pos(n: i64, h: n >= 0) -> n + 1 > 0 {
+    arith()
+}
+
+// 4. Dependent pair (Sigma / Exists)
+theorem exists_greater(x: i64) -> Exists(y, y > x) {
+    dpair(x + 1, arith())
+}
+
+theorem sigma_eq_witness(x: i64) -> Sigma(y, Eq(y, x + 2)) {
+    dpair(x + 2, refl())
+}
+
+// 5. Case split (`if` / `else`) with contradiction elimination on unreachable branch
+theorem case_split_pos_implies_ge1(x: i64, h: x >= 0) -> x >= 0 {
+    if x == 0 {
+        arith()
+    } else {
+        arith()
+    }
+}
+
+theorem case_split_nonzero_or_zero(x: i64, h: x >= 0) -> x + 1 >= 1 {
+    if x > 0 {
+        arith()
+    } else {
+        arith()
+    }
+}
+
+// 6. Recursive / inductive theorem with strict `decreases n` termination measure
+theorem nat_ind_nonneg(n: i64, h: n >= 0) -> n >= 0 decreases n {
+    if n == 0 {
+        arith()
+    } else {
+        let ih = nat_ind_nonneg(n - 1, arith())
+        arith()
+    }
+}
+
+// 7. Lemma chaining with verified precondition
+lemma pos_add_two(k: i64, hk: k >= 0) -> k + 2 > 0 {
+    let p1 = arith_succ_pos(k, hk)
+    arith()
+}
+
+theorem chain_lemma_caller(m: i64, hm: m >= 1) -> m + 2 > 0 {
+    pos_add_two(m, arith())
+}
+
+fn main() -> i64 {
+    println_str("DEPENDENT_TYPES_PASS")
+    0
+}

@@ -93,13 +93,13 @@ pub fn emit_registered_call(
     reg_imm: Vec,
     a: Vec,
     argc: i64,
-    st: Vec,
-    out: StrBuf
+    b: IrBuilder
 ) -> i64 {
+    let out = b.out
     let k = reg_kind[idx]
     let sym = reg_sym[idx]
     let imm = reg_imm[idx]
-    let t = next_tmp(st)
+    let t = b.fresh_tmp()
 
     if k == 1 {
         // @extern("sym")
@@ -160,7 +160,7 @@ pub fn emit_registered_call(
     }
     if k == 7 {
         // @intrinsic("llvm.assume")
-        let hc = next_tmp(st)
+        let hc = b.fresh_tmp()
         out.push_str("  %t"); out.push_i64(hc); out.push_str(" = icmp ne i64 %t"); out.push_i64(a[0]); out.push_str(", 0\n")
         out.push_str("  call void @llvm.assume(i1 %t"); out.push_i64(hc); out.push_str(")\n")
         out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 0, 0\n")
@@ -300,4 +300,32 @@ pub fn collect_attr_decls(
         p += 1
     }
     reg_mod.len()
+}
+
+pub struct IntrinsicRegistry {
+    mods: Vec,
+    fns: Vec,
+    kinds: Vec,
+    syms: Vec,
+    imms: Vec,
+}
+
+impl IntrinsicRegistry {
+    pub fn new() -> IntrinsicRegistry {
+        IntrinsicRegistry {
+            mods: Vec.with_capacity(128),
+            fns: Vec.with_capacity(128),
+            kinds: Vec.with_capacity(128),
+            syms: Vec.with_capacity(128),
+            imms: Vec.with_capacity(128),
+        }
+    }
+
+    pub fn lookup(&self, m: str, f: str) -> i64 {
+        reg_lookup(self.mods, self.fns, m, f)
+    }
+
+    pub fn len(&self) -> i64 {
+        self.mods.len()
+    }
 }

@@ -250,8 +250,10 @@ pub fn gp_parse_item(p: GAstPool) -> i64 {
     }
     var is_pub: i64 = 0
     if gp_eat(p, 10) == 1 { is_pub = 1 }
+    if gp_eat(p, 105) == 1 { attr_flags = attr_flags | 32 }
     var is_must: i64 = 0
     if gp_eat(p, 99) == 1 { is_must = 1; attr_flags = attr_flags | 16 }
+    if gp_eat(p, 105) == 1 { attr_flags = attr_flags | 32 }
 
     let k = gp_pk(p)
     if k == 84 { return gp_parse_use(p) }
@@ -927,6 +929,11 @@ pub fn gp_parse_postfix(p: GAstPool) -> i64 {
 
 pub fn gp_parse_primary(p: GAstPool) -> i64 {
     let k = gp_pk(p)
+    if k == 105 {
+        gp_adv(p)
+        let inner = gp_parse_expr(p)
+        return gp_node(p, 75, 0, "", "comptime", "", inner, 0, 0)
+    }
     if k == 1 {
         let v = parse_num(p.src, p.ts[p.pos], p.te[p.pos])
         gp_adv(p)

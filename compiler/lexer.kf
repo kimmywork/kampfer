@@ -172,3 +172,40 @@ pub fn lex_all(src: str, tk: Vec, ts: Vec, te: Vec) -> i64 {
 //   st[9]  = reserved
 //   st[10] = error_flag
 // =========================================================================
+
+pub struct TokenStream {
+    src: str,
+    kinds: Vec,
+    starts: Vec,
+    ends: Vec,
+}
+
+impl TokenStream {
+    pub fn lex(src: str) -> TokenStream {
+        let tk = Vec.with_capacity(256)
+        let ts = Vec.with_capacity(256)
+        let te = Vec.with_capacity(256)
+        lex_all(src, tk, ts, te)
+        TokenStream { src: src, kinds: tk, starts: ts, ends: te }
+    }
+
+    pub fn len(&self) -> i64 {
+        self.kinds.len()
+    }
+
+    pub fn kind(&self, idx: i64) -> i64 requires idx >= 0 {
+        self.kinds[idx]
+    }
+
+    pub fn start(&self, idx: i64) -> i64 requires idx >= 0 {
+        self.starts[idx]
+    }
+
+    pub fn end(&self, idx: i64) -> i64 requires idx >= 0 {
+        self.ends[idx]
+    }
+
+    pub fn text(&self, idx: i64) -> str requires idx >= 0 {
+        str.slice(self.src, self.starts[idx], self.ends[idx])
+    }
+}

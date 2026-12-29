@@ -176,6 +176,8 @@ pub fn gl_type_align(c: GLowerCtx, ty: str) -> i64 {
 
 pub fn gl_eval_const(c: GLowerCtx, nid: i64) -> i64 {
     let k = c.p.kind[nid]
+    if k == 75 { return gl_eval_const(c, c.p.a[nid]) }
+    if k == 30 && c.p.c_len[nid] == 1 { return gl_eval_const(c, c.p.children[c.p.c_start[nid]]) }
     if k == 40 || k == 43 || k == 44 { return c.p.ival[nid] }
     if k == 56 { return gl_type_size(c, c.p.sval[nid]) }
     if k == 57 { return gl_type_align(c, c.p.sval[nid]) }
@@ -1435,6 +1437,7 @@ pub fn gl_emit_interp_str(c: GLowerCtx, raw: str) -> str {
 
 pub fn gl_emit_expr(c: GLowerCtx, nid: i64) -> str {
     let k = c.p.kind[nid]
+    if k == 75 { return gl_emit_expr(c, c.p.a[nid]) }
     c.last_tag = 0
     c.last_tname = "i64"
     if k == 43 { c.last_tname = "bool"; return str.from_i64(c.p.ival[nid]) }
