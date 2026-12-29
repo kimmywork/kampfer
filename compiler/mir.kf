@@ -167,6 +167,21 @@ pub fn mir_lower_stmt(mm: MirModule, pool: AstPool, nid: i64) -> i64 {
                 mm.emit(MIR_CALL(), nm[nid], a0, "", nm[init_id], 0, ofv[nid])
                 return 0
             }
+            if kd[init_id] == AST_METHOD_CALL() {
+                let recv_id = lv[init_id]
+                var rnm: str = ""
+                if recv_id >= 0 && kd[recv_id] == AST_IDENT() { rnm = nm[recv_id] }
+                let msym = str.concat(rnm, str.concat(".", nm[init_id]))
+                var cval: i64 = -1
+                if kc[init_id] > 0 {
+                    let c0 = kids[ks[init_id]]
+                    let okb = Vec.with_capacity(2); okb.push(0)
+                    let cv = mir_eval_const_node(pool, c0, okb)
+                    if okb[0] == 1 { cval = cv }
+                }
+                mm.emit(MIR_CALL(), nm[nid], rnm, "@mcall_init", msym, cval, ofv[nid])
+                return 0
+            }
             if kd[init_id] == AST_IDENT() {
                 mm.emit(MIR_COPY(), nm[nid], nm[init_id], "", "", 0, ofv[nid])
                 return 0
@@ -220,6 +235,28 @@ pub fn mir_lower_stmt(mm: MirModule, pool: AstPool, nid: i64) -> i64 {
         }
         mir_lower_stmt(mm, pool, rv[nid])
         if av[nid] >= 0 { mir_lower_stmt(mm, pool, av[nid]) }
+        return 0
+    }
+    if k == AST_WHILE() {
+        mir_lower_stmt(mm, pool, rv[nid])
+        return 0
+    }
+    if k == AST_METHOD_CALL() {
+        let recv_id = lv[nid]
+        var rnm: str = ""
+        if recv_id >= 0 && kd[recv_id] == AST_IDENT() { rnm = nm[recv_id] }
+        var tag: str = "@mcall_var"
+        var cval: i64 = 0
+        if kc[nid] > 0 {
+            let c0 = kids[ks[nid]]
+            let okb = Vec.with_capacity(2); okb.push(0)
+            let cv = mir_eval_const_node(pool, c0, okb)
+            if okb[0] == 1 {
+                tag = "@mcall"
+                cval = cv
+            }
+        }
+        mm.emit(MIR_CALL(), "", rnm, tag, nm[nid], cval, ofv[nid])
         return 0
     }
     0
@@ -327,13 +364,12 @@ pub fn mir_lower_from_ast(pool: AstPool, fns: Vec) -> MirModule {
 
 pub fn mir_interval_violates_req(lo: i64, hi: i64, rop: str, rrhs: i64) -> i64 {
     // Returns 1 if the entire interval [lo, hi] provably violates `x <rop> rrhs`
-    if lo == INF_NEG() || hi == INF_POS() { return 0 }
-    if str.eq(rop, ">") == 1 && hi <= rrhs { return 1 }
-    if str.eq(rop, ">=") == 1 && hi < rrhs { return 1 }
-    if str.eq(rop, "<") == 1 && lo >= rrhs { return 1 }
-    if str.eq(rop, "<=") == 1 && lo > rrhs { return 1 }
-    if str.eq(rop, "==") == 1 && (hi < rrhs || lo > rrhs) { return 1 }
-    if str.eq(rop, "!=") == 1 && lo == rrhs && hi == rrhs { return 1 }
+    if str.eq(rop, ">") == 1 && hi != INF_POS() && hi <= rrhs { return 1 }
+    if str.eq(rop, ">=") == 1 && hi != INF_POS() && hi < rrhs { return 1 }
+    if str.eq(rop, "<") == 1 && lo != INF_NEG() && lo >= rrhs { return 1 }
+    if str.eq(rop, "<=") == 1 && lo != INF_NEG() && lo > rrhs { return 1 }
+    if str.eq(rop, "==") == 1 && ((hi != INF_POS() && hi < rrhs) || (lo != INF_NEG() && lo > rrhs)) { return 1 }
+    if str.eq(rop, "!=") == 1 && lo != INF_NEG() && hi != INF_POS() && lo == rrhs && hi == rrhs { return 1 }
     0
 }
 
@@ -357,9 +393,12 @@ pub fn mir_verify_dt(mm: MirModule, src: str, sm_paths: Vec, sm_starts: Vec, sm_
     while fi < nf {
         let istart = fis_v[fi]
         let icnt = fic_v[fi]
+        let ab_v = mm.arg_b
         let env_n = Vec.with_capacity(32)
         let env_lo = Vec.with_capacity(32)
         let env_hi = Vec.with_capacity(32)
+        let cap_n = Vec.with_capacity(16)
+        let cap_v = Vec.with_capacity(16)
         var ii: i64 = istart
         while ii < istart + icnt {
             let ok = ok_v[ii]
@@ -381,6 +420,31 @@ pub fn mir_verify_dt(mm: MirModule, src: str, sm_paths: Vec, sm_starts: Vec, sm_
                 env_n.push(bvar); env_lo.push(nlo); env_hi.push(nhi)
             } else if ok == MIR_CALL() {
                 let callee = sym_v[ii]
+                let ab_tag = ab_v[ii]
+                if str.eq(ab_tag, "@mcall_init") == 1 && imm_v[ii] >= 0 {
+                    if str.eq(callee, "OwnedVec.new") == 1 || str.eq(callee, "Vec.with_capacity") == 1 {
+                        cap_n.push(dst_v[ii])
+                        cap_v.push(imm_v[ii])
+                    }
+                } else if str.eq(ab_tag, "@mcall") == 1 && str.eq(callee, "get") == 1 {
+                    let rvar = aa_v[ii]
+                    let gidx = imm_v[ii]
+                    var ci: i64 = cap_n.len() - 1
+                    while ci >= 0 {
+                        if str.eq(cap_n[ci], rvar) == 1 {
+                            let ccap = cap_v[ci]
+                            if gidx >= ccap {
+                                let m = StrBuf.new()
+                                m.push_str("MIR capacity invariant violation: '")
+                                m.push_str(rvar); m.push_str(".get("); m.push_i64(gidx)
+                                m.push_str(")' exceeds known capacity "); m.push_i64(ccap)
+                                errs += diag_report_at(src, off_v[ii], "DT002", m.to_str(), sm_paths, sm_starts, sm_ends)
+                            }
+                            break
+                        }
+                        ci -= 1
+                    }
+                }
                 let cfi = mir_find_fn(mm, callee)
                 if cfi >= 0 {
                     let rop = fro_v[cfi]
@@ -404,6 +468,26 @@ pub fn mir_verify_dt(mm: MirModule, src: str, sm_paths: Vec, sm_starts: Vec, sm_
                                     m.push_str(" "); m.push_i64(rrhs); m.push_str("`")
                                     errs += diag_report_at(src, off_v[ii], "DT002", m.to_str(), sm_paths, sm_starts, sm_ends)
                                 }
+                            }
+                        } else if str.len(a0) > 0 {
+                            // Branch-sensitive & env interval check for variable argument
+                            var ei: i64 = env_n.len() - 1
+                            while ei >= 0 {
+                                if str.eq(env_n[ei], a0) == 1 {
+                                    let vlo = env_lo[ei]
+                                    let vhi = env_hi[ei]
+                                    if mir_interval_violates_req(vlo, vhi, rop, rrhs) == 1 {
+                                        let m = StrBuf.new()
+                                        m.push_str("MIR path-sensitive DT violation: '")
+                                        m.push_str(callee); m.push_str("("); m.push_str(a0)
+                                        m.push_str(")' violates `requires ")
+                                        m.push_str(frl_v[cfi]); m.push_str(" "); m.push_str(rop)
+                                        m.push_str(" "); m.push_i64(rrhs); m.push_str("`")
+                                        errs += diag_report_at(src, off_v[ii], "DT002", m.to_str(), sm_paths, sm_starts, sm_ends)
+                                    }
+                                    break
+                                }
+                                ei -= 1
                             }
                         }
                     }
@@ -474,4 +558,255 @@ pub fn mir_dump(mm: MirModule) -> str {
         fi += 1
     }
     sb.to_str()
+}
+
+// =========================================================================
+// AST-driven Linear Ownership (L001/L002) & Arity (E009) Verification Pass
+// =========================================================================
+
+pub fn ast_is_linear_struct(pool: AstPool, sname: str) -> i64 {
+    if str.len(sname) == 0 { return 0 }
+    let kd = pool.kind
+    let nm = pool.name
+    let il = pool.is_lin
+    var i: i64 = 0
+    while i < kd.len() {
+        if kd[i] == AST_STRUCT() && str.eq(nm[i], sname) == 1 {
+            return il[i]
+        }
+        i += 1
+    }
+    0
+}
+
+pub fn ast_fn_arity_ok(pool: AstPool, fns: Vec, fname: str, got: i64) -> i64 {
+    let nm = pool.name
+    let kc = pool.kid_c
+    var saw: i64 = -1
+    var i: i64 = 0
+    while i < fns.len() {
+        let fid = fns[i]
+        if str.eq(nm[fid], fname) == 1 {
+            if kc[fid] == got { return -1 }
+            saw = kc[fid]
+        }
+        i += 1
+    }
+    saw
+}
+
+pub fn ast_lin_find(names: Vec, name: str) -> i64 {
+    var i: i64 = names.len() - 1
+    while i >= 0 {
+        if str.eq(names[i], name) == 1 { return i }
+        i -= 1
+    }
+    -1
+}
+
+pub fn ast_check_expr_lin_and_arity(
+    pool: AstPool, fns: Vec, nid: i64,
+    lin_n: Vec, lin_t: Vec, lin_state: Vec,
+    src: str, sm_paths: Vec, sm_starts: Vec, sm_ends: Vec,
+    errs_box: Vec
+) -> i64 {
+    if nid < 0 { return 0 }
+    let kd = pool.kind
+    let nm = pool.name
+    let lv = pool.lhs
+    let rv = pool.rhs
+    let ks = pool.kid_s
+    let kc = pool.kid_c
+    let kids = pool.kids
+    let ofv = pool.off
+    let k = kd[nid]
+
+    if k == AST_IDENT() {
+        let li = ast_lin_find(lin_n, nm[nid])
+        if li >= 0 && lin_state[li] == 1 {
+            let m = StrBuf.new()
+            m.push_str("AST linear use-after-move: '"); m.push_str(nm[nid])
+            m.push_str("' of type '"); m.push_str(lin_t[li]); m.push_str("' was already consumed")
+            errs_box[0] = errs_box[0] + diag_report_at(src, ofv[nid], "L002", m.to_str(), sm_paths, sm_starts, sm_ends)
+        }
+        return 0
+    }
+    if k == AST_BINOP() {
+        ast_check_expr_lin_and_arity(pool, fns, lv[nid], lin_n, lin_t, lin_state, src, sm_paths, sm_starts, sm_ends, errs_box)
+        ast_check_expr_lin_and_arity(pool, fns, rv[nid], lin_n, lin_t, lin_state, src, sm_paths, sm_starts, sm_ends, errs_box)
+        return 0
+    }
+    if k == AST_UNOP() || k == AST_FIELD() {
+        return ast_check_expr_lin_and_arity(pool, fns, lv[nid], lin_n, lin_t, lin_state, src, sm_paths, sm_starts, sm_ends, errs_box)
+    }
+    if k == AST_INDEX() {
+        ast_check_expr_lin_and_arity(pool, fns, lv[nid], lin_n, lin_t, lin_state, src, sm_paths, sm_starts, sm_ends, errs_box)
+        ast_check_expr_lin_and_arity(pool, fns, rv[nid], lin_n, lin_t, lin_state, src, sm_paths, sm_starts, sm_ends, errs_box)
+        return 0
+    }
+    if k == AST_CALL() {
+        let cname = nm[nid]
+        let expected = ast_fn_arity_ok(pool, fns, cname, kc[nid])
+        if expected >= 0 && kc[nid] != expected {
+            let m = StrBuf.new()
+            m.push_str("AST call to '"); m.push_str(cname)
+            m.push_str("' expected "); m.push_i64(expected)
+            m.push_str(" arg(s), found "); m.push_i64(kc[nid])
+            errs_box[0] = errs_box[0] + diag_report_at(src, ofv[nid], "E009", m.to_str(), sm_paths, sm_starts, sm_ends)
+        }
+        var i: i64 = 0
+        while i < kc[nid] {
+            ast_check_expr_lin_and_arity(pool, fns, kids[ks[nid] + i], lin_n, lin_t, lin_state, src, sm_paths, sm_starts, sm_ends, errs_box)
+            i += 1
+        }
+        return 0
+    }
+    if k == AST_METHOD_CALL() {
+        let recv_id = lv[nid]
+        let mn = nm[nid]
+        var i: i64 = 0
+        while i < kc[nid] {
+            ast_check_expr_lin_and_arity(pool, fns, kids[ks[nid] + i], lin_n, lin_t, lin_state, src, sm_paths, sm_starts, sm_ends, errs_box)
+            i += 1
+        }
+        if recv_id >= 0 && kd[recv_id] == AST_IDENT() {
+            let li = ast_lin_find(lin_n, nm[recv_id])
+            if li >= 0 {
+                if lin_state[li] == 1 {
+                    let m = StrBuf.new()
+                    m.push_str("AST linear use-after-move: '"); m.push_str(nm[recv_id])
+                    m.push_str("."); m.push_str(mn); m.push_str("()' after consume/free")
+                    errs_box[0] = errs_box[0] + diag_report_at(src, ofv[nid], "L002", m.to_str(), sm_paths, sm_starts, sm_ends)
+                } else if str.eq(mn, "free") == 1 || str.eq(mn, "drop") == 1 || str.eq(mn, "to_str") == 1 || str.eq(mn, "close") == 1 {
+                    lin_state[li] = 1
+                }
+            }
+        }
+        return 0
+    }
+    0
+}
+
+pub fn ast_check_stmt_lin_and_arity(
+    pool: AstPool, fns: Vec, nid: i64,
+    lin_n: Vec, lin_t: Vec, lin_state: Vec, lin_off: Vec,
+    src: str, sm_paths: Vec, sm_starts: Vec, sm_ends: Vec,
+    errs_box: Vec
+) -> i64 {
+    if nid < 0 { return 0 }
+    let kd = pool.kind
+    let nm = pool.name
+    let ty = pool.ty
+    let lv = pool.lhs
+    let rv = pool.rhs
+    let av = pool.aux
+    let ks = pool.kid_s
+    let kc = pool.kid_c
+    let kids = pool.kids
+    let ofv = pool.off
+    let k = kd[nid]
+
+    if k == AST_BLOCK() {
+        var i: i64 = 0
+        while i < kc[nid] {
+            ast_check_stmt_lin_and_arity(pool, fns, kids[ks[nid] + i], lin_n, lin_t, lin_state, lin_off, src, sm_paths, sm_starts, sm_ends, errs_box)
+            i += 1
+        }
+        return 0
+    }
+    if k == AST_LET() {
+        let init_id = lv[nid]
+        let vnm = nm[nid]
+        if str.eq(vnm, "_") == 1 && init_id >= 0 && kd[init_id] == AST_IDENT() {
+            let li = ast_lin_find(lin_n, nm[init_id])
+            if li >= 0 {
+                if lin_state[li] == 1 {
+                    let m = StrBuf.new()
+                    m.push_str("AST linear double-consume: '"); m.push_str(nm[init_id]); m.push_str("'")
+                    errs_box[0] = errs_box[0] + diag_report_at(src, ofv[nid], "L002", m.to_str(), sm_paths, sm_starts, sm_ends)
+                } else {
+                    lin_state[li] = 1
+                }
+            }
+            return 0
+        }
+        if init_id >= 0 {
+            ast_check_expr_lin_and_arity(pool, fns, init_id, lin_n, lin_t, lin_state, src, sm_paths, sm_starts, sm_ends, errs_box)
+        }
+        var lty: str = ty[nid]
+        if str.len(lty) == 0 && init_id >= 0 {
+            if kd[init_id] == AST_STRUCT_LIT() { lty = nm[init_id] }
+            else if kd[init_id] == AST_METHOD_CALL() && lv[init_id] >= 0 && kd[lv[init_id]] == AST_IDENT() {
+                if str.eq(nm[init_id], "new") == 1 { lty = nm[lv[init_id]] }
+            }
+        }
+        if ast_is_linear_struct(pool, lty) == 1 && str.len(vnm) > 0 && str.eq(vnm, "self") == 0 {
+            lin_n.push(vnm)
+            lin_t.push(lty)
+            lin_state.push(0)
+            lin_off.push(ofv[nid])
+        }
+        return 0
+    }
+    if k == AST_RET() {
+        let vid = lv[nid]
+        if vid >= 0 && kd[vid] == AST_IDENT() {
+            let li = ast_lin_find(lin_n, nm[vid])
+            if li >= 0 && lin_state[li] == 0 {
+                lin_state[li] = 1
+                return 0
+            }
+        }
+        if vid >= 0 {
+            ast_check_expr_lin_and_arity(pool, fns, vid, lin_n, lin_t, lin_state, src, sm_paths, sm_starts, sm_ends, errs_box)
+        }
+        return 0
+    }
+    if k == AST_ASSIGN() {
+        ast_check_expr_lin_and_arity(pool, fns, rv[nid], lin_n, lin_t, lin_state, src, sm_paths, sm_starts, sm_ends, errs_box)
+        return 0
+    }
+    if k == AST_IF() {
+        ast_check_expr_lin_and_arity(pool, fns, lv[nid], lin_n, lin_t, lin_state, src, sm_paths, sm_starts, sm_ends, errs_box)
+        ast_check_stmt_lin_and_arity(pool, fns, rv[nid], lin_n, lin_t, lin_state, lin_off, src, sm_paths, sm_starts, sm_ends, errs_box)
+        if av[nid] >= 0 {
+            ast_check_stmt_lin_and_arity(pool, fns, av[nid], lin_n, lin_t, lin_state, lin_off, src, sm_paths, sm_starts, sm_ends, errs_box)
+        }
+        return 0
+    }
+    if k == AST_WHILE() {
+        ast_check_expr_lin_and_arity(pool, fns, lv[nid], lin_n, lin_t, lin_state, src, sm_paths, sm_starts, sm_ends, errs_box)
+        ast_check_stmt_lin_and_arity(pool, fns, rv[nid], lin_n, lin_t, lin_state, lin_off, src, sm_paths, sm_starts, sm_ends, errs_box)
+        return 0
+    }
+    ast_check_expr_lin_and_arity(pool, fns, nid, lin_n, lin_t, lin_state, src, sm_paths, sm_starts, sm_ends, errs_box)
+    0
+}
+
+pub fn ast_verify_linear_and_arity(pool: AstPool, fns: Vec, src: str, sm_paths: Vec, sm_starts: Vec, sm_ends: Vec) -> i64 {
+    let errs_box = Vec.with_capacity(2)
+    errs_box.push(0)
+    let lv = pool.lhs
+    var fi: i64 = 0
+    while fi < fns.len() {
+        let fid = fns[fi]
+        let lin_n = Vec.with_capacity(16)
+        let lin_t = Vec.with_capacity(16)
+        let lin_state = Vec.with_capacity(16)
+        let lin_off = Vec.with_capacity(16)
+        ast_check_stmt_lin_and_arity(pool, fns, lv[fid], lin_n, lin_t, lin_state, lin_off, src, sm_paths, sm_starts, sm_ends, errs_box)
+        var li: i64 = 0
+        while li < lin_n.len() {
+            if lin_state[li] == 0 {
+                let m = StrBuf.new()
+                m.push_str("AST linear resource leak: '"); m.push_str(lin_n[li])
+                m.push_str("' of type '"); m.push_str(lin_t[li])
+                m.push_str("' was never consumed or freed")
+                errs_box[0] = errs_box[0] + diag_report_at(src, lin_off[li], "L001", m.to_str(), sm_paths, sm_starts, sm_ends)
+            }
+            li += 1
+        }
+        fi += 1
+    }
+    errs_box[0]
 }

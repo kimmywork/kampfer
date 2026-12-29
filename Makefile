@@ -21,7 +21,7 @@ evolve:
 
 wasm: $(BIN)
 	./$(BIN) build compiler/main.kf -o build/kampfer_wasm.o --target wasm32
-	wasm-ld-19 --no-entry --export=kf_fn_compile_to_llvm --export=kf_fn_compile_to_llvm_target --allow-undefined --initial-memory=16777216 -o docs/kampfer.wasm build/kampfer_wasm.o
+	wasm-ld-19 --no-entry --export=kf_fn_compile_to_llvm --export=kf_fn_compile_to_llvm_target --export=kf_fn_dump_ast_src --export=kf_fn_dump_mir_src --allow-undefined --initial-memory=16777216 -o docs/kampfer.wasm build/kampfer_wasm.o
 
 site: $(BIN)
 	./$(BIN) emit-llvm sitegen/gen_site.kf -o build/gen_site.ll

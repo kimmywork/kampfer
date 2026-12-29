@@ -9,6 +9,7 @@ use types
 use diag
 use ast
 use mir
+use mir_codegen
 use ir
 use raw_ir
 use codegen
@@ -128,8 +129,9 @@ pub fn compile_unit_to_llvm(
     let ast_fns = Vec.with_capacity(64)
     let ast_pool = ast_parse_program(src, tk, ts, te, ast_fns)
     let mir_mod = mir_lower_from_ast(ast_pool, ast_fns)
+    let aerrs = ast_verify_linear_and_arity(ast_pool, ast_fns, src, sm_paths, sm_starts, sm_ends)
     let merrs = mir_verify_dt(mir_mod, src, sm_paths, sm_starts, sm_ends)
-    if merrs > 0 { return "" }
+    if aerrs > 0 || merrs > 0 { return "" }
 
     // 3. Monomorphization queue & codegen context (stored in st[11])
     let mono_fn_idx = Vec.with_capacity(64)
@@ -182,6 +184,8 @@ pub fn compile_unit_to_llvm(
     let st = Vec.with_capacity(16)
     var i: i64 = 0
     while i < 16 { st.push(0); i += 1 }
+    ctx.push(ast_pool)     // 31: Typed AST pool
+    ctx.push(mir_mod)      // 32: CFG/SSA MIR module
     st[11] = ctx
 
     let vs = Vec.with_capacity(256)
@@ -664,6 +668,27 @@ pub fn compile_to_llvm(src: str) -> str {
     compile_to_llvm_target(src, 0)
 }
 
+pub fn dump_ast_src(src: str) -> str {
+    let tk = Vec.with_capacity(4096)
+    let ts = Vec.with_capacity(4096)
+    let te = Vec.with_capacity(4096)
+    lex_all(src, tk, ts, te)
+    let fns = Vec.with_capacity(64)
+    let pool = ast_parse_program(src, tk, ts, te, fns)
+    ast_dump(pool, fns)
+}
+
+pub fn dump_mir_src(src: str) -> str {
+    let tk = Vec.with_capacity(4096)
+    let ts = Vec.with_capacity(4096)
+    let te = Vec.with_capacity(4096)
+    lex_all(src, tk, ts, te)
+    let fns = Vec.with_capacity(64)
+    let pool = ast_parse_program(src, tk, ts, te, fns)
+    let mm = mir_lower_from_ast(pool, fns)
+    mir_dump(mm)
+}
+
 pub fn detect_host_target() -> i64 {
     if sys.exec("test \"$(uname -s)-$(uname -m)\" = \"Darwin-arm64\"") == 0 { return 1 }
     if sys.exec("test \"$(uname -m)\" = \"aarch64\" -o \"$(uname -m)\" = \"arm64\"") == 0 { return 2 }
@@ -814,6 +839,32 @@ fn main() -> i64 {
         println_str(mir_dump(mm))
         return 0
     }
-    println_str("usage: kampfer [check|dump-ast|dump-mir|emit-llvm|build|--version] <file.kf> [-o <out>] [--target <T>] [-j <N>]")
+    if str.eq(cmd, "emit-mir-llvm") == 1 && argc >= 2 {
+        let in_path = args.get(1)
+        var out_path: str = "out.ll"
+        if argc >= 4 && str.eq(args.get(2), "-o") == 1 {
+            out_path = args.get(3)
+        }
+        let sm_paths = Vec.with_capacity(32)
+        let sm_mods = Vec.with_capacity(32)
+        let sm_starts = Vec.with_capacity(32)
+        let sm_ends = Vec.with_capacity(32)
+        let alias_k = Vec.with_capacity(16)
+        let alias_v = Vec.with_capacity(16)
+        let lerr = Vec.with_capacity(2)
+        lerr.push(0)
+        let src = load_program_with_map(in_path, sm_paths, sm_mods, sm_starts, sm_ends, alias_k, alias_v, lerr)
+        if lerr[0] > 0 { return 1 }
+        let tk = Vec.with_capacity(4096)
+        let ts = Vec.with_capacity(4096)
+        let te = Vec.with_capacity(4096)
+        lex_all(src, tk, ts, te)
+        let fns = Vec.with_capacity(64)
+        let pool = ast_parse_program(src, tk, ts, te, fns)
+        let ir = mcg_compile_to_llvm(pool, fns)
+        fs.write_file(out_path, ir)
+        return 0
+    }
+    println_str("usage: kampfer [check|dump-ast|dump-mir|emit-mir-llvm|emit-llvm|build|--version] <file.kf> [-o <out>] [--target <T>] [-j <N>]")
     1
 }

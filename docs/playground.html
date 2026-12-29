@@ -150,6 +150,8 @@ footer { padding: 18px 0 36px; border-top: 1px solid var(--border); color: var(-
         <div class="tabs">
           <button class="tab active" data-out="stdout">Stdout</button>
           <button class="tab" data-out="diag">Diagnostics <span class="cnt" id="err-badge">0</span></button>
+          <button class="tab" data-out="ast">AST</button>
+          <button class="tab" data-out="mir">MIR</button>
           <button class="tab" data-out="llvm">LLVM IR</button>
           <button class="tab" data-out="wasm">Wasm Hex</button>
         </div>
@@ -157,6 +159,8 @@ footer { padding: 18px 0 36px; border-top: 1px solid var(--border); color: var(-
       </div>
       <pre class="out" id="out-stdout"></pre>
       <div class="diag-list" id="out-diag" style="display:none"></div>
+      <pre class="out" id="out-ast" style="display:none"></pre>
+      <pre class="out" id="out-mir" style="display:none"></pre>
       <pre class="out" id="out-llvm" style="display:none"></pre>
       <pre class="out" id="out-wasm" style="display:none"></pre>
       <div class="metrics">
@@ -171,7 +175,7 @@ footer { padding: 18px 0 36px; border-top: 1px solid var(--border); color: var(-
 </main>
 
 <footer class="wrap">
-  <span>Kampfer 0.4.1 &mdash; Zero-C 7-Module Self-Hosted Unified LLVM 19 IR (<code>bootstrap/kampfer.ll.gz</code>, <code>build/kampfer_wasm32.o</code> 474 KB).</span>
+  <span>Kampfer 0.5.0 &mdash; Zero-C Self-Hosted Typed AST + CFG/SSA MIR + Unified LLVM 19 IR (<code>bootstrap/kampfer.ll.gz</code>, <code>build/kampfer_wasm32.o</code> 474 KB).</span>
   <span>Runs 100% locally in your browser via native WebAssembly 1.0 MVP.</span>
 </footer>
 
@@ -259,7 +263,7 @@ pub fn main() -> i64 {
   const tabs = document.querySelectorAll('.tab');
   function showTab(name) {
     tabs.forEach(t => t.classList.toggle('active', t.getAttribute('data-out') === name));
-    ['stdout', 'diag', 'llvm', 'wasm'].forEach(k => {
+    ['stdout', 'diag', 'ast', 'mir', 'llvm', 'wasm'].forEach(k => {
       const el = document.getElementById('out-' + k);
       el.style.display = (k === name) ? (k === 'diag' ? 'flex' : 'block') : 'none';
     });
@@ -1196,11 +1200,14 @@ pub fn main() -> i64 {
 
     const inst = new WebAssembly.Instance(kampferWasmMod, imports);
     mem = inst.exports.memory;
-    const irHandle = inst.exports.kf_fn_compile_to_llvm_target(internStr(sourceText), 3n);
+    const srcHandle = internStr(sourceText);
+    const irHandle = inst.exports.kf_fn_compile_to_llvm_target(srcHandle, 3n);
     const ir = readStr(irHandle);
+    const astText = inst.exports.kf_fn_dump_ast_src ? readStr(inst.exports.kf_fn_dump_ast_src(srcHandle)) : '';
+    const mirText = inst.exports.kf_fn_dump_mir_src ? readStr(inst.exports.kf_fn_dump_mir_src(srcHandle)) : '';
     const compileMs = performance.now() - t0;
     const diags = parseKampferDiagBlocks(rawDiags, sourceText);
-    return { ok: diags.length === 0 && ir.length > 0, diags, llvm: ir, compileMs };
+    return { ok: diags.length === 0 && ir.length > 0, diags, llvm: ir, ast: astText, mir: mirText, compileMs };
   }
 
   let lastWasmBytes = null;
@@ -1224,6 +1231,8 @@ pub fn main() -> i64 {
         res.compileMs = wr.compileMs;
         if (wr.llvm && wr.llvm.length > 0) res.llvm = wr.llvm;
         else if (wr.diags.length > 0) res.llvm = '; Compilation aborted by kampfer.wasm v0.5.0 due to ' + wr.diags.length + ' error(s).';
+        res.ast = wr.ast || '';
+        res.mir = wr.mir || '';
       } catch (we) {
         res.proofs.push('[kampfer.wasm runtime error: ' + (we.message || we) + ']');
       }
@@ -1235,6 +1244,8 @@ pub fn main() -> i64 {
     document.getElementById('m-errors').textContent = String(res.diags.length);
     document.getElementById('m-proofs').textContent = String(res.proofs.length);
     document.getElementById('m-compile').textContent = res.compileMs.toFixed(2) + ' ms' + (usingRealWasm ? ' (kampfer.wasm)' : ' (fallback)');
+    document.getElementById('out-ast').textContent = res.ast || '(AST requires live kampfer.wasm — serve docs/ over HTTP)';
+    document.getElementById('out-mir').textContent = res.mir || '(MIR requires live kampfer.wasm — serve docs/ over HTTP)';
     document.getElementById('out-llvm').textContent = res.llvm;
 
     if (res.diags.length > 0) {

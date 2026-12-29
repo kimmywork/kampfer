@@ -1,0 +1,790 @@
+// =========================================================================
+// Kampfer 0.6.0-dev MIR -> LLVM 19 IR Code Generator (compiler/mir_codegen.kf)
+//
+// Lowers a Typed AST (`AstPool`) into a full SSA/CFG instruction stream
+// (MCG_* opcodes with basic-block labels, branches, mutable variable slots,
+// multi-arg calls, and recursive expression lowering), then emits runnable
+// LLVM 19 IR via `IrBuilder` (`compiler/ir.kf`).
+//
+// Entry: `mcg_compile_to_llvm(pool: AstPool, fns: Vec) -> str`
+// CLI:   `kampfer emit-mir-llvm <file.kf> -o <out.ll>`
+// =========================================================================
+
+pub fn MCG_CONST() -> i64 { 1 }
+pub fn MCG_COPY() -> i64 { 2 }
+pub fn MCG_BINOP() -> i64 { 3 }
+pub fn MCG_CMP() -> i64 { 4 }
+pub fn MCG_CALL() -> i64 { 5 }
+pub fn MCG_CALL_ARG() -> i64 { 6 }
+pub fn MCG_LABEL() -> i64 { 7 }
+pub fn MCG_BR() -> i64 { 8 }
+pub fn MCG_COND_BR() -> i64 { 9 }
+pub fn MCG_RET() -> i64 { 10 }
+pub fn MCG_STORE() -> i64 { 11 }
+pub fn MCG_LOAD() -> i64 { 12 }
+pub fn MCG_STR() -> i64 { 13 }
+pub fn MCG_STRUCT_ALLOC() -> i64 { 14 }
+pub fn MCG_STRUCT_GET() -> i64 { 15 }
+pub fn MCG_STRUCT_SET() -> i64 { 16 }
+pub fn MCG_VEC_GET() -> i64 { 17 }
+pub fn MCG_METHOD_CALL() -> i64 { 18 }
+
+pub fn mcg_find_struct_field(pool: AstPool, sname: str, fname: str) -> i64 {
+    let kd = pool.kind
+    let nm = pool.name
+    let ks = pool.kid_s
+    let kc = pool.kid_c
+    let kids = pool.kids
+    var i: i64 = 0
+    while i < kd.len() {
+        if kd[i] == AST_STRUCT() && str.eq(nm[i], sname) == 1 {
+            var fi: i64 = 0
+            while fi < kc[i] {
+                let fid = kids[ks[i] + fi]
+                if str.eq(nm[fid], fname) == 1 { return fi }
+                fi += 1
+            }
+            return -1
+        }
+        i += 1
+    }
+    -1
+}
+
+pub fn mcg_struct_field_count(pool: AstPool, sname: str) -> i64 {
+    let kd = pool.kind
+    let nm = pool.name
+    let kc = pool.kid_c
+    var i: i64 = 0
+    while i < kd.len() {
+        if kd[i] == AST_STRUCT() && str.eq(nm[i], sname) == 1 {
+            return kc[i]
+        }
+        i += 1
+    }
+    0
+}
+
+pub fn mcg_find_any_field(pool: AstPool, fname: str) -> i64 {
+    let kd = pool.kind
+    let nm = pool.name
+    let ks = pool.kid_s
+    let kc = pool.kid_c
+    let kids = pool.kids
+    var i: i64 = 0
+    while i < kd.len() {
+        if kd[i] == AST_STRUCT() {
+            var fi: i64 = 0
+            while fi < kc[i] {
+                let fid = kids[ks[i] + fi]
+                if str.eq(nm[fid], fname) == 1 { return fi }
+                fi += 1
+            }
+        }
+        i += 1
+    }
+    0
+}
+
+pub fn mcg_emit_str_global(str_out: StrBuf, sid: i64, lit: str) -> i64 {
+    let n = str.len(lit)
+    str_out.push_str("@.ms_")
+    str_out.push_i64(sid)
+    str_out.push_str(" = private unnamed_addr constant [")
+    str_out.push_i64(n + 1)
+    str_out.push_str(" x i8] c\"")
+    var i: i64 = 0
+    while i < n {
+        let b = str.byte_at(lit, i)
+        if b == 92 && i + 1 < n {
+            let nb = str.byte_at(lit, i + 1)
+            if nb == 110 { str_out.push_str("\\0A"); i += 2; continue }
+            if nb == 116 { str_out.push_str("\\09"); i += 2; continue }
+            if nb == 34 { str_out.push_str("\\22"); i += 2; continue }
+            if nb == 92 { str_out.push_str("\\5C"); i += 2; continue }
+        }
+        if b == 10 { str_out.push_str("\\0A") }
+        else if b == 9 { str_out.push_str("\\09") }
+        else if b == 34 { str_out.push_str("\\22") }
+        else if b == 92 { str_out.push_str("\\5C") }
+        else if b >= 32 && b < 127 {
+            str_out.push_str(str.slice(lit, i, i + 1))
+        }
+        i += 1
+    }
+    str_out.push_str("\\00\"\n")
+    n + 1
+}
+
+pub fn mcg_is_cmp_op(op: str) -> i64 {
+    if str.eq(op, "==") == 1 { return 1 }
+    if str.eq(op, "!=") == 1 { return 1 }
+    if str.eq(op, "<") == 1 { return 1 }
+    if str.eq(op, "<=") == 1 { return 1 }
+    if str.eq(op, ">") == 1 { return 1 }
+    if str.eq(op, ">=") == 1 { return 1 }
+    0
+}
+
+pub fn mcg_llvm_binop(op: str) -> str {
+    if str.eq(op, "+") == 1 { return "add" }
+    if str.eq(op, "-") == 1 { return "sub" }
+    if str.eq(op, "*") == 1 { return "mul" }
+    if str.eq(op, "/") == 1 { return "sdiv" }
+    if str.eq(op, "%") == 1 { return "srem" }
+    if str.eq(op, "&") == 1 { return "and" }
+    if str.eq(op, "|") == 1 { return "or" }
+    if str.eq(op, "^") == 1 { return "xor" }
+    if str.eq(op, "<<") == 1 { return "shl" }
+    if str.eq(op, ">>") == 1 { return "ashr" }
+    if str.eq(op, "&&") == 1 { return "and" }
+    if str.eq(op, "||") == 1 { return "or" }
+    "add"
+}
+
+pub fn mcg_llvm_icmp(op: str) -> str {
+    if str.eq(op, "==") == 1 { return "eq" }
+    if str.eq(op, "!=") == 1 { return "ne" }
+    if str.eq(op, "<") == 1 { return "slt" }
+    if str.eq(op, "<=") == 1 { return "sle" }
+    if str.eq(op, ">") == 1 { return "sgt" }
+    if str.eq(op, ">=") == 1 { return "sge" }
+    "eq"
+}
+
+pub fn mcg_fresh_tmp(box: Vec) -> str {
+    let id = box[0]
+    box[0] = id + 1
+    str.concat("_m", str.from_i64(id))
+}
+
+pub fn mcg_fresh_lbl(box: Vec) -> i64 {
+    let id = box[1]
+    box[1] = id + 1
+    id
+}
+
+pub fn mcg_emit(ops: Vec, dst: Vec, aa: Vec, ab: Vec, sym: Vec, imm: Vec, k: i64, d: str, a: str, b: str, s: str, iv: i64) -> i64 {
+    ops.push(k)
+    dst.push(d)
+    aa.push(a)
+    ab.push(b)
+    sym.push(s)
+    imm.push(iv)
+    0
+}
+
+pub fn mcg_lookup(names: Vec, vals: Vec, name: str) -> i64 {
+    var i: i64 = names.len() - 1
+    while i >= 0 {
+        if str.eq(names[i], name) == 1 { return vals[i] }
+        i -= 1
+    }
+    -1
+}
+
+/// Lowers any AST expression node into SSA MIR instructions.
+/// Returns the virtual MIR register name holding the expression's value.
+pub fn mcg_lower_expr(pool: AstPool, nid: i64, ops: Vec, dst: Vec, aa: Vec, ab: Vec, sym: Vec, imm: Vec, box: Vec) -> str {
+    if nid < 0 {
+        let t = mcg_fresh_tmp(box)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_CONST(), t, "", "", "", 0)
+        return t
+    }
+    let kd = pool.kind
+    let nm = pool.name
+    let op = pool.op
+    let vl = pool.val
+    let lv = pool.lhs
+    let rv = pool.rhs
+    let ks = pool.kid_s
+    let kc = pool.kid_c
+    let kids = pool.kids
+    let k = kd[nid]
+
+    if k == AST_INT() || k == AST_BOOL() {
+        let t = mcg_fresh_tmp(box)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_CONST(), t, "", "", "", vl[nid])
+        return t
+    }
+    if k == AST_IDENT() {
+        let t = mcg_fresh_tmp(box)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_LOAD(), t, nm[nid], "", "", 0)
+        return t
+    }
+    if k == AST_UNOP() {
+        let inner = mcg_lower_expr(pool, lv[nid], ops, dst, aa, ab, sym, imm, box)
+        let z = mcg_fresh_tmp(box)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_CONST(), z, "", "", "", 0)
+        let t = mcg_fresh_tmp(box)
+        if str.eq(op[nid], "-") == 1 {
+            mcg_emit(ops, dst, aa, ab, sym, imm, MCG_BINOP(), t, z, inner, "-", 0)
+        } else if str.eq(op[nid], "!") == 1 {
+            mcg_emit(ops, dst, aa, ab, sym, imm, MCG_CMP(), t, inner, z, "==", 0)
+        } else {
+            mcg_emit(ops, dst, aa, ab, sym, imm, MCG_COPY(), t, inner, "", "", 0)
+        }
+        return t
+    }
+    if k == AST_BINOP() {
+        let lr = mcg_lower_expr(pool, lv[nid], ops, dst, aa, ab, sym, imm, box)
+        let rr = mcg_lower_expr(pool, rv[nid], ops, dst, aa, ab, sym, imm, box)
+        let t = mcg_fresh_tmp(box)
+        let ok_s = op[nid]
+        if mcg_is_cmp_op(ok_s) == 1 {
+            mcg_emit(ops, dst, aa, ab, sym, imm, MCG_CMP(), t, lr, rr, ok_s, 0)
+        } else {
+            mcg_emit(ops, dst, aa, ab, sym, imm, MCG_BINOP(), t, lr, rr, ok_s, 0)
+        }
+        return t
+    }
+    if k == AST_CALL() {
+        let argc = kc[nid]
+        let arg_regs = Vec.with_capacity(8)
+        var i: i64 = 0
+        while i < argc {
+            let aid = kids[ks[nid] + i]
+            arg_regs.push(mcg_lower_expr(pool, aid, ops, dst, aa, ab, sym, imm, box))
+            i += 1
+        }
+        var j: i64 = 0
+        while j < arg_regs.len() {
+            mcg_emit(ops, dst, aa, ab, sym, imm, MCG_CALL_ARG(), "", arg_regs[j], "", "", j)
+            j += 1
+        }
+        let t = mcg_fresh_tmp(box)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_CALL(), t, "", "", nm[nid], argc)
+        return t
+    }
+    if k == AST_STR() {
+        let t = mcg_fresh_tmp(box)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_STR(), t, nm[nid], "", "", 0)
+        return t
+    }
+    if k == AST_STRUCT_LIT() {
+        let sname = nm[nid]
+        let fc = kc[nid]
+        let alloc_c = mcg_struct_field_count(pool, sname)
+        var n_alloc: i64 = fc
+        if alloc_c > n_alloc { n_alloc = alloc_c }
+        let obj = mcg_fresh_tmp(box)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_STRUCT_ALLOC(), obj, "", "", sname, n_alloc)
+        var i: i64 = 0
+        while i < fc {
+            let fi_node = kids[ks[nid] + i]
+            let fval = mcg_lower_expr(pool, lv[fi_node], ops, dst, aa, ab, sym, imm, box)
+            let fidx = mcg_find_struct_field(pool, sname, nm[fi_node])
+            var store_idx: i64 = i
+            if fidx >= 0 { store_idx = fidx }
+            mcg_emit(ops, dst, aa, ab, sym, imm, MCG_STRUCT_SET(), "", obj, fval, nm[fi_node], store_idx)
+            i += 1
+        }
+        return obj
+    }
+    if k == AST_FIELD() {
+        let obj = mcg_lower_expr(pool, lv[nid], ops, dst, aa, ab, sym, imm, box)
+        let fidx = mcg_find_any_field(pool, nm[nid])
+        let t = mcg_fresh_tmp(box)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_STRUCT_GET(), t, obj, "", nm[nid], fidx)
+        return t
+    }
+    if k == AST_INDEX() {
+        let obj = mcg_lower_expr(pool, lv[nid], ops, dst, aa, ab, sym, imm, box)
+        let idx = mcg_lower_expr(pool, rv[nid], ops, dst, aa, ab, sym, imm, box)
+        let t = mcg_fresh_tmp(box)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_VEC_GET(), t, obj, idx, "", 0)
+        return t
+    }
+    if k == AST_METHOD_CALL() {
+        let recv_id = lv[nid]
+        var rnm: str = ""
+        if recv_id >= 0 && kd[recv_id] == AST_IDENT() { rnm = nm[recv_id] }
+        let argc = kc[nid]
+        let arg_regs = Vec.with_capacity(8)
+        var i: i64 = 0
+        while i < argc {
+            let aid = kids[ks[nid] + i]
+            arg_regs.push(mcg_lower_expr(pool, aid, ops, dst, aa, ab, sym, imm, box))
+            i += 1
+        }
+        let recv_reg = mcg_lower_expr(pool, recv_id, ops, dst, aa, ab, sym, imm, box)
+        var j: i64 = 0
+        while j < arg_regs.len() {
+            mcg_emit(ops, dst, aa, ab, sym, imm, MCG_CALL_ARG(), "", arg_regs[j], "", "", j)
+            j += 1
+        }
+        let t = mcg_fresh_tmp(box)
+        let msym = str.concat(rnm, str.concat("__", nm[nid]))
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_METHOD_CALL(), t, recv_reg, "", msym, argc)
+        return t
+    }
+    let fallback = mcg_fresh_tmp(box)
+    mcg_emit(ops, dst, aa, ab, sym, imm, MCG_CONST(), fallback, "", "", "", 0)
+    fallback
+}
+
+/// Lowers an AST statement/block into basic-block MIR instructions.
+/// Returns the last expression register name (or "" if statement produced none).
+pub fn mcg_lower_stmt(pool: AstPool, nid: i64, ops: Vec, dst: Vec, aa: Vec, ab: Vec, sym: Vec, imm: Vec, box: Vec) -> str {
+    if nid < 0 { return "" }
+    let kd = pool.kind
+    let nm = pool.name
+    let op = pool.op
+    let lv = pool.lhs
+    let rv = pool.rhs
+    let av = pool.aux
+    let ks = pool.kid_s
+    let kc = pool.kid_c
+    let kids = pool.kids
+    let k = kd[nid]
+
+    if k == AST_BLOCK() {
+        var last: str = ""
+        var i: i64 = 0
+        while i < kc[nid] {
+            last = mcg_lower_stmt(pool, kids[ks[nid] + i], ops, dst, aa, ab, sym, imm, box)
+            i += 1
+        }
+        return last
+    }
+    if k == AST_LET() {
+        let vr = mcg_lower_expr(pool, lv[nid], ops, dst, aa, ab, sym, imm, box)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_STORE(), nm[nid], vr, "", "", 0)
+        return ""
+    }
+    if k == AST_ASSIGN() {
+        let lhs_id = lv[nid]
+        if lhs_id >= 0 && kd[lhs_id] == AST_IDENT() {
+            let vnm = nm[lhs_id]
+            let rv_reg = mcg_lower_expr(pool, rv[nid], ops, dst, aa, ab, sym, imm, box)
+            let aop = op[nid]
+            if str.eq(aop, "=") == 1 {
+                mcg_emit(ops, dst, aa, ab, sym, imm, MCG_STORE(), vnm, rv_reg, "", "", 0)
+            } else {
+                let cur = mcg_fresh_tmp(box)
+                mcg_emit(ops, dst, aa, ab, sym, imm, MCG_LOAD(), cur, vnm, "", "", 0)
+                let res = mcg_fresh_tmp(box)
+                var bop: str = "+"
+                if str.eq(aop, "-=") == 1 { bop = "-" }
+                if str.eq(aop, "*=") == 1 { bop = "*" }
+                mcg_emit(ops, dst, aa, ab, sym, imm, MCG_BINOP(), res, cur, rv_reg, bop, 0)
+                mcg_emit(ops, dst, aa, ab, sym, imm, MCG_STORE(), vnm, res, "", "", 0)
+            }
+        } else if lhs_id >= 0 && kd[lhs_id] == AST_FIELD() {
+            let obj_r = mcg_lower_expr(pool, lv[lhs_id], ops, dst, aa, ab, sym, imm, box)
+            let fidx = mcg_find_any_field(pool, nm[lhs_id])
+            let rv_reg = mcg_lower_expr(pool, rv[nid], ops, dst, aa, ab, sym, imm, box)
+            let aop = op[nid]
+            if str.eq(aop, "=") == 1 {
+                mcg_emit(ops, dst, aa, ab, sym, imm, MCG_STRUCT_SET(), "", obj_r, rv_reg, nm[lhs_id], fidx)
+            } else {
+                let cur = mcg_fresh_tmp(box)
+                mcg_emit(ops, dst, aa, ab, sym, imm, MCG_STRUCT_GET(), cur, obj_r, "", nm[lhs_id], fidx)
+                let res = mcg_fresh_tmp(box)
+                var bop: str = "+"
+                if str.eq(aop, "-=") == 1 { bop = "-" }
+                if str.eq(aop, "*=") == 1 { bop = "*" }
+                mcg_emit(ops, dst, aa, ab, sym, imm, MCG_BINOP(), res, cur, rv_reg, bop, 0)
+                mcg_emit(ops, dst, aa, ab, sym, imm, MCG_STRUCT_SET(), "", obj_r, res, nm[lhs_id], fidx)
+            }
+        }
+        return ""
+    }
+    if k == AST_RET() {
+        let vr = mcg_lower_expr(pool, lv[nid], ops, dst, aa, ab, sym, imm, box)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_RET(), "", vr, "", "", 0)
+        return ""
+    }
+    if k == AST_IF() {
+        let cond_r = mcg_lower_expr(pool, lv[nid], ops, dst, aa, ab, sym, imm, box)
+        let l_then = mcg_fresh_lbl(box)
+        let l_else = mcg_fresh_lbl(box)
+        let l_end = mcg_fresh_lbl(box)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_COND_BR(), "", cond_r, "", str.from_i64(l_then), l_else)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_LABEL(), "", "", "", "", l_then)
+        mcg_lower_stmt(pool, rv[nid], ops, dst, aa, ab, sym, imm, box)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_BR(), "", "", "", "", l_end)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_LABEL(), "", "", "", "", l_else)
+        if av[nid] >= 0 {
+            mcg_lower_stmt(pool, av[nid], ops, dst, aa, ab, sym, imm, box)
+        }
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_BR(), "", "", "", "", l_end)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_LABEL(), "", "", "", "", l_end)
+        return ""
+    }
+    if k == AST_BREAK() {
+        if box[3] >= 0 {
+            mcg_emit(ops, dst, aa, ab, sym, imm, MCG_BR(), "", "", "", "", box[3])
+        }
+        return ""
+    }
+    if k == AST_CONT() {
+        if box[2] >= 0 {
+            mcg_emit(ops, dst, aa, ab, sym, imm, MCG_BR(), "", "", "", "", box[2])
+        }
+        return ""
+    }
+    if k == AST_WHILE() {
+        let l_hdr = mcg_fresh_lbl(box)
+        let l_body = mcg_fresh_lbl(box)
+        let l_exit = mcg_fresh_lbl(box)
+        let saved_hdr = box[2]
+        let saved_exit = box[3]
+        box[2] = l_hdr
+        box[3] = l_exit
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_BR(), "", "", "", "", l_hdr)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_LABEL(), "", "", "", "", l_hdr)
+        let cond_r = mcg_lower_expr(pool, lv[nid], ops, dst, aa, ab, sym, imm, box)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_COND_BR(), "", cond_r, "", str.from_i64(l_body), l_exit)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_LABEL(), "", "", "", "", l_body)
+        mcg_lower_stmt(pool, rv[nid], ops, dst, aa, ab, sym, imm, box)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_BR(), "", "", "", "", l_hdr)
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_LABEL(), "", "", "", "", l_exit)
+        box[2] = saved_hdr
+        box[3] = saved_exit
+        return ""
+    }
+    mcg_lower_expr(pool, nid, ops, dst, aa, ab, sym, imm, box)
+}
+
+/// Emits LLVM 19 IR for a single AST function lowered through full SSA/CFG MIR.
+pub fn mcg_emit_fn_llvm(pool: AstPool, fid: i64, out: StrBuf, str_out: StrBuf, str_cnt: Vec) -> i64 {
+    let nm = pool.name
+    let lv = pool.lhs
+    let ks = pool.kid_s
+    let kc = pool.kid_c
+    let kids = pool.kids
+    let fname = nm[fid]
+    let pc = kc[fid]
+
+    let ops = Vec.with_capacity(64)
+    let dst = Vec.with_capacity(64)
+    let aa = Vec.with_capacity(64)
+    let ab = Vec.with_capacity(64)
+    let sym = Vec.with_capacity(64)
+    let imm = Vec.with_capacity(64)
+    let box = Vec.with_capacity(4)
+    box.push(0) // tmp counter
+    box.push(1) // label counter
+    box.push(-1) // loop header
+    box.push(-1) // loop exit
+
+    // Pre-store parameters into mutable slots so `x = x + 1` works uniformly
+    var pi: i64 = 0
+    while pi < pc {
+        let pn = nm[kids[ks[fid] + pi]]
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_STORE(), pn, str.concat("@arg:", str.from_i64(pi)), "", "", 0)
+        pi += 1
+    }
+
+    let tail = mcg_lower_stmt(pool, lv[fid], ops, dst, aa, ab, sym, imm, box)
+    if str.len(tail) > 0 {
+        mcg_emit(ops, dst, aa, ab, sym, imm, MCG_RET(), "", tail, "", "", 0)
+    }
+
+    // Collect unique local/param slot names to emit allocas in entry block
+    let slot_names = Vec.with_capacity(32)
+    let slot_ids = Vec.with_capacity(32)
+    var si: i64 = 0
+    while si < ops.len() {
+        if ops[si] == MCG_STORE() {
+            let vn = dst[si]
+            if mcg_lookup(slot_names, slot_ids, vn) < 0 {
+                slot_names.push(vn)
+                slot_ids.push(slot_names.len() - 1)
+            }
+        }
+        si += 1
+    }
+
+    // Emit LLVM 19 IR via IrBuilder
+    let b = IrBuilder.new(out, fname)
+    out.push_str("define i64 @kf_fn_"); out.push_str(fname); out.push_str("(")
+    pi = 0
+    while pi < pc {
+        if pi > 0 { out.push_str(", ") }
+        out.push_str("i64 %arg"); out.push_i64(pi)
+        pi += 1
+    }
+    out.push_str(") {\nentry:\n")
+
+    // Allocate all variable slots in entry block
+    var ai: i64 = 0
+    while ai < slot_names.len() {
+        out.push_str("  %slot"); out.push_i64(ai); out.push_str(" = alloca i64\n")
+        ai += 1
+    }
+
+    let rnames = Vec.with_capacity(64)
+    let rids = Vec.with_capacity(64)
+    let pending_args = Vec.with_capacity(8)
+    var terminated: i64 = 0
+    var ii: i64 = 0
+    while ii < ops.len() {
+        let k = ops[ii]
+        if k == MCG_LABEL() {
+            if terminated == 0 { b.br(imm[ii]) }
+            b.label(imm[ii])
+            terminated = 0
+        } else if k == MCG_BR() {
+            if terminated == 0 { b.br(imm[ii]); terminated = 1 }
+        } else if k == MCG_COND_BR() {
+            if terminated == 0 {
+                let cr = mcg_lookup(rnames, rids, aa[ii])
+                let ci = b.emit_icmp_imm_i1("ne", cr, 0)
+                b.cond_br(ci, str.parse_i64(sym[ii]), imm[ii])
+                terminated = 1
+            }
+        } else if k == MCG_RET() {
+            if terminated == 0 {
+                let vr = mcg_lookup(rnames, rids, aa[ii])
+                if vr >= 0 { b.ret(vr) } else { b.ret(b.zero()) }
+                terminated = 1
+            }
+        } else if terminated == 0 {
+            if k == MCG_CONST() {
+                let t = b.emit_const_i64(imm[ii])
+                rnames.push(dst[ii]); rids.push(t)
+            } else if k == MCG_COPY() {
+                let sr = mcg_lookup(rnames, rids, aa[ii])
+                let t = b.copy(sr)
+                rnames.push(dst[ii]); rids.push(t)
+            } else if k == MCG_LOAD() {
+                let sl = mcg_lookup(slot_names, slot_ids, aa[ii])
+                let t = b.fresh_tmp()
+                if sl >= 0 {
+                    out.push_str("  %t"); out.push_i64(t)
+                    out.push_str(" = load i64, i64* %slot"); out.push_i64(sl); out.push_str("\n")
+                } else {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = add i64 0, 0\n")
+                }
+                rnames.push(dst[ii]); rids.push(t)
+            } else if k == MCG_STORE() {
+                let sl = mcg_lookup(slot_names, slot_ids, dst[ii])
+                if sl >= 0 {
+                    let src_s = aa[ii]
+                    if str.starts_with(src_s, "@arg:") == 1 {
+                        let pidx = str.slice(src_s, 5, str.len(src_s))
+                        out.push_str("  store i64 %arg"); out.push_str(pidx)
+                        out.push_str(", i64* %slot"); out.push_i64(sl); out.push_str("\n")
+                    } else {
+                        let vr = mcg_lookup(rnames, rids, src_s)
+                        out.push_str("  store i64 %t"); out.push_i64(vr)
+                        out.push_str(", i64* %slot"); out.push_i64(sl); out.push_str("\n")
+                    }
+                }
+            } else if k == MCG_BINOP() {
+                let lr = mcg_lookup(rnames, rids, aa[ii])
+                let rr = mcg_lookup(rnames, rids, ab[ii])
+                let t = b.binop(mcg_llvm_binop(sym[ii]), lr, rr)
+                rnames.push(dst[ii]); rids.push(t)
+            } else if k == MCG_CMP() {
+                let lr = mcg_lookup(rnames, rids, aa[ii])
+                let rr = mcg_lookup(rnames, rids, ab[ii])
+                let ci = b.icmp_i1(mcg_llvm_icmp(sym[ii]), lr, rr)
+                let t = b.fresh_tmp()
+                out.push_str("  %t"); out.push_i64(t)
+                out.push_str(" = zext i1 %t"); out.push_i64(ci); out.push_str(" to i64\n")
+                rnames.push(dst[ii]); rids.push(t)
+            } else if k == MCG_CALL_ARG() {
+                let ar = mcg_lookup(rnames, rids, aa[ii])
+                pending_args.push(ar)
+            } else if k == MCG_STR() {
+                let sid = str_cnt[0]
+                str_cnt[0] = sid + 1
+                let slen = mcg_emit_str_global(str_out, sid, aa[ii])
+                let pt = b.fresh_tmp()
+                out.push_str("  %t"); out.push_i64(pt)
+                out.push_str(" = getelementptr inbounds ["); out.push_i64(slen)
+                out.push_str(" x i8], ["); out.push_i64(slen)
+                out.push_str(" x i8]* @.ms_"); out.push_i64(sid)
+                out.push_str(", i64 0, i64 0\n")
+                let t = b.fresh_tmp()
+                out.push_str("  %t"); out.push_i64(t)
+                out.push_str(" = ptrtoint i8* %t"); out.push_i64(pt); out.push_str(" to i64\n")
+                rnames.push(dst[ii]); rids.push(t)
+            } else if k == MCG_STRUCT_ALLOC() {
+                let t = b.fresh_tmp()
+                out.push_str("  %t"); out.push_i64(t)
+                out.push_str(" = call i64 @kf_rt_struct_alloc(i64 "); out.push_i64(imm[ii]); out.push_str(")\n")
+                rnames.push(dst[ii]); rids.push(t)
+            } else if k == MCG_STRUCT_GET() {
+                let obj_r = mcg_lookup(rnames, rids, aa[ii])
+                let t = b.fresh_tmp()
+                out.push_str("  %t"); out.push_i64(t)
+                out.push_str(" = call i64 @kf_rt_struct_get(i64 %t"); out.push_i64(obj_r)
+                out.push_str(", i64 "); out.push_i64(imm[ii]); out.push_str(")\n")
+                rnames.push(dst[ii]); rids.push(t)
+            } else if k == MCG_STRUCT_SET() {
+                let obj_r = mcg_lookup(rnames, rids, aa[ii])
+                let val_r = mcg_lookup(rnames, rids, ab[ii])
+                let t = b.fresh_tmp()
+                out.push_str("  %t"); out.push_i64(t)
+                out.push_str(" = call i64 @kf_rt_struct_set(i64 %t"); out.push_i64(obj_r)
+                out.push_str(", i64 "); out.push_i64(imm[ii])
+                out.push_str(", i64 %t"); out.push_i64(val_r); out.push_str(")\n")
+            } else if k == MCG_VEC_GET() {
+                let obj_r = mcg_lookup(rnames, rids, aa[ii])
+                let idx_r = mcg_lookup(rnames, rids, ab[ii])
+                let t = b.fresh_tmp()
+                out.push_str("  %t"); out.push_i64(t)
+                out.push_str(" = call i64 @kf_rt_vec_get(i64 %t"); out.push_i64(obj_r)
+                out.push_str(", i64 %t"); out.push_i64(idx_r); out.push_str(")\n")
+                rnames.push(dst[ii]); rids.push(t)
+            } else if k == MCG_METHOD_CALL() {
+                let argc = imm[ii]
+                let start_a = pending_args.len() - argc
+                let recv_r = mcg_lookup(rnames, rids, aa[ii])
+                let ms = sym[ii]
+                let t = b.fresh_tmp()
+                out.push_str("  %t"); out.push_i64(t)
+                if str.eq(ms, "Vec__new") == 1 {
+                    out.push_str(" = call i64 @kf_rt_vec_new(i64 8)\n")
+                } else if str.eq(ms, "Vec__with_capacity") == 1 && argc >= 1 {
+                    out.push_str(" = call i64 @kf_rt_vec_new(i64 %t"); out.push_i64(pending_args[start_a]); out.push_str(")\n")
+                } else if str.ends_with(ms, "__push") == 1 && argc >= 1 {
+                    out.push_str(" = call i64 @kf_rt_vec_push(i64 %t"); out.push_i64(recv_r)
+                    out.push_str(", i64 %t"); out.push_i64(pending_args[start_a]); out.push_str(")\n")
+                } else if str.ends_with(ms, "__len") == 1 && argc == 0 {
+                    out.push_str(" = call i64 @kf_rt_vec_len(i64 %t"); out.push_i64(recv_r); out.push_str(")\n")
+                } else if str.ends_with(ms, "__drop") == 1 && argc == 0 {
+                    out.push_str(" = call i64 @kf_rt_vec_drop(i64 %t"); out.push_i64(recv_r); out.push_str(")\n")
+                } else {
+                    out.push_str(" = call i64 @kf_fn_"); out.push_str(ms); out.push_str("(i64 %t"); out.push_i64(recv_r)
+                    var ma: i64 = 0
+                    while ma < argc {
+                        out.push_str(", i64 %t"); out.push_i64(pending_args[start_a + ma])
+                        ma += 1
+                    }
+                    out.push_str(")\n")
+                }
+                rnames.push(dst[ii]); rids.push(t)
+            } else if k == MCG_CALL() {
+                let argc = imm[ii]
+                let start_a = pending_args.len() - argc
+                let cname = sym[ii]
+                var callee_sym: str = str.concat("@kf_fn_", cname)
+                if str.eq(cname, "println_str") == 1 { callee_sym = "@kf_rt_println_str" }
+                if str.eq(cname, "println_i64") == 1 { callee_sym = "@kf_rt_println_i64" }
+                let t = b.fresh_tmp()
+                out.push_str("  %t"); out.push_i64(t)
+                out.push_str(" = call i64 "); out.push_str(callee_sym); out.push_str("(")
+                var ca: i64 = 0
+                while ca < argc {
+                    if ca > 0 { out.push_str(", ") }
+                    out.push_str("i64 %t"); out.push_i64(pending_args[start_a + ca])
+                    ca += 1
+                }
+                out.push_str(")\n")
+                rnames.push(dst[ii]); rids.push(t)
+            }
+        }
+        ii += 1
+    }
+
+    if terminated == 0 {
+        b.ret(b.zero())
+    }
+    out.push_str("}\n")
+    0
+}
+
+/// Compiles all functions in `AstPool` through full SSA/CFG MIR to standalone
+/// executable LLVM 19 IR (zero-C, directly linkable by `clang-19`).
+pub fn mcg_compile_to_llvm(pool: AstPool, fns: Vec) -> str {
+    let out = StrBuf.new()
+    out.push_str("; Kampfer MIR Codegen -> Standalone LLVM 19 IR (via IrBuilder)\n")
+    out.push_str("; @mir-fns "); out.push_i64(fns.len()); out.push_str("\n\n")
+    out.push_str("declare i8* @calloc(i64, i64)\n")
+    out.push_str("define internal i64 @kf_rt_struct_alloc(i64 %n) {\n")
+    out.push_str("  %p = call i8* @calloc(i64 %n, i64 8)\n")
+    out.push_str("  %i = ptrtoint i8* %p to i64\n  ret i64 %i\n}\n")
+    out.push_str("define internal i64 @kf_rt_struct_get(i64 %h, i64 %idx) {\n")
+    out.push_str("  %p = inttoptr i64 %h to i64*\n")
+    out.push_str("  %e = getelementptr inbounds i64, i64* %p, i64 %idx\n")
+    out.push_str("  %v = load i64, i64* %e\n  ret i64 %v\n}\n")
+    out.push_str("define internal i64 @kf_rt_struct_set(i64 %h, i64 %idx, i64 %v) {\n")
+    out.push_str("  %p = inttoptr i64 %h to i64*\n")
+    out.push_str("  %e = getelementptr inbounds i64, i64* %p, i64 %idx\n")
+    out.push_str("  store i64 %v, i64* %e\n  ret i64 0\n}\n")
+    out.push_str("declare i8* @malloc(i64)\n")
+    out.push_str("declare i8* @realloc(i8*, i64)\n")
+    out.push_str("declare void @free(i8*)\n")
+    out.push_str("define internal i64 @kf_rt_vec_new(i64 %cap0) {\n")
+    out.push_str("  %cpos = icmp sgt i64 %cap0, 0\n")
+    out.push_str("  %cap = select i1 %cpos, i64 %cap0, i64 8\n")
+    out.push_str("  %hdr = call i8* @calloc(i64 3, i64 8)\n")
+    out.push_str("  %bytes = shl i64 %cap, 3\n")
+    out.push_str("  %data = call i8* @malloc(i64 %bytes)\n")
+    out.push_str("  %dptr = ptrtoint i8* %data to i64\n")
+    out.push_str("  %h64 = bitcast i8* %hdr to i64*\n")
+    out.push_str("  store i64 %dptr, i64* %h64\n")
+    out.push_str("  %lenp = getelementptr inbounds i64, i64* %h64, i64 1\n")
+    out.push_str("  store i64 0, i64* %lenp\n")
+    out.push_str("  %capp = getelementptr inbounds i64, i64* %h64, i64 2\n")
+    out.push_str("  store i64 %cap, i64* %capp\n")
+    out.push_str("  %res = ptrtoint i8* %hdr to i64\n  ret i64 %res\n}\n")
+    out.push_str("define internal i64 @kf_rt_vec_len(i64 %vh) {\n")
+    out.push_str("  %h64 = inttoptr i64 %vh to i64*\n")
+    out.push_str("  %lenp = getelementptr inbounds i64, i64* %h64, i64 1\n")
+    out.push_str("  %l = load i64, i64* %lenp\n  ret i64 %l\n}\n")
+    out.push_str("define internal i64 @kf_rt_vec_get(i64 %vh, i64 %idx) {\n")
+    out.push_str("  %h64 = inttoptr i64 %vh to i64*\n")
+    out.push_str("  %dptr = load i64, i64* %h64\n")
+    out.push_str("  %data = inttoptr i64 %dptr to i64*\n")
+    out.push_str("  %e = getelementptr inbounds i64, i64* %data, i64 %idx\n")
+    out.push_str("  %v = load i64, i64* %e\n  ret i64 %v\n}\n")
+    out.push_str("define internal i64 @kf_rt_vec_push(i64 %vh, i64 %val) {\n")
+    out.push_str("  %h64 = inttoptr i64 %vh to i64*\n")
+    out.push_str("  %dptr = load i64, i64* %h64\n")
+    out.push_str("  %lenp = getelementptr inbounds i64, i64* %h64, i64 1\n")
+    out.push_str("  %len = load i64, i64* %lenp\n")
+    out.push_str("  %capp = getelementptr inbounds i64, i64* %h64, i64 2\n")
+    out.push_str("  %cap = load i64, i64* %capp\n")
+    out.push_str("  %full = icmp sge i64 %len, %cap\n")
+    out.push_str("  br i1 %full, label %grow, label %ok\n")
+    out.push_str("grow:\n  %ncap = shl i64 %cap, 1\n  %nbytes = shl i64 %ncap, 3\n")
+    out.push_str("  %oldp = inttoptr i64 %dptr to i8*\n  %newp = call i8* @realloc(i8* %oldp, i64 %nbytes)\n")
+    out.push_str("  %nd = ptrtoint i8* %newp to i64\n  store i64 %nd, i64* %h64\n")
+    out.push_str("  store i64 %ncap, i64* %capp\n  br label %ok\n")
+    out.push_str("ok:\n  %d2 = load i64, i64* %h64\n  %data2 = inttoptr i64 %d2 to i64*\n")
+    out.push_str("  %e = getelementptr inbounds i64, i64* %data2, i64 %len\n  store i64 %val, i64* %e\n")
+    out.push_str("  %nlen = add i64 %len, 1\n  store i64 %nlen, i64* %lenp\n  ret i64 %nlen\n}\n")
+    out.push_str("define internal i64 @kf_rt_vec_drop(i64 %vh) {\n")
+    out.push_str("  %h64 = inttoptr i64 %vh to i64*\n")
+    out.push_str("  %dptr = load i64, i64* %h64\n")
+    out.push_str("  %data = inttoptr i64 %dptr to i8*\n  call void @free(i8* %data)\n")
+    out.push_str("  %hp = inttoptr i64 %vh to i8*\n  call void @free(i8* %hp)\n  ret i64 0\n}\n")
+    out.push_str("declare i32 @puts(i8*)\n")
+    out.push_str("declare i32 @printf(i8*, ...)\n")
+    out.push_str("@.mir_fmt_i64 = private unnamed_addr constant [6 x i8] c\"%lld\\0A\\00\"\n")
+    out.push_str("define internal i64 @kf_rt_println_str(i64 %s) {\n")
+    out.push_str("  %p = inttoptr i64 %s to i8*\n  call i32 @puts(i8* %p)\n  ret i64 0\n}\n")
+    out.push_str("define internal i64 @kf_rt_println_i64(i64 %n) {\n")
+    out.push_str("  %f = getelementptr inbounds [6 x i8], [6 x i8]* @.mir_fmt_i64, i64 0, i64 0\n")
+    out.push_str("  call i32 (i8*, ...) @printf(i8* %f, i64 %n)\n  ret i64 0\n}\n\n")
+    let str_out = StrBuf.new()
+    let body_out = StrBuf.new()
+    let str_cnt = Vec.with_capacity(2)
+    str_cnt.push(0)
+    var has_main: i64 = 0
+    let nm = pool.name
+    var i: i64 = 0
+    while i < fns.len() {
+        let fid = fns[i]
+        if str.eq(nm[fid], "main") == 1 { has_main = 1 }
+        mcg_emit_fn_llvm(pool, fid, body_out, str_out, str_cnt)
+        body_out.push_str("\n")
+        i += 1
+    }
+    out.push_str(str_out.to_str())
+    out.push_str("\n")
+    out.push_str(body_out.to_str())
+    if has_main == 1 {
+        out.push_str("define i32 @main() {\nentry:\n")
+        out.push_str("  %rc = call i64 @kf_fn_main()\n")
+        out.push_str("  %r32 = trunc i64 %rc to i32\n")
+        out.push_str("  ret i32 %r32\n}\n")
+    }
+    out.to_str()
+}
