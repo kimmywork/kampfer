@@ -1,0 +1,419 @@
+// =========================================================================
+// Kampfer 0.5.0 Per-Module Separate Compilation & Parallel Backend Driver
+// (compiler/parallel.kf)
+//
+// Splits emitted LLVM 19 IR by real module ownership (`; @kf-mod <mod>`):
+//   <out>.obj/runtime.ll       (globals, extern decls, kf_rt_*, hw stdlib, @main)
+//   <out>.obj/runtime.o
+//   <out>.obj/<mod>.ll         (functions belonging to module <mod> only)
+//   <out>.obj/<mod>.kmeta      (module interface metadata: exports, imports, fn_count)
+//   <out>.obj/<mod>.o
+//
+// Compiles every module unit concurrently to native .o objects with `clang -c`,
+// respecting the job limit `-j N`, waits for all jobs to succeed, and links
+// them into the final binary.
+// =========================================================================
+
+pub fn line_end(s: str, pos: i64, n: i64) -> i64 {
+    var i: i64 = pos
+    while i < n && str.byte_at(s, i) != 10 { i += 1 }
+    i
+}
+
+pub fn extract_fn_sym(line: str) -> str {
+    let at_pos = str.find(line, "@")
+    if at_pos < 0 { return "" }
+    let lp_pos = str.find(line, "(")
+    if lp_pos <= at_pos { return "" }
+    str.slice(line, at_pos + 1, lp_pos)
+}
+
+pub fn strip_kw(s: str, kw: str) -> str {
+    let idx = str.find(s, kw)
+    if idx < 0 { return s }
+    let pre = str.slice(s, 0, idx)
+    let suf = str.slice(s, idx + str.len(kw), str.len(s))
+    str.concat(pre, suf)
+}
+
+pub fn is_ident_ch(c: i64) -> i64 {
+    if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 46 {
+        return 1
+    }
+    0
+}
+
+pub fn sanitize_mod_name(m: str) -> str {
+    let sb = StrBuf.new()
+    let n = str.len(m)
+    var i: i64 = 0
+    while i < n {
+        let c = str.byte_at(m, i)
+        if c == 46 || c == 47 || c == 92 || c == 32 || c == 45 {
+            sb.push_byte(95)
+        } else {
+            sb.push_byte(c)
+        }
+        i += 1
+    }
+    let res = sb.to_str()
+    if str.len(res) == 0 { return "main" }
+    res
+}
+
+pub fn find_mod_idx(mod_names: Vec, name: str) -> i64 {
+    var i: i64 = 0
+    while i < mod_names.len() {
+        if str.eq(mod_names[i], name) == 1 { return i }
+        i += 1
+    }
+    -1
+}
+
+pub fn collect_called_globals(body: str, out_syms: Vec, seen_fn: Vec) -> i64 {
+    let n = str.len(body)
+    var i: i64 = 0
+    while i < n {
+        if str.byte_at(body, i) == 64 {
+            let s = i + 1
+            var e: i64 = s
+            while e < n && is_ident_ch(str.byte_at(body, e)) == 1 { e += 1 }
+            if e > s {
+                let sym = str.slice(body, s, e)
+                if list_has_str(seen_fn, sym) == 0 && list_has_str(out_syms, sym) == 0 {
+                    out_syms.push(sym)
+                }
+            }
+            i = e
+            continue
+        }
+        i += 1
+    }
+    0
+}
+
+pub fn build_extern_decl(def_line: str) -> str {
+    let eq_p = str.find(def_line, " = ")
+    if eq_p < 0 { return "" }
+    let lhs = str.slice(def_line, 0, eq_p)
+    let c_p = str.find(def_line, " constant ")
+    if c_p >= 0 {
+        let rest = str.slice(def_line, c_p + 10, str.len(def_line))
+        let rb = str.find(rest, "]")
+        if rb >= 0 {
+            let ty = str.slice(rest, 0, rb + 1)
+            let sb = StrBuf.new()
+            sb.push_str(lhs); sb.push_str(" = external constant "); sb.push_str(ty); sb.push_str("\n")
+            return sb.to_str()
+        }
+    }
+    let g_p = str.find(def_line, " global ")
+    if g_p >= 0 {
+        let rest2 = str.slice(def_line, g_p + 8, str.len(def_line))
+        let sp = str.find(rest2, " ")
+        var gty: str = rest2
+        if sp > 0 { gty = str.slice(rest2, 0, sp) }
+        let sb2 = StrBuf.new()
+        sb2.push_str(lhs); sb2.push_str(" = external global "); sb2.push_str(gty); sb2.push_str("\n")
+        return sb2.to_str()
+    }
+    ""
+}
+
+pub fn build_fn_decl(def_line: str) -> str {
+    let at_p = str.find(def_line, "@")
+    let lp_p = str.find(def_line, "(")
+    let rp_p = str.find(def_line, ")")
+    if at_p < 0 || lp_p < 0 || rp_p < 0 || rp_p < lp_p { return "" }
+    let fname = str.slice(def_line, at_p, lp_p)
+    let params = str.slice(def_line, lp_p + 1, rp_p)
+    let sb = StrBuf.new()
+    sb.push_str("declare ")
+    if str.contains(def_line, " i32 @") == 1 { sb.push_str("i32 ") }
+    else if str.contains(def_line, " void @") == 1 { sb.push_str("void ") }
+    else if str.contains(def_line, " i8* @") == 1 { sb.push_str("i8* ") }
+    else { sb.push_str("i64 ") }
+    sb.push_str(fname); sb.push_str("(")
+    var p: i64 = 0
+    let pn = str.len(params)
+    var first: i64 = 1
+    while p < pn {
+        while p < pn && str.byte_at(params, p) == 32 { p += 1 }
+        if p >= pn { break }
+        var pe: i64 = p
+        while pe < pn && str.byte_at(params, pe) != 44 { pe += 1 }
+        let part = str.slice(params, p, pe)
+        let sp = str.find(part, " ")
+        var pty: str = part
+        if sp > 0 { pty = str.slice(part, 0, sp) }
+        if str.len(pty) > 0 {
+            if first == 0 { sb.push_str(", ") }
+            sb.push_str(pty)
+            first = 0
+        }
+        p = pe + 1
+    }
+    sb.push_str(")\n")
+    sb.to_str()
+}
+
+pub fn compile_and_link(ir: str, out_path: str, ta: i64, jobs: i64) -> i64 {
+    var n_jobs: i64 = jobs
+    if n_jobs < 1 { n_jobs = 1 }
+    if n_jobs > 16 { n_jobs = 16 }
+
+    let obj_dir = str.concat(out_path, ".obj")
+    let rm_cmd = str.concat("rm -rf ", obj_dir)
+    sys.exec(rm_cmd)
+    let mk_cmd = str.concat("mkdir -p ", obj_dir)
+    sys.exec(mk_cmd)
+
+    let n = str.len(ir)
+    var pos: i64 = 0
+    var triple_line: str = "target triple = \"x86_64-pc-linux-gnu\"\n"
+
+    let decls_sb = StrBuf.new()
+    let rt_globals_sb = StrBuf.new()
+    let rt_fns_sb = StrBuf.new()
+
+    let g_names = Vec.with_capacity(1024)
+    let g_ext_decls = Vec.with_capacity(1024)
+
+    let fn_syms = Vec.with_capacity(512)
+    let fn_decls = Vec.with_capacity(512)
+    let fn_bodies = Vec.with_capacity(512)
+    let fn_is_rt = Vec.with_capacity(512)
+    let fn_mods = Vec.with_capacity(512)
+
+    var pending_mod: str = "main"
+
+    while pos < n {
+        let le = line_end(ir, pos, n)
+        let line = str.slice(ir, pos, le)
+        pos = le + 1
+
+        if str.starts_with(line, "; @kf-mod ") == 1 {
+            pending_mod = str.slice(line, 10, str.len(line))
+            if str.len(pending_mod) == 0 { pending_mod = "main" }
+            continue
+        }
+        if str.starts_with(line, "target triple =") == 1 {
+            triple_line = str.concat(line, "\n")
+            continue
+        }
+        if str.starts_with(line, "declare ") == 1 || str.starts_with(line, "%") == 1 {
+            decls_sb.push_str(line); decls_sb.push_str("\n")
+            continue
+        }
+        if str.starts_with(line, "@") == 1 {
+            var gl: str = line
+            let c_idx = str.find(line, " c\"")
+            if c_idx > 0 {
+                var head: str = str.slice(line, 0, c_idx)
+                head = strip_kw(head, "private ")
+                head = strip_kw(head, "internal ")
+                gl = str.concat(head, str.slice(line, c_idx, str.len(line)))
+            } else {
+                gl = strip_kw(gl, "private ")
+                gl = strip_kw(gl, "internal ")
+            }
+            rt_globals_sb.push_str(gl); rt_globals_sb.push_str("\n")
+            let eqp = str.find(line, " = ")
+            if eqp > 1 {
+                g_names.push(str.slice(line, 1, eqp))
+                g_ext_decls.push(build_extern_decl(line))
+            }
+            continue
+        }
+        if str.starts_with(line, "define ") == 1 {
+            let sym = extract_fn_sym(line)
+            var is_rt: i64 = 1
+            if str.starts_with(sym, "kf_fn_") == 1 && str.eq(sym, "kf_fn_main") == 0 {
+                is_rt = 0
+            }
+            var dline: str = line
+            if str.contains(dline, " internal ") == 1 {
+                dline = strip_kw(dline, "internal ")
+            }
+            let f_sb = StrBuf.new()
+            f_sb.push_str(dline); f_sb.push_str("\n")
+            while pos < n {
+                let ble = line_end(ir, pos, n)
+                let bline = str.slice(ir, pos, ble)
+                pos = ble + 1
+                f_sb.push_str(bline); f_sb.push_str("\n")
+                if str.eq(bline, "}") == 1 { break }
+            }
+            f_sb.push_str("\n")
+            let body_str = f_sb.to_str()
+            let decl_str = build_fn_decl(dline)
+            if is_rt == 1 {
+                rt_fns_sb.push_str(body_str)
+            }
+            fn_syms.push(sym)
+            fn_decls.push(decl_str)
+            fn_bodies.push(body_str)
+            fn_is_rt.push(is_rt)
+            fn_mods.push(pending_mod)
+            pending_mod = "main"
+            continue
+        }
+    }
+
+    // Group user functions by real module name
+    let mod_names = Vec.with_capacity(64)
+    let mod_files = Vec.with_capacity(64)
+    let mod_ll = Vec.with_capacity(64)
+    let mod_o = Vec.with_capacity(64)
+    let mod_kmeta = Vec.with_capacity(64)
+    let mod_body = Vec.with_capacity(64)
+    let mod_own = Vec.with_capacity(64)
+
+    var user_cnt: i64 = 0
+    var i: i64 = 0
+    while i < fn_syms.len() {
+        if fn_is_rt[i] == 0 {
+            user_cnt += 1
+            let mname = fn_mods[i]
+            var midx = find_mod_idx(mod_names, mname)
+            if midx < 0 {
+                let fname = sanitize_mod_name(mname)
+                let base = str.concat(obj_dir, str.concat("/", fname))
+                midx = mod_names.len()
+                mod_names.push(mname)
+                mod_files.push(fname)
+                mod_ll.push(str.concat(base, ".ll"))
+                mod_o.push(str.concat(base, ".o"))
+                mod_kmeta.push(str.concat(base, ".kmeta"))
+                mod_body.push(StrBuf.new())
+                mod_own.push(Vec.with_capacity(64))
+            }
+            let sb_cur = mod_body[midx]
+            sb_cur.push_str(fn_bodies[i])
+            let own_cur = mod_own[midx]
+            own_cur.push(fn_syms[i])
+        }
+        i += 1
+    }
+
+    let n_mods = mod_names.len()
+
+    // Write runtime.ll (with external declarations for all user @kf_fn_* functions)
+    let rt_sb = StrBuf.new()
+    rt_sb.push_str(triple_line)
+    rt_sb.push_str(decls_sb.to_str())
+    rt_sb.push_str("\n")
+    i = 0
+    while i < fn_syms.len() {
+        if fn_is_rt[i] == 0 {
+            rt_sb.push_str(fn_decls[i])
+        }
+        i += 1
+    }
+    rt_sb.push_str("\n")
+    rt_sb.push_str(rt_globals_sb.to_str())
+    rt_sb.push_str("\n")
+    rt_sb.push_str(rt_fns_sb.to_str())
+
+    let rt_ll = str.concat(obj_dir, "/runtime.ll")
+    let rt_o = str.concat(obj_dir, "/runtime.o")
+    fs.write_file(rt_ll, rt_sb.to_str())
+
+    // Write each module's `.ll` and `.kmeta` interface file
+    var m: i64 = 0
+    while m < n_mods {
+        let sb_out = StrBuf.new()
+        sb_out.push_str(triple_line)
+        sb_out.push_str(decls_sb.to_str())
+        let bstr = mod_body[m].to_str()
+        let refs = Vec.with_capacity(128)
+        let own_m = mod_own[m]
+        collect_called_globals(bstr, refs, own_m)
+
+        let imp_syms = Vec.with_capacity(64)
+        var ri: i64 = 0
+        while ri < refs.len() {
+            let rsym = refs[ri]
+            var matched: i64 = 0
+            var gi: i64 = 0
+            while gi < g_names.len() {
+                if str.eq(g_names[gi], rsym) == 1 {
+                    sb_out.push_str(g_ext_decls[gi])
+                    matched = 1
+                    break
+                }
+                gi += 1
+            }
+            var fi: i64 = 0
+            while fi < fn_syms.len() {
+                if str.eq(fn_syms[fi], rsym) == 1 {
+                    sb_out.push_str(fn_decls[fi])
+                    imp_syms.push(rsym)
+                    matched = 1
+                    break
+                }
+                fi += 1
+            }
+            ri += 1
+        }
+        sb_out.push_str("\n")
+        sb_out.push_str(bstr)
+        fs.write_file(mod_ll[m], sb_out.to_str())
+
+        // Write structured `.kmeta` module interface metadata
+        let km = StrBuf.new()
+        km.push_str("kmeta 1\n")
+        km.push_str("module "); km.push_str(mod_names[m]); km.push_str("\n")
+        km.push_str("object "); km.push_str(mod_files[m]); km.push_str(".o\n")
+        km.push_str("fn_count "); km.push_i64(own_m.len()); km.push_str("\n")
+        var ei: i64 = 0
+        while ei < own_m.len() {
+            km.push_str("export "); km.push_str(own_m[ei]); km.push_str("\n")
+            ei += 1
+        }
+        var ii: i64 = 0
+        while ii < imp_syms.len() {
+            km.push_str("import "); km.push_str(imp_syms[ii]); km.push_str("\n")
+            ii += 1
+        }
+        fs.write_file(mod_kmeta[m], km.to_str())
+        m += 1
+    }
+
+    // Parallel clang -c compilation (bounded by -j N) + link
+    var cflags: str = "-x ir -O3 -march=native -c -Wno-override-module"
+    var lflags: str = "-O3 -s -Wl,--gc-sections"
+    if ta == 1 {
+        cflags = "-x ir -O3 -mcpu=native -c -Wno-override-module"
+        lflags = "-O3"
+    } else if ta == 2 {
+        cflags = "-x ir -O3 -march=armv8-a+crc+crypto -c -Wno-override-module"
+        lflags = "-O3"
+    }
+
+    let sh_sb = StrBuf.new()
+    sh_sb.push_str("set -e; PIDS=\"\"; ACTIVE=0; ")
+    sh_sb.push_str("run_job() { \"$@\" & PIDS=\"$PIDS $!\"; ACTIVE=$((ACTIVE+1)); ")
+    sh_sb.push_str("if [ $ACTIVE -ge "); sh_sb.push_i64(n_jobs); sh_sb.push_str(" ]; then wait $PIDS || exit 1; PIDS=\"\"; ACTIVE=0; fi; }; ")
+    sh_sb.push_str("run_job clang "); sh_sb.push_str(cflags); sh_sb.push_str(" "); sh_sb.push_str(rt_ll); sh_sb.push_str(" -o "); sh_sb.push_str(rt_o); sh_sb.push_str("; ")
+    m = 0
+    while m < n_mods {
+        sh_sb.push_str("run_job clang "); sh_sb.push_str(cflags); sh_sb.push_str(" "); sh_sb.push_str(mod_ll[m]); sh_sb.push_str(" -o "); sh_sb.push_str(mod_o[m]); sh_sb.push_str("; ")
+        m += 1
+    }
+    sh_sb.push_str("if [ -n \"$PIDS\" ]; then FAIL=0; for p in $PIDS; do wait $p || FAIL=1; done; test $FAIL -eq 0; fi && ")
+    sh_sb.push_str("clang "); sh_sb.push_str(lflags); sh_sb.push_str(" -o "); sh_sb.push_str(out_path); sh_sb.push_str(" "); sh_sb.push_str(rt_o)
+    m = 0
+    while m < n_mods {
+        sh_sb.push_str(" "); sh_sb.push_str(mod_o[m])
+        m += 1
+    }
+
+    let info = StrBuf.new()
+    info.push_str("[kampfer] per-module build: runtime.o + "); info.push_i64(n_mods)
+    info.push_str(" module(s) with .kmeta ("); info.push_i64(user_cnt); info.push_str(" user fns, -j "); info.push_i64(n_jobs); info.push_str(") -> "); info.push_str(out_path)
+    println_str(info.to_str())
+    let rc = sys.exec(sh_sb.to_str())
+    if rc != 0 { return 1 }
+    0
+}

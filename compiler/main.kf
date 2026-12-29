@@ -13,6 +13,7 @@ use codegen
 use codegen_stmt
 use runtime_core
 use runtime_hw
+use parallel
 
 pub fn compile_unit_to_llvm(
     user_src: str,
@@ -432,6 +433,13 @@ pub fn compile_unit_to_llvm(
             var is_rt_fn: i64 = 0
             var hdr_sym: str = emit_sym
             if str.starts_with(fname, "kf_rt_") == 1 { is_rt_fn = 1; hdr_sym = fname }
+            if is_rt_fn == 0 {
+                var mtag: str = ctx[31]
+                if str.len(mtag) == 0 { mtag = "main" }
+                fn_out.push_str("; @kf-mod ")
+                fn_out.push_str(mtag)
+                fn_out.push_str("\n")
+            }
             ir_fn_header(fn_out, hdr_sym, is_rt_fn, pc)
             if req_pos >= 0 {
                 let body_pos = st[0]
@@ -510,6 +518,14 @@ pub fn compile_unit_to_llvm(
                 if tk[pp_cur] == 36 { pp_cur += 1 } else { break }
             }
 
+            var mono_mod: str = "mono"
+            if sm_starts.len() > 0 {
+                let sfi_mono = sm_find_file_idx(sm_starts, sm_ends, ts[btok])
+                if sfi_mono >= 0 { mono_mod = sm_mods[sfi_mono] }
+            }
+            fn_out.push_str("; @kf-mod ")
+            fn_out.push_str(mono_mod)
+            fn_out.push_str("\n")
             ir_fn_header(fn_out, mangled, 0, pc)
             st[0] = btok
             parse_block(src, tk, ts, te, st, fn_out, str_out, vs, ve, vid, vkind, ss, se, sl, brk, cont, 1)
@@ -703,15 +719,26 @@ pub fn main() -> i64 {
     if str.eq(cmd, "build") == 1 && argc >= 2 {
         let in_path = args.get(1)
         var out_path: str = "a.out"
-        if argc >= 4 && str.eq(args.get(2), "-o") == 1 {
-            out_path = args.get(3)
-        }
         var ta: i64 = 0
-        if argc >= 6 && str.eq(args.get(4), "--target") == 1 {
-            let tv = args.get(5)
-            if str.eq(tv, "arm64-apple-darwin") == 1 || str.eq(tv, "arm64-apple-macosx14.0.0") == 1 || str.eq(tv, "arm64") == 1 { ta = 1 }
-            if str.eq(tv, "aarch64-unknown-linux-gnu") == 1 || str.eq(tv, "aarch64") == 1 { ta = 2 }
-            if str.eq(tv, "wasm32") == 1 || str.eq(tv, "wasm32-unknown-unknown") == 1 { ta = 3 }
+        var par_jobs: i64 = 4
+        var ai: i64 = 2
+        while ai < argc {
+            let fl = args.get(ai)
+            if str.eq(fl, "-o") == 1 && ai + 1 < argc {
+                out_path = args.get(ai + 1)
+                ai += 2
+            } else if str.eq(fl, "--target") == 1 && ai + 1 < argc {
+                let tv = args.get(ai + 1)
+                if str.eq(tv, "arm64-apple-darwin") == 1 || str.eq(tv, "arm64-apple-macosx14.0.0") == 1 || str.eq(tv, "arm64") == 1 { ta = 1 }
+                if str.eq(tv, "aarch64-unknown-linux-gnu") == 1 || str.eq(tv, "aarch64") == 1 { ta = 2 }
+                if str.eq(tv, "wasm32") == 1 || str.eq(tv, "wasm32-unknown-unknown") == 1 { ta = 3 }
+                ai += 2
+            } else if str.eq(fl, "-j") == 1 && ai + 1 < argc {
+                par_jobs = str.parse_i64(args.get(ai + 1))
+                ai += 2
+            } else {
+                ai += 1
+            }
         }
         let sm_paths = Vec.with_capacity(32)
         let sm_mods = Vec.with_capacity(32)
@@ -725,6 +752,9 @@ pub fn main() -> i64 {
         if lerr[0] > 0 { return 1 }
         let ir = compile_unit_to_llvm(src, ta, sm_paths, sm_mods, sm_starts, sm_ends, alias_k, alias_v)
         if str.len(ir) == 0 { return 1 }
+        if par_jobs > 1 && ta != 3 {
+            return parallel.compile_and_link(ir, out_path, ta, par_jobs)
+        }
         let tmp_ll = str.concat(out_path, ".tmp.ll")
         fs.write_file(tmp_ll, ir)
         var cflag: str = "clang -x ir -O3 -march=native -s -Wl,--gc-sections -Wno-override-module -o "
@@ -738,6 +768,6 @@ pub fn main() -> i64 {
         if rc != 0 { return 1 }
         return 0
     }
-    println_str("usage: kampfer [check|emit-llvm|build|--version] <file.kf> [-o <out>]")
+    println_str("usage: kampfer [check|emit-llvm|build|--version] <file.kf> [-o <out>] [--target <T>] [-j <N>]")
     1
 }
