@@ -1,0 +1,64 @@
+// Kampfer 0.5.0 End-to-End Test: struct, linear struct, impl, real modules, generic containers
+use std.alloc
+use std.collections as c
+
+pub struct Point {
+    x: i64,
+    y: i64,
+}
+
+impl Point {
+    pub fn new(x: i64, y: i64) -> Point {
+        Point { x: x, y: y }
+    }
+
+    pub fn manhattan(&self) -> i64 {
+        self.x + self.y
+    }
+}
+
+pub fn main() -> i64 {
+    // 1. Real linear struct Buffer + impl Buffer + perform Alloc.alloc/free
+    let buf = Buffer.new(64)
+    if buf.cap() != 64 { println_str("FAIL buf.cap"); return 1 }
+    if buf.len() != 0 { println_str("FAIL buf.len"); return 2 }
+    if buf.ptr() == 0 { println_str("FAIL buf.ptr"); return 3 }
+    buf.free()
+
+    // 2. Real module namespace alias: `use std.collections as c; c.sum(v)`
+    let v = Vec.with_capacity(4)
+    v.push(10); v.push(20); v.push(30); v.push(40)
+    if c.sum(v) != 100 { println_str("FAIL c.sum"); return 4 }
+    if c.min(v) != 10 { println_str("FAIL c.min"); return 5 }
+    if c.max(v) != 40 { println_str("FAIL c.max"); return 6 }
+    if c.contains(v, 30) != 1 { println_str("FAIL c.contains"); return 7 }
+
+    // 3. Generic struct Pair<A, B> + impl<A, B> Pair<A, B>
+    let p: Pair<i64, i64> = Pair<i64, i64>.new(12, 34)
+    if p.fst() != 12 { println_str("FAIL pair.fst"); return 8 }
+    if p.snd() != 34 { println_str("FAIL pair.snd"); return 9 }
+    if p.first != 12 || p.second != 34 { println_str("FAIL pair fields"); return 10 }
+    let sw = p.swap()
+    if sw.fst() != 34 || sw.snd() != 12 { println_str("FAIL pair.swap"); return 11 }
+
+    // 4. Generic struct Stack<T> + impl<T> Stack<T>
+    let st: Stack<i64> = Stack<i64>.new()
+    if st.is_empty() != 1 { println_str("FAIL stack.is_empty"); return 12 }
+    st.push(11)
+    st.push(22)
+    st.push(33)
+    if st.len() != 3 { println_str("FAIL stack.len"); return 13 }
+    if st.peek() != 33 { println_str("FAIL stack.peek"); return 14 }
+    if st.pop() != 33 { println_str("FAIL stack.pop 1"); return 15 }
+    if st.pop() != 22 { println_str("FAIL stack.pop 2"); return 16 }
+    if st.len() != 1 { println_str("FAIL stack.len 2"); return 17 }
+
+    // 5. User struct Point + field mutation
+    let pt = Point.new(10, 25)
+    pt.x = 100
+    pt.y += 50
+    if pt.manhattan() != 175 { println_str("FAIL point.manhattan"); return 18 }
+
+    println_str("STRUCT_IMPL_LINEAR_ALL_PASS")
+    0
+}

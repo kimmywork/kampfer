@@ -87,14 +87,34 @@ pub fn compile_unit_to_llvm(
     let fn_body_tok = Vec.with_capacity(256)
     let fn_is_attr = Vec.with_capacity(256)
 
+    let st_names = Vec.with_capacity(64)
+    let st_linear = Vec.with_capacity(64)
+    let st_gp_s = Vec.with_capacity(64)
+    let st_gp_c = Vec.with_capacity(64)
+    let st_f_s = Vec.with_capacity(64)
+    let st_f_c = Vec.with_capacity(64)
+    let sf_names = Vec.with_capacity(256)
+    let sf_types = Vec.with_capacity(256)
+    let st_tbl = Vec.with_capacity(8)
+    st_tbl.push(st_names); st_tbl.push(st_linear); st_tbl.push(st_gp_s); st_tbl.push(st_gp_c)
+    st_tbl.push(st_f_s); st_tbl.push(st_f_c); st_tbl.push(sf_names); st_tbl.push(sf_types)
+
+    let mf_mod = Vec.with_capacity(256)
+    let mf_fn = Vec.with_capacity(256)
+    let mf_sym = Vec.with_capacity(256)
+    let fn_sym = Vec.with_capacity(256)
+    let mf_tbl = Vec.with_capacity(4)
+    mf_tbl.push(mf_mod); mf_tbl.push(mf_fn); mf_tbl.push(mf_sym); mf_tbl.push(fn_sym)
+
     let ferrs = run_frontend_checks(
         src, tk, ts, te,
-        sm_paths, sm_starts, sm_ends,
+        sm_paths, sm_mods, sm_starts, sm_ends,
         ty_names, ty_bases, ty_gp_s, ty_gp_c, ty_pred_s, ty_pred_e,
         gp_name, gp_is_val, gp_vtype,
         fn_names, fn_gp_s, fn_gp_c, fn_p_s, fn_p_c,
         fp_names, fp_types, fn_ret_types, fn_req_s, fn_req_e,
-        fn_body_tok, fn_is_attr
+        fn_body_tok, fn_is_attr,
+        st_tbl, mf_tbl
     )
     if ferrs > 0 { return "" }
 
@@ -108,7 +128,11 @@ pub fn compile_unit_to_llvm(
     let cur_mv_n = Vec.with_capacity(8)
     let cur_mv_v = Vec.with_capacity(8)
 
-    let ctx = Vec.with_capacity(24)
+    let vty_names = Vec.with_capacity(256)
+    var vti: i64 = 0
+    while vti < 256 { vty_names.push(""); vti += 1 }
+
+    let ctx = Vec.with_capacity(32)
     ctx.push(reg_mod)      // 0
     ctx.push(reg_fn)       // 1
     ctx.push(reg_kind)     // 2
@@ -129,6 +153,18 @@ pub fn compile_unit_to_llvm(
     ctx.push(mono_vvals)   // 17
     ctx.push(cur_mv_n)     // 18
     ctx.push(cur_mv_v)     // 19
+    ctx.push(st_names)     // 20
+    ctx.push(st_f_s)       // 21
+    ctx.push(st_f_c)       // 22
+    ctx.push(sf_names)     // 23
+    ctx.push(mf_mod)       // 24
+    ctx.push(mf_fn)        // 25
+    ctx.push(mf_sym)       // 26
+    ctx.push(vty_names)    // 27
+    ctx.push(fn_ret_types) // 28
+    ctx.push(fn_sym)       // 29
+    ctx.push(sf_types)     // 30
+    ctx.push("")           // 31: cur_mod
 
     let st = Vec.with_capacity(16)
     var i: i64 = 0
@@ -158,9 +194,17 @@ pub fn compile_unit_to_llvm(
     let fn_out = StrBuf.new()
     let str_out = StrBuf.new()
 
-    // 4. Emit all concrete (non-generic, non-extern) functions
+    // 4. Emit all concrete (non-generic, non-extern) functions & impl methods
     var pending_extern: i64 = 0
+    var in_impl: i64 = 0
+    var cur_impl_ty: str = ""
     while tk[st[0]] != 0 {
+        if in_impl == 1 && tk[st[0]] == 33 {
+            in_impl = 0
+            cur_impl_ty = ""
+            st[0] = st[0] + 1
+            continue
+        }
         if tk[st[0]] == 45 {
             // Skip `@attr(...)`
             st[0] = st[0] + 1
@@ -213,6 +257,68 @@ pub fn compile_unit_to_llvm(
             continue
         }
         if tk[st[0]] == 10 { st[0] = st[0] + 1 }
+        // Skip `[linear] struct Name { ... }` and `effect Name { ... }`
+        if in_impl == 0 && tk[st[0]] == 3 {
+            let kw0 = tok_str(src, ts, te, st[0])
+            if str.eq(kw0, "linear") == 1 && tk[st[0] + 1] == 3 && str.eq(tok_str(src, ts, te, st[0] + 1), "struct") == 1 {
+                st[0] = st[0] + 2
+                while tk[st[0]] != 32 && tk[st[0]] != 0 { st[0] = st[0] + 1 }
+                if tk[st[0]] == 32 {
+                    var sbd: i64 = 1
+                    st[0] = st[0] + 1
+                    while tk[st[0]] != 0 && sbd > 0 {
+                        if tk[st[0]] == 32 { sbd += 1 }
+                        if tk[st[0]] == 33 { sbd -= 1 }
+                        st[0] = st[0] + 1
+                    }
+                }
+                continue
+            }
+            if str.eq(kw0, "struct") == 1 || str.eq(kw0, "effect") == 1 {
+                st[0] = st[0] + 1
+                while tk[st[0]] != 32 && tk[st[0]] != 0 { st[0] = st[0] + 1 }
+                if tk[st[0]] == 32 {
+                    var sbd: i64 = 1
+                    st[0] = st[0] + 1
+                    while tk[st[0]] != 0 && sbd > 0 {
+                        if tk[st[0]] == 32 { sbd += 1 }
+                        if tk[st[0]] == 33 { sbd -= 1 }
+                        st[0] = st[0] + 1
+                    }
+                }
+                continue
+            }
+            if str.eq(kw0, "impl") == 1 {
+                st[0] = st[0] + 1
+                if tk[st[0]] == 72 {
+                    var igd: i64 = 1
+                    st[0] = st[0] + 1
+                    while tk[st[0]] != 0 && igd > 0 {
+                        if tk[st[0]] == 72 { igd += 1 }
+                        if tk[st[0]] == 74 { igd -= 1 }
+                        st[0] = st[0] + 1
+                    }
+                }
+                if tk[st[0]] == 3 {
+                    cur_impl_ty = tok_str(src, ts, te, st[0])
+                    st[0] = st[0] + 1
+                }
+                if tk[st[0]] == 72 {
+                    var igd2: i64 = 1
+                    st[0] = st[0] + 1
+                    while tk[st[0]] != 0 && igd2 > 0 {
+                        if tk[st[0]] == 72 { igd2 += 1 }
+                        if tk[st[0]] == 74 { igd2 -= 1 }
+                        st[0] = st[0] + 1
+                    }
+                }
+                if tk[st[0]] == 32 {
+                    in_impl = 1
+                    st[0] = st[0] + 1
+                }
+                continue
+            }
+        }
         if tk[st[0]] == 11 {
             st[0] = st[0] + 1
             let fnp = st[0]
@@ -271,16 +377,25 @@ pub fn compile_unit_to_llvm(
             st[7] = te[fnp]
             var pc: i64 = 0
             while tk[st[0]] != 31 && tk[st[0]] != 0 {
+                if tk[st[0]] == 55 { st[0] = st[0] + 1 }
                 if tk[st[0]] == 14 { st[0] = st[0] + 1 }
                 let pp = st[0]
+                let pname_s = tok_str(src, ts, te, pp)
                 st[0] = pp + 1
                 var pk: i64 = 0
+                var pty: str = ""
                 if tk[st[0]] == 37 {
                     st[0] = st[0] + 1
-                    if tk[st[0]] == 3 && str.eq(tok_str(src, ts, te, st[0]), "Bytes") == 1 { pk = 2 }
+                    if tk[st[0]] == 3 {
+                        pty = tok_str(src, ts, te, st[0])
+                        if str.eq(pty, "Bytes") == 1 { pk = 2 }
+                    }
                     skip_type(tk, st)
+                } else if in_impl == 1 && str.eq(pname_s, "self") == 1 {
+                    pty = cur_impl_ty
                 }
                 add_var(st, vs, ve, vid, vkind, ts[pp], te[pp], -pc - 1, pk)
+                if pc < 256 { vty_names[pc] = pty }
                 pc += 1
                 if tk[st[0]] == 36 { st[0] = st[0] + 1 } else { break }
             }
@@ -297,10 +412,24 @@ pub fn compile_unit_to_llvm(
                 req_pos = st[0]
                 while tk[st[0]] != 32 && tk[st[0]] != 0 { st[0] = st[0] + 1 }
             }
+            var emit_sym: str = fname
+            ctx[31] = ""
+            if sm_starts.len() > 0 {
+                let sfi_m = sm_find_file_idx(sm_starts, sm_ends, ts[fnp])
+                if sfi_m >= 0 { ctx[31] = sm_mods[sfi_m] }
+            }
+            if in_impl == 1 {
+                let sb_e = StrBuf.new()
+                sb_e.push_str(cur_impl_ty); sb_e.push_str("__"); sb_e.push_str(fname)
+                emit_sym = sb_e.to_str()
+            } else if str.len(ctx[31]) > 0 && str.eq(fname, "main") == 0 && str.starts_with(fname, "kf_rt_") == 0 {
+                let msym2 = mf_lookup(mf_mod, mf_fn, mf_sym, ctx[31], fname)
+                if str.len(msym2) > 0 { emit_sym = msym2 }
+            }
             if str.starts_with(fname, "kf_rt_") == 1 {
                 fn_out.push_str("define internal i64 @"); fn_out.push_str(fname); fn_out.push_str("(")
             } else {
-                fn_out.push_str("define i64 @kf_fn_"); fn_out.push_str(fname); fn_out.push_str("(")
+                fn_out.push_str("define i64 @kf_fn_"); fn_out.push_str(emit_sym); fn_out.push_str("(")
             }
             var pi: i64 = 0
             while pi < pc {
@@ -490,7 +619,12 @@ pub fn compile_unit_to_llvm(
         full.push_str("declare i64 @kf_rt_json_len(i64)\n")
         full.push_str("declare i64 @kf_rt_exist_pack(i64, i64)\n")
         full.push_str("declare i64 @kf_rt_exist_val(i64)\n")
-        full.push_str("declare i64 @kf_rt_exist_tag(i64)\n\n")
+        full.push_str("declare i64 @kf_rt_exist_tag(i64)\n")
+        full.push_str("declare i64 @kf_rt_struct_alloc(i64)\n")
+        full.push_str("declare i64 @kf_rt_struct_get(i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_struct_set(i64, i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_alloc(i64, i64)\n")
+        full.push_str("declare i64 @kf_rt_free(i64, i64)\n\n")
     } else {
         emit_runtime_ir(full)
     }

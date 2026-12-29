@@ -363,3 +363,61 @@ pub fn mono_register(
     mono_vc.push(bn)
     mono_mangled.len() - 1
 }
+
+// =========================================================================
+// Struct & Module / Impl Function Table Helpers
+// =========================================================================
+
+pub fn find_struct_idx(st_names: Vec, name: str) -> i64 {
+    let n = st_names.len()
+    var i: i64 = 0
+    while i < n {
+        if str.eq(st_names[i], name) == 1 { return i }
+        i += 1
+    }
+    -1
+}
+
+pub fn find_field_idx(sf_names: Vec, f_start: i64, f_cnt: i64, fname: str) -> i64 {
+    var i: i64 = 0
+    while i < f_cnt {
+        if str.eq(sf_names[f_start + i], fname) == 1 { return i }
+        i += 1
+    }
+    -1
+}
+
+pub fn is_linear_struct(st_names: Vec, st_linear: Vec, name: str) -> i64 {
+    let idx = find_struct_idx(st_names, name)
+    if idx >= 0 { return st_linear[idx] }
+    0
+}
+
+pub fn mf_add(mf_mod: Vec, mf_fn: Vec, mf_sym: Vec, m: str, f: str, sym: str) -> i64 {
+    mf_mod.push(m)
+    mf_fn.push(f)
+    mf_sym.push(sym)
+    mf_mod.len() - 1
+}
+
+pub fn mf_lookup(mf_mod: Vec, mf_fn: Vec, mf_sym: Vec, m: str, f: str) -> str {
+    let n = mf_mod.len()
+    var i: i64 = n - 1
+    while i >= 0 {
+        if str.eq(mf_mod[i], m) == 1 && str.eq(mf_fn[i], f) == 1 {
+            return mf_sym[i]
+        }
+        i -= 1
+    }
+    ""
+}
+
+pub fn mf_has_mod(mf_mod: Vec, m: str) -> i64 {
+    let n = mf_mod.len()
+    var i: i64 = 0
+    while i < n {
+        if str.eq(mf_mod[i], m) == 1 { return 1 }
+        i += 1
+    }
+    0
+}

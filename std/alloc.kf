@@ -20,14 +20,31 @@ pub linear struct Buffer {
     cap: i64,
 }
 
-/// Allocates a new linear Buffer via the active Alloc effect.
-pub fn buffer_new(cap: i64) -> Buffer with Alloc {
-    let p = perform Alloc.alloc(cap, 8)
-    Buffer { ptr: p, len: 0, cap: cap }
-}
+impl Buffer {
+    /// Allocates a new linear Buffer via the active Alloc effect.
+    pub fn new(cap: i64) -> Buffer with Alloc {
+        let p = perform Alloc.alloc(cap, 8)
+        Buffer { ptr: p, len: 0, cap: cap }
+    }
 
-/// Consumes and frees a linear Buffer handle.
-pub fn buffer_free(buf: Buffer) with Alloc {
-    perform Alloc.free(buf.ptr, buf.cap)
-    let _ = buf
+    /// Borrows the raw data pointer without consuming the linear Buffer.
+    pub fn ptr(&self) -> i64 {
+        self.ptr
+    }
+
+    /// Borrows the current length without consuming the linear Buffer.
+    pub fn len(&self) -> i64 {
+        self.len
+    }
+
+    /// Borrows the allocated capacity without consuming the linear Buffer.
+    pub fn cap(&self) -> i64 {
+        self.cap
+    }
+
+    /// Consumes and frees a linear Buffer handle.
+    pub fn free(self) with Alloc {
+        perform Alloc.free(self.ptr, self.cap)
+        let _ = self
+    }
 }

@@ -231,14 +231,107 @@ pub fn parse_primary(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, 
     }
     if k == 3 {
         let name = tok_str(src, ts, te, p)
-        // Module-qualified static call: Mod.fn(args...)
+        // Effect invocation: `perform Effect.op(args...)`
+        if str.eq(name, "perform") == 1 && tk[p + 1] == 3 && tk[p + 2] == 39 && tk[p + 3] == 3 && tk[p + 4] == 30 {
+            let eff_name = tok_str(src, ts, te, p + 1)
+            let op_name = tok_str(src, ts, te, p + 3)
+            st[0] = p + 5
+            let ea = Vec.with_capacity(8)
+            while tk[st[0]] != 31 && tk[st[0]] != 0 {
+                if tk[st[0]] == 14 { st[0] = st[0] + 1 }
+                ea.push(parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1))
+                if tk[st[0]] == 36 { st[0] = st[0] + 1 } else { break }
+            }
+            if tk[st[0]] == 31 { st[0] = st[0] + 1 }
+            let et = next_tmp(st)
+            if str.eq(eff_name, "Alloc") == 1 && str.eq(op_name, "alloc") == 1 {
+                out.push_str("  %t"); out.push_i64(et); out.push_str(" = call i64 @kf_rt_alloc(i64 %t"); out.push_i64(ea[0]); out.push_str(", i64 %t"); out.push_i64(ea[1]); out.push_str(")\n")
+                return et
+            }
+            if str.eq(eff_name, "Alloc") == 1 && str.eq(op_name, "free") == 1 {
+                out.push_str("  %t"); out.push_i64(et); out.push_str(" = call i64 @kf_rt_free(i64 %t"); out.push_i64(ea[0]); out.push_str(", i64 %t"); out.push_i64(ea[1]); out.push_str(")\n")
+                return et
+            }
+            out.push_str("  %t"); out.push_i64(et); out.push_str(" = add i64 0, 0\n")
+            return et
+        }
+        // Struct literal `TypeName[<...>] { f1: e1, ... }` OR generic static call `TypeName<...>.fn(...)`
+        let ctx_s = st[11]
+        let s_idx = find_struct_idx(ctx_s[20], name)
+        if s_idx >= 0 && (tk[p + 1] == 32 || tk[p + 1] == 72) {
+            var after_g: i64 = p + 1
+            if tk[after_g] == 72 {
+                var sgd: i64 = 1
+                after_g += 1
+                while tk[after_g] != 0 && sgd > 0 {
+                    if tk[after_g] == 72 { sgd += 1 }
+                    else if tk[after_g] == 74 { sgd -= 1 }
+                    else if tk[after_g] == 38 || tk[after_g] == 32 || tk[after_g] == 33 { break }
+                    after_g += 1
+                }
+            }
+            if tk[after_g] == 32 {
+                // Struct literal!
+                let n_fields = ctx_s[22][s_idx]
+                let f_start = ctx_s[21][s_idx]
+                let sf_names = ctx_s[23]
+                let sh = next_tmp(st)
+                out.push_str("  %t"); out.push_i64(sh); out.push_str(" = call i64 @kf_rt_struct_alloc(i64 "); out.push_i64(n_fields); out.push_str(")\n")
+                st[0] = after_g + 1
+                while tk[st[0]] != 33 && tk[st[0]] != 0 {
+                    if tk[st[0]] == 3 && tk[st[0] + 1] == 37 {
+                        let fnm = tok_str(src, ts, te, st[0])
+                        st[0] = st[0] + 2
+                        let fval = parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1)
+                        let fidx = find_field_idx(sf_names, f_start, n_fields, fnm)
+                        if fidx >= 0 {
+                            let ign = next_tmp(st)
+                            out.push_str("  %t"); out.push_i64(ign); out.push_str(" = call i64 @kf_rt_struct_set(i64 %t"); out.push_i64(sh)
+                            out.push_str(", i64 "); out.push_i64(fidx); out.push_str(", i64 %t"); out.push_i64(fval); out.push_str(")\n")
+                        }
+                        if tk[st[0]] == 36 { st[0] = st[0] + 1 }
+                    } else {
+                        st[0] = st[0] + 1
+                    }
+                }
+                if tk[st[0]] == 33 { st[0] = st[0] + 1 }
+                return sh
+            }
+            if tk[after_g] == 39 && tk[after_g + 1] == 3 && tk[after_g + 2] == 30 {
+                // Generic type associated function call: `Pair<i64, i64>.new(1, 2)`
+                let gmname = tok_str(src, ts, te, after_g + 1)
+                let gmsym = mf_lookup(ctx_s[24], ctx_s[25], ctx_s[26], name, gmname)
+                if str.len(gmsym) > 0 {
+                    st[0] = after_g + 3
+                    let ga = Vec.with_capacity(8)
+                    while tk[st[0]] != 31 && tk[st[0]] != 0 {
+                        if tk[st[0]] == 14 { st[0] = st[0] + 1 }
+                        ga.push(parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1))
+                        if tk[st[0]] == 36 { st[0] = st[0] + 1 } else { break }
+                    }
+                    if tk[st[0]] == 31 { st[0] = st[0] + 1 }
+                    let gt = next_tmp(st)
+                    out.push_str("  %t"); out.push_i64(gt); out.push_str(" = call i64 @kf_fn_"); out.push_str(gmsym); out.push_str("(")
+                    var gai: i64 = 0
+                    while gai < ga.len() {
+                        if gai > 0 { out.push_str(", ") }
+                        out.push_str("i64 %t"); out.push_i64(ga[gai])
+                        gai += 1
+                    }
+                    out.push_str(")\n")
+                    return gt
+                }
+            }
+        }
+        // Module-qualified or Type-associated static call: Mod.fn(args...) / Type.fn(args...)
         if tk[p + 1] == 39 && tk[p + 2] == 3 && tk[p + 3] == 30 {
             let mname = tok_str(src, ts, te, p + 2)
             let ctx = st[11]
             let eff_mod = resolve_mod_alias(ctx[5], ctx[6], name)
             var mod_hit: i64 = 0
-            if reg_has_mod(ctx[0], eff_mod) == 1 || str.eq(eff_mod, "dep") == 1 ||
-               str.eq(eff_mod, "raw") == 1 || find_var(src, st, vs, ve, ts[p], te[p]) < 0 {
+            if reg_has_mod(ctx[0], eff_mod) == 1 || mf_has_mod(ctx[24], eff_mod) == 1 ||
+               str.eq(eff_mod, "dep") == 1 || str.eq(eff_mod, "raw") == 1 ||
+               find_var(src, st, vs, ve, ts[p], te[p]) < 0 {
                 mod_hit = 1
             }
             if mod_hit == 1 {
@@ -669,9 +762,15 @@ pub fn parse_primary(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, 
                         out.push_str("L"); out.push_i64(ldone); out.push_str(":\n  %t"); out.push_i64(t); out.push_str(" = load i64, i64* %t"); out.push_i64(res_p); out.push_str("\n"); return t
                     }
                 }
-                // User/std module qualified call: mod.fn(...) -> @kf_fn_mod_fn(...)
-                out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_fn_")
-                out.push_str(name); out.push_str("_"); out.push_str(mname); out.push_str("(")
+                // Real module namespace or impl associated function: `collections.sum(...)`, `c.sum(...)`, `Buffer.new(...)`
+                let mf_sym_hit = mf_lookup(ctx[24], ctx[25], ctx[26], eff_mod, mname)
+                if str.len(mf_sym_hit) > 0 {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_fn_")
+                    out.push_str(mf_sym_hit); out.push_str("(")
+                } else {
+                    out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_fn_")
+                    out.push_str(eff_mod); out.push_str("_"); out.push_str(mname); out.push_str("(")
+                }
                 var mai: i64 = 0
                 while mai < a.len() {
                     if mai > 0 { out.push_str(", ") }
@@ -794,7 +893,13 @@ pub fn parse_primary(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, 
             if str.starts_with(name, "kf_rt_") == 1 {
                 out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @"); out.push_str(name); out.push_str("(")
             } else {
-                out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_fn_"); out.push_str(name); out.push_str("(")
+                var call_sym: str = name
+                let ctx_c = st[11]
+                if str.len(ctx_c[31]) > 0 {
+                    let local_sym = mf_lookup(ctx_c[24], ctx_c[25], ctx_c[26], ctx_c[31], name)
+                    if str.len(local_sym) > 0 { call_sym = local_sym }
+                }
+                out.push_str("  %t"); out.push_i64(t); out.push_str(" = call i64 @kf_fn_"); out.push_str(call_sym); out.push_str("(")
             }
             var ai: i64 = 0
             while ai < a.len() {
@@ -833,7 +938,11 @@ pub fn parse_primary(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, 
         }
         var res: i64 = cur
         var vk_obj: i64 = 0
-        if vi >= 0 { vk_obj = vkind[vi] }
+        var cur_ty: str = ""
+        if vi >= 0 {
+            vk_obj = vkind[vi]
+            if vi < 256 { cur_ty = st[11][27][vi] }
+        }
         var is_bytes: i64 = 0
         if vk_obj == 2 { is_bytes = 1 }
         while tk[st[0]] == 34 || tk[st[0]] == 39 {
@@ -872,16 +981,58 @@ pub fn parse_primary(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, 
                 let mp = st[0]
                 let mname = tok_str(src, ts, te, mp)
                 st[0] = mp + 1
-                let ma = Vec.with_capacity(8)
-                if tk[st[0]] == 30 {
-                    st[0] = st[0] + 1
-                    while tk[st[0]] != 31 && tk[st[0]] != 0 {
-                        ma.push(parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1))
-                        if tk[st[0]] == 36 { st[0] = st[0] + 1 } else { break }
+                let ctx_d = st[11]
+                // Field access: `obj.field` (not followed by `(`)
+                if tk[st[0]] != 30 {
+                    let sidx_d = find_struct_idx(ctx_d[20], cur_ty)
+                    let nt = next_tmp(st)
+                    if sidx_d >= 0 {
+                        let fidx_d = find_field_idx(ctx_d[23], ctx_d[21][sidx_d], ctx_d[22][sidx_d], mname)
+                        if fidx_d >= 0 {
+                            out.push_str("  %t"); out.push_i64(nt); out.push_str(" = call i64 @kf_rt_struct_get(i64 %t"); out.push_i64(res)
+                            out.push_str(", i64 "); out.push_i64(fidx_d); out.push_str(")\n")
+                            let fty_d = ctx_d[30][ctx_d[21][sidx_d] + fidx_d]
+                            cur_ty = fty_d
+                            if str.eq(fty_d, "Vec") == 1 { vk_obj = 1 }
+                            else if str.eq(fty_d, "Bytes") == 1 { vk_obj = 2; is_bytes = 1 }
+                            else if str.eq(fty_d, "str") == 1 { vk_obj = 3 }
+                            else if str.eq(fty_d, "HashMap") == 1 { vk_obj = 4 }
+                            else if str.eq(fty_d, "BinaryHeap") == 1 { vk_obj = 5 }
+                            else { vk_obj = 0 }
+                            res = nt
+                            continue
+                        }
                     }
-                    if tk[st[0]] == 31 { st[0] = st[0] + 1 }
+                    out.push_str("  %t"); out.push_i64(nt); out.push_str(" = add i64 0, 0\n")
+                    res = nt
+                    continue
                 }
+                let ma = Vec.with_capacity(8)
+                st[0] = st[0] + 1
+                while tk[st[0]] != 31 && tk[st[0]] != 0 {
+                    ma.push(parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1))
+                    if tk[st[0]] == 36 { st[0] = st[0] + 1 } else { break }
+                }
+                if tk[st[0]] == 31 { st[0] = st[0] + 1 }
                 let nt = next_tmp(st)
+                // User struct `impl` method dispatch: `obj.method(args...)` -> `@kf_fn_Type__method(%obj, args...)`
+                if str.len(cur_ty) > 0 {
+                    let im_sym = mf_lookup(ctx_d[24], ctx_d[25], ctx_d[26], cur_ty, mname)
+                    if str.len(im_sym) > 0 {
+                        out.push_str("  %t"); out.push_i64(nt); out.push_str(" = call i64 @kf_fn_"); out.push_str(im_sym)
+                        out.push_str("(i64 %t"); out.push_i64(res)
+                        var mai2: i64 = 0
+                        while mai2 < ma.len() {
+                            out.push_str(", i64 %t"); out.push_i64(ma[mai2])
+                            mai2 += 1
+                        }
+                        out.push_str(")\n")
+                        let im_fi = find_fn_idx(ctx_d[7], im_sym)
+                        if im_fi >= 0 { cur_ty = ctx_d[28][im_fi] } else { cur_ty = "" }
+                        res = nt
+                        continue
+                    }
+                }
                 if str.eq(mname, "len") == 1 {
                     if vk_obj == 2 {
                         out.push_str("  %t"); out.push_i64(nt); out.push_str(" = call i64 @kf_rt_bytes_len(i64 %t"); out.push_i64(res); out.push_str(")\n")
@@ -1010,10 +1161,12 @@ pub fn parse_block(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, st
             let np = st[0]
             st[0] = np + 1
             var vk: i64 = 0
+            var vty: str = ""
             if tk[st[0]] == 37 {
                 st[0] = st[0] + 1
                 if tk[st[0]] == 3 {
                     let tn = tok_str(src, ts, te, st[0])
+                    vty = tn
                     if str.eq(tn, "Vec") == 1 { vk = 1 }
                     if str.eq(tn, "Bytes") == 1 { vk = 2 }
                     if str.eq(tn, "str") == 1 { vk = 3 }
@@ -1060,8 +1213,69 @@ pub fn parse_block(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, st
             let slot = next_tmp(st)
             out.push_str("  %v"); out.push_i64(slot); out.push_str(" = alloca i64\n")
             out.push_str("  store i64 %t"); out.push_i64(val); out.push_str(", i64* %v"); out.push_i64(slot); out.push_str("\n")
+            // Infer struct type from RHS when no explicit type annotation was given
+            if str.len(vty) == 0 && tk[rp] == 3 {
+                let ctx_l = st[11]
+                let r_id = tok_str(src, ts, te, rp)
+                if find_struct_idx(ctx_l[20], r_id) >= 0 {
+                    var ap_l: i64 = rp + 1
+                    if tk[ap_l] == 72 {
+                        var gd_l: i64 = 1
+                        ap_l += 1
+                        while tk[ap_l] != 0 && gd_l > 0 {
+                            if tk[ap_l] == 72 { gd_l += 1 }
+                            else if tk[ap_l] == 74 { gd_l -= 1 }
+                            ap_l += 1
+                        }
+                    }
+                    if tk[ap_l] == 32 {
+                        vty = r_id
+                    } else if tk[ap_l] == 39 && tk[ap_l + 1] == 3 {
+                        let rm_l = tok_str(src, ts, te, ap_l + 1)
+                        let ms_l = mf_lookup(ctx_l[24], ctx_l[25], ctx_l[26], r_id, rm_l)
+                        let mfi_l = find_fn_idx(ctx_l[7], ms_l)
+                        if mfi_l >= 0 { vty = ctx_l[28][mfi_l] }
+                    }
+                } else if tk[rp + 1] == 30 {
+                    let rfi_l = find_fn_idx(ctx_l[7], r_id)
+                    if rfi_l >= 0 { vty = ctx_l[28][rfi_l] }
+                } else if tk[rp + 1] == 39 && tk[rp + 2] == 3 && tk[rp + 3] == 30 {
+                    let src_vi2 = find_var(src, st, vs, ve, ts[rp], te[rp])
+                    var recv_ty: str = ""
+                    if src_vi2 >= 0 && src_vi2 < 256 {
+                        recv_ty = ctx_l[27][src_vi2]
+                    } else {
+                        recv_ty = resolve_mod_alias(ctx_l[5], ctx_l[6], r_id)
+                    }
+                    let ms_l2 = mf_lookup(ctx_l[24], ctx_l[25], ctx_l[26], recv_ty, tok_str(src, ts, te, rp + 2))
+                    let mfi_l2 = find_fn_idx(ctx_l[7], ms_l2)
+                    if mfi_l2 >= 0 { vty = ctx_l[28][mfi_l2] }
+                } else if tk[rp + 1] == 39 && tk[rp + 2] == 3 {
+                    let src_vi3 = find_var(src, st, vs, ve, ts[rp], te[rp])
+                    if src_vi3 >= 0 && src_vi3 < 256 {
+                        let oty3 = ctx_l[27][src_vi3]
+                        let si3 = find_struct_idx(ctx_l[20], oty3)
+                        if si3 >= 0 {
+                            let fi3 = find_field_idx(ctx_l[23], ctx_l[21][si3], ctx_l[22][si3], tok_str(src, ts, te, rp + 2))
+                            if fi3 >= 0 {
+                                vty = ctx_l[30][ctx_l[21][si3] + fi3]
+                                if str.eq(vty, "Vec") == 1 { vk = 1 }
+                                if str.eq(vty, "Bytes") == 1 { vk = 2 }
+                                if str.eq(vty, "str") == 1 { vk = 3 }
+                            }
+                        }
+                    }
+                } else {
+                    let src_vi = find_var(src, st, vs, ve, ts[rp], te[rp])
+                    if src_vi >= 0 && src_vi < 256 { vty = ctx_l[27][src_vi] }
+                }
+            }
             add_var(st, vs, ve, vid, vkind, ts[np], te[np], slot, vk)
-            if st[3] > 0 && st[3] <= 256 { vkind[256 + st[3] - 1] = dep_len }
+            if st[3] > 0 && st[3] <= 256 {
+                vkind[256 + st[3] - 1] = dep_len
+                let vty_arr = st[11][27]
+                vty_arr[st[3] - 1] = vty
+            }
             if tk[st[0]] == 38 { st[0] = st[0] + 1 }
             continue
         }
@@ -1292,6 +1506,43 @@ pub fn parse_block(src: str, tk: Vec, ts: Vec, te: Vec, st: Vec, out: StrBuf, st
                 }
                 if tk[st[0]] == 38 { st[0] = st[0] + 1 }
                 continue
+            }
+        }
+        // Field assignment: `obj.field = expr` / `+=` / `-=` / `*=`
+        if k == 3 && tk[p + 1] == 39 && tk[p + 2] == 3 && (tk[p + 3] == 61 || tk[p + 3] == 62 || tk[p + 3] == 63 || tk[p + 3] == 64) {
+            let fvi = find_var(src, st, vs, ve, ts[p], te[p])
+            if fvi >= 0 && fvi < 256 {
+                let ctx_fa = st[11]
+                let f_ty = ctx_fa[27][fvi]
+                let fs_idx = find_struct_idx(ctx_fa[20], f_ty)
+                if fs_idx >= 0 {
+                    let fnm_a = tok_str(src, ts, te, p + 2)
+                    let ff_idx = find_field_idx(ctx_fa[23], ctx_fa[21][fs_idx], ctx_fa[22][fs_idx], fnm_a)
+                    if ff_idx >= 0 {
+                        let faop = tk[p + 3]
+                        st[0] = p + 4
+                        let frhs = parse_expr(src, tk, ts, te, st, out, str_out, vs, ve, vid, vkind, ss, se, sl, 1)
+                        let fobj = next_tmp(st)
+                        out.push_str("  %t"); out.push_i64(fobj); out.push_str(" = load i64, i64* ")
+                        emit_var_ptr(out, vid[fvi]); out.push_str("\n")
+                        var store_val: i64 = frhs
+                        if faop != 61 {
+                            let fcur = next_tmp(st)
+                            let fnw = next_tmp(st)
+                            out.push_str("  %t"); out.push_i64(fcur); out.push_str(" = call i64 @kf_rt_struct_get(i64 %t"); out.push_i64(fobj)
+                            out.push_str(", i64 "); out.push_i64(ff_idx); out.push_str(")\n")
+                            out.push_str("  %t"); out.push_i64(fnw); out.push_str(" = ")
+                            if faop == 62 { out.push_str("add") } else if faop == 63 { out.push_str("sub") } else { out.push_str("mul") }
+                            out.push_str(" i64 %t"); out.push_i64(fcur); out.push_str(", %t"); out.push_i64(frhs); out.push_str("\n")
+                            store_val = fnw
+                        }
+                        let fign = next_tmp(st)
+                        out.push_str("  %t"); out.push_i64(fign); out.push_str(" = call i64 @kf_rt_struct_set(i64 %t"); out.push_i64(fobj)
+                        out.push_str(", i64 "); out.push_i64(ff_idx); out.push_str(", i64 %t"); out.push_i64(store_val); out.push_str(")\n")
+                        if tk[st[0]] == 38 { st[0] = st[0] + 1 }
+                        continue
+                    }
+                }
             }
         }
         // Expression statement

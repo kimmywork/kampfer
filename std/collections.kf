@@ -1,6 +1,81 @@
-//! std.collections — Pure-Kampfer Vec Algorithms & Existential Iterator Witnesses
+//! std.collections — Generic Containers (Pair<A, B>, Stack<T>) & Module-Namespaced Algorithms
 
-pub fn collections_sum_i64(v: Vec) -> i64 {
+/// Generic 2-tuple container.
+pub struct Pair<A, B> {
+    first: A,
+    second: B,
+}
+
+impl<A, B> Pair<A, B> {
+    pub fn new(a: A, b: B) -> Pair<A, B> {
+        Pair { first: a, second: b }
+    }
+
+    pub fn fst(&self) -> A {
+        self.first
+    }
+
+    pub fn snd(&self) -> B {
+        self.second
+    }
+
+    pub fn swap(&self) -> Pair<B, A> {
+        Pair { first: self.second, second: self.first }
+    }
+}
+
+/// Generic LIFO Stack<T> backed by a dynamic Vec.
+pub struct Stack<T> {
+    data: Vec,
+    top: i64,
+}
+
+impl<T> Stack<T> {
+    pub fn new() -> Stack<T> {
+        let d = Vec.with_capacity(16)
+        Stack { data: d, top: 0 }
+    }
+
+    pub fn push(&self, x: T) -> i64 {
+        let d = self.data
+        let t = self.top
+        if t < d.len() {
+            d[t] = x
+        } else {
+            d.push(x)
+        }
+        self.top = t + 1
+        t + 1
+    }
+
+    pub fn pop(&self) -> T {
+        let t = self.top
+        if t <= 0 { return 0 }
+        let nt = t - 1
+        self.top = nt
+        let d = self.data
+        d[nt]
+    }
+
+    pub fn peek(&self) -> T {
+        let t = self.top
+        if t <= 0 { return 0 }
+        let d = self.data
+        d[t - 1]
+    }
+
+    pub fn len(&self) -> i64 {
+        self.top
+    }
+
+    pub fn is_empty(&self) -> i64 {
+        if self.top == 0 { return 1 }
+        0
+    }
+}
+
+/// Module-namespaced algorithms (`collections.sum(v)` or `use std.collections as c; c.sum(v)`).
+pub fn sum(v: Vec) -> i64 {
     let n = v.len()
     var i: i64 = 0
     var s: i64 = 0
@@ -11,7 +86,7 @@ pub fn collections_sum_i64(v: Vec) -> i64 {
     s
 }
 
-pub fn collections_min_i64(v: Vec) -> i64 {
+pub fn min(v: Vec) -> i64 {
     let n = v.len()
     if n == 0 { return 0 }
     var m: i64 = v[0]
@@ -24,7 +99,7 @@ pub fn collections_min_i64(v: Vec) -> i64 {
     m
 }
 
-pub fn collections_max_i64(v: Vec) -> i64 {
+pub fn max(v: Vec) -> i64 {
     let n = v.len()
     if n == 0 { return 0 }
     var m: i64 = v[0]
@@ -37,7 +112,7 @@ pub fn collections_max_i64(v: Vec) -> i64 {
     m
 }
 
-pub fn collections_contains(v: Vec, target: i64) -> i64 {
+pub fn contains(v: Vec, target: i64) -> i64 {
     let n = v.len()
     var i: i64 = 0
     while i < n {
@@ -47,5 +122,13 @@ pub fn collections_contains(v: Vec, target: i64) -> i64 {
     0
 }
 
-pub fn collections_iter_vec(v: Vec) -> i64 { exist.pack(v, 1) }
-pub fn collections_iter_bytes(b: Bytes) -> i64 { exist.pack(b, 2) }
+pub fn iter_vec(v: Vec) -> i64 { exist.pack(v, 1) }
+pub fn iter_bytes(b: Bytes) -> i64 { exist.pack(b, 2) }
+
+// Backward-compatible aliases
+pub fn collections_sum_i64(v: Vec) -> i64 { sum(v) }
+pub fn collections_min_i64(v: Vec) -> i64 { min(v) }
+pub fn collections_max_i64(v: Vec) -> i64 { max(v) }
+pub fn collections_contains(v: Vec, target: i64) -> i64 { contains(v, target) }
+pub fn collections_iter_vec(v: Vec) -> i64 { iter_vec(v) }
+pub fn collections_iter_bytes(b: Bytes) -> i64 { iter_bytes(b) }

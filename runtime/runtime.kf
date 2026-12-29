@@ -640,3 +640,29 @@ pub fn kf_rt_test_assert_true(c: i64) -> i64 {
     if c == 0 { raw.exit(1) }
     1
 }
+
+// --- Struct Heap Layout & Explicit Allocator Primitives (Pure Kampfer) ---
+pub fn kf_rt_struct_alloc(n_fields: i64) -> i64 {
+    var nf: i64 = n_fields
+    if nf < 1 { nf = 1 }
+    raw.calloc(nf, 8)
+}
+
+pub fn kf_rt_struct_get(h: i64, idx: i64) -> i64 {
+    raw.load64(h + idx * 8)
+}
+
+pub fn kf_rt_struct_set(h: i64, idx: i64, val: i64) -> i64 {
+    raw.store64(h + idx * 8, val)
+    0
+}
+
+pub fn kf_rt_alloc(bytes: i64, align: i64) -> i64 {
+    var sz: i64 = bytes
+    if sz < 1 { sz = 1 }
+    raw.calloc(1, sz)
+}
+
+pub fn kf_rt_free(ptr: i64, bytes: i64) -> i64 {
+    0
+}

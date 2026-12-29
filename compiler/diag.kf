@@ -15,8 +15,11 @@
 //   T001  Unknown type name
 //   G001  Wrong number of generic arguments
 //   G002  Non-constant generic value argument
+//   E013  Unknown field on struct
 //   DT001 Static dependent bounds violation (dep.bounds)
 //   DT002 Static dependent / refinement type violation (where / requires / dep)
+//   L001  Linear value not consumed before end of scope
+//   L002  Use of moved / already-consumed linear value
 // =========================================================================
 
 pub fn diag_report_at(
@@ -278,13 +281,27 @@ pub fn find_stmt_expr_end(src: str, tk: Vec, ts: Vec, te: Vec, start_tok: i64) -
 
 pub fn run_frontend_checks(
     src: str, tk: Vec, ts: Vec, te: Vec,
-    sm_paths: Vec, sm_starts: Vec, sm_ends: Vec,
+    sm_paths: Vec, sm_mods: Vec, sm_starts: Vec, sm_ends: Vec,
     ty_names: Vec, ty_bases: Vec, ty_gp_s: Vec, ty_gp_c: Vec, ty_pred_s: Vec, ty_pred_e: Vec,
     gp_name: Vec, gp_is_val: Vec, gp_vtype: Vec,
     fn_names: Vec, fn_gp_s: Vec, fn_gp_c: Vec, fn_p_s: Vec, fn_p_c: Vec,
     fp_names: Vec, fp_types: Vec, fn_ret_types: Vec, fn_req_s: Vec, fn_req_e: Vec,
-    fn_body_tok: Vec, fn_is_attr: Vec
+    fn_body_tok: Vec, fn_is_attr: Vec,
+    st_tbl: Vec, mf_tbl: Vec
 ) -> i64 {
+    let st_names = st_tbl[0]
+    let st_linear = st_tbl[1]
+    let st_gp_s = st_tbl[2]
+    let st_gp_c = st_tbl[3]
+    let st_f_s = st_tbl[4]
+    let st_f_c = st_tbl[5]
+    let sf_names = st_tbl[6]
+    let sf_types = st_tbl[7]
+    let mf_mod = mf_tbl[0]
+    let mf_fn = mf_tbl[1]
+    let mf_sym = mf_tbl[2]
+    let fn_sym = mf_tbl[3]
+    let fn_self_borrow = Vec.with_capacity(256)
     let errs_box = Vec.with_capacity(2)
     errs_box.push(0)
 
@@ -447,6 +464,93 @@ pub fn run_frontend_checks(
             ty_pred_e.push(pred_e)
             continue
         }
+        // [linear] struct Name[<T, ...>] { field: Type, ... }
+        if bd == 0 && k == 3 {
+            let kw = str.slice(src, ts[cp], te[cp])
+            var is_struct: i64 = 0
+            var is_lin: i64 = 0
+            var sp_cur: i64 = cp
+            if str.eq(kw, "linear") == 1 && tk[cp + 1] == 3 && str.eq(str.slice(src, ts[cp + 1], te[cp + 1]), "struct") == 1 {
+                is_struct = 1
+                is_lin = 1
+                sp_cur = cp + 1
+            } else if str.eq(kw, "struct") == 1 {
+                is_struct = 1
+            }
+            if is_struct == 1 {
+                let s_off = ts[sp_cur]
+                pbox[0] = sp_cur + 1
+                if tk[pbox[0]] != 3 {
+                    errs_box[0] = errs_box[0] + diag_report_at(src, s_off, "E003", "malformed `struct` declaration: expected struct name", sm_paths, sm_starts, sm_ends)
+                    continue
+                }
+                let sname = str.slice(src, ts[pbox[0]], te[pbox[0]])
+                let sname_off = ts[pbox[0]]
+                pbox[0] = pbox[0] + 1
+                if find_type_idx(ty_names, sname) >= 0 {
+                    let m = StrBuf.new()
+                    m.push_str("duplicate type/struct declaration '"); m.push_str(sname); m.push_str("'")
+                    errs_box[0] = errs_box[0] + diag_report_at(src, sname_off, "E006", m.to_str(), sm_paths, sm_starts, sm_ends)
+                }
+                let sgs = gp_name.len()
+                let sgc = parse_generic_param_list(src, tk, ts, te, pbox, gp_name, gp_is_val, gp_vtype)
+                let fs0 = sf_names.len()
+                var fc0: i64 = 0
+                if tk[pbox[0]] == 32 {
+                    pbox[0] = pbox[0] + 1
+                    while tk[pbox[0]] != 33 && tk[pbox[0]] != 0 {
+                        if tk[pbox[0]] == 10 { pbox[0] = pbox[0] + 1 }
+                        if tk[pbox[0]] == 3 {
+                            let fnm = str.slice(src, ts[pbox[0]], te[pbox[0]])
+                            pbox[0] = pbox[0] + 1
+                            var fty: str = "i64"
+                            if tk[pbox[0]] == 37 {
+                                pbox[0] = pbox[0] + 1
+                                if tk[pbox[0]] == 3 {
+                                    fty = str.slice(src, ts[pbox[0]], te[pbox[0]])
+                                }
+                                skip_type_full(tk, pbox)
+                            }
+                            sf_names.push(fnm)
+                            sf_types.push(fty)
+                            fc0 += 1
+                            if tk[pbox[0]] == 36 || tk[pbox[0]] == 38 { pbox[0] = pbox[0] + 1 }
+                        } else {
+                            pbox[0] = pbox[0] + 1
+                        }
+                    }
+                    if tk[pbox[0]] == 33 { pbox[0] = pbox[0] + 1 }
+                }
+                st_names.push(sname)
+                st_linear.push(is_lin)
+                st_gp_s.push(sgs)
+                st_gp_c.push(sgc)
+                st_f_s.push(fs0)
+                st_f_c.push(fc0)
+                // Also register struct in ty_names so validate_type_ref & G001/DT002 work uniformly!
+                ty_names.push(sname)
+                ty_bases.push("i64")
+                ty_gp_s.push(sgs)
+                ty_gp_c.push(sgc)
+                ty_pred_s.push(-1)
+                ty_pred_e.push(-1)
+                continue
+            }
+            if str.eq(kw, "effect") == 1 {
+                pbox[0] = cp + 1
+                while tk[pbox[0]] != 32 && tk[pbox[0]] != 0 { pbox[0] = pbox[0] + 1 }
+                if tk[pbox[0]] == 32 {
+                    var ebd: i64 = 1
+                    pbox[0] = pbox[0] + 1
+                    while tk[pbox[0]] != 0 && ebd > 0 {
+                        if tk[pbox[0]] == 32 { ebd += 1 }
+                        if tk[pbox[0]] == 33 { ebd -= 1 }
+                        pbox[0] = pbox[0] + 1
+                    }
+                }
+                continue
+            }
+        }
         pbox[0] = cp + 1
     }
 
@@ -476,17 +580,84 @@ pub fn run_frontend_checks(
     }
 
     // ---------------------------------------------------------------------
-    // PASS 2B: Collect All Function Signatures & Validate Signature Types
+    // PASS 2B: Collect All Function & Impl Method Signatures + Module Map
     // ---------------------------------------------------------------------
     pbox[0] = 0
     bd = 0
     var pending_attr_fn: i64 = 0
+    var in_impl: i64 = 0
+    var cur_impl_ty: str = ""
+    var cur_impl_tp: Vec = Vec.with_capacity(8)
     let empty_v = Vec.with_capacity(1)
     while tk[pbox[0]] != 0 {
         let cp = pbox[0]
         let k = tk[cp]
         if k == 32 { bd += 1; pbox[0] = cp + 1; continue }
-        if k == 33 { if bd > 0 { bd -= 1 }; pbox[0] = cp + 1; continue }
+        if k == 33 {
+            if bd > 0 { bd -= 1 }
+            if in_impl == 1 && bd == 0 {
+                in_impl = 0
+                cur_impl_ty = ""
+            }
+            pbox[0] = cp + 1
+            continue
+        }
+        if bd == 0 && k == 3 && str.eq(str.slice(src, ts[cp], te[cp]), "impl") == 1 {
+            let impl_off = ts[cp]
+            pbox[0] = cp + 1
+            let igs = gp_name.len()
+            let igc = parse_generic_param_list(src, tk, ts, te, pbox, gp_name, gp_is_val, gp_vtype)
+            // Rebuild cur_impl_tp
+            cur_impl_tp = Vec.with_capacity(8)
+            var igi: i64 = 0
+            while igi < igc {
+                if gp_is_val[igs + igi] == 0 { cur_impl_tp.push(gp_name[igs + igi]) }
+                igi += 1
+            }
+            if tk[pbox[0]] != 3 {
+                errs_box[0] = errs_box[0] + diag_report_at(src, impl_off, "E003", "malformed `impl` block: expected target type name", sm_paths, sm_starts, sm_ends)
+                continue
+            }
+            let ity = str.slice(src, ts[pbox[0]], te[pbox[0]])
+            let ity_off = ts[pbox[0]]
+            pbox[0] = pbox[0] + 1
+            if is_builtin_type(ity) == 0 && find_type_idx(ty_names, ity) < 0 {
+                let m = StrBuf.new()
+                m.push_str("unknown type '"); m.push_str(ity); m.push_str("' in `impl` block")
+                errs_box[0] = errs_box[0] + diag_report_at(src, ity_off, "T001", m.to_str(), sm_paths, sm_starts, sm_ends)
+            }
+            // Skip optional generic args `<T, ...>` on target type
+            if tk[pbox[0]] == 72 {
+                var gd: i64 = 1
+                pbox[0] = pbox[0] + 1
+                while tk[pbox[0]] != 0 && gd > 0 {
+                    if tk[pbox[0]] == 72 { gd += 1 }
+                    if tk[pbox[0]] == 74 { gd -= 1 }
+                    pbox[0] = pbox[0] + 1
+                }
+            }
+            if tk[pbox[0]] == 32 {
+                in_impl = 1
+                cur_impl_ty = ity
+                bd = 1
+                pbox[0] = pbox[0] + 1
+            }
+            continue
+        }
+        if bd == 0 && k == 3 && str.eq(str.slice(src, ts[cp], te[cp]), "effect") == 1 {
+            pbox[0] = cp + 1
+            while tk[pbox[0]] != 32 && tk[pbox[0]] != 0 { pbox[0] = pbox[0] + 1 }
+            if tk[pbox[0]] == 32 {
+                var ebd: i64 = 1
+                pbox[0] = pbox[0] + 1
+                while tk[pbox[0]] != 0 && ebd > 0 {
+                    if tk[pbox[0]] == 32 { ebd += 1 }
+                    if tk[pbox[0]] == 33 { ebd -= 1 }
+                    pbox[0] = pbox[0] + 1
+                }
+            }
+            continue
+        }
         if bd == 0 && k == 45 {
             let ap = cp + 1
             if tk[ap] == 3 {
@@ -498,7 +669,7 @@ pub fn run_frontend_checks(
             pbox[0] = cp + 1
             continue
         }
-        if bd == 0 && k == 11 {
+        if ((bd == 0 && in_impl == 0) || (bd == 1 && in_impl == 1)) && k == 11 {
             let fn_off = ts[cp]
             pbox[0] = cp + 1
             if tk[pbox[0]] != 3 {
@@ -512,6 +683,10 @@ pub fn run_frontend_checks(
             let gs = gp_name.len()
             let gc = parse_generic_param_list(src, tk, ts, te, pbox, gp_name, gp_is_val, gp_vtype)
             let active_tp = Vec.with_capacity(8)
+            if in_impl == 1 {
+                var iti: i64 = 0
+                while iti < cur_impl_tp.len() { active_tp.push(cur_impl_tp[iti]); iti += 1 }
+            }
             var gki: i64 = 0
             while gki < gc {
                 if gp_is_val[gs + gki] == 0 { active_tp.push(gp_name[gs + gki]) }
@@ -526,7 +701,10 @@ pub fn run_frontend_checks(
             pbox[0] = pbox[0] + 1
             let ps = fp_names.len()
             var pc: i64 = 0
+            var self_is_borrow: i64 = 0
             while tk[pbox[0]] != 31 && tk[pbox[0]] != 0 {
+                var p_is_ref: i64 = 0
+                if tk[pbox[0]] == 55 { p_is_ref = 1; pbox[0] = pbox[0] + 1 }
                 if tk[pbox[0]] == 14 { pbox[0] = pbox[0] + 1 }
                 var pn: str = ""
                 var pt: str = "i64"
@@ -537,6 +715,9 @@ pub fn run_frontend_checks(
                 if tk[pbox[0]] == 37 {
                     pbox[0] = pbox[0] + 1
                     pt = validate_type_ref(src, tk, ts, te, pbox, ty_names, ty_bases, ty_gp_s, ty_gp_c, ty_pred_s, ty_pred_e, gp_name, gp_is_val, gp_vtype, active_tp, empty_v, empty_v, empty_v, 0, sm_paths, sm_starts, sm_ends, errs_box)
+                } else if in_impl == 1 && str.eq(pn, "self") == 1 {
+                    pt = cur_impl_ty
+                    if p_is_ref == 1 { self_is_borrow = 1 }
                 }
                 fp_names.push(pn)
                 fp_types.push(pt)
@@ -570,7 +751,33 @@ pub fn run_frontend_checks(
             } else if pending_attr_fn == 0 {
                 errs_box[0] = errs_box[0] + diag_report_at(src, fn_off, "E004", "malformed `fn` declaration: expected `{` body", sm_paths, sm_starts, sm_ends)
             }
-            fn_names.push(fname)
+            var reg_name: str = fname
+            var sym_name: str = fname
+            if in_impl == 1 {
+                let sb_m = StrBuf.new()
+                sb_m.push_str(cur_impl_ty); sb_m.push_str("__"); sb_m.push_str(fname)
+                reg_name = sb_m.to_str()
+                sym_name = reg_name
+                mf_add(mf_mod, mf_fn, mf_sym, cur_impl_ty, fname, sym_name)
+            } else if pending_attr_fn == 0 {
+                var fmod: str = ""
+                if sm_starts.len() > 0 {
+                    let sfi = sm_find_file_idx(sm_starts, sm_ends, fn_off)
+                    if sfi >= 0 { fmod = sm_mods[sfi] }
+                }
+                if str.len(fmod) > 0 && str.eq(fname, "main") == 0 && str.starts_with(fname, "kf_rt_") == 0 {
+                    if find_fn_idx(fn_names, fname) >= 0 {
+                        let sb_c = StrBuf.new()
+                        sb_c.push_str(fmod); sb_c.push_str("__"); sb_c.push_str(fname)
+                        sym_name = sb_c.to_str()
+                        reg_name = sym_name
+                    }
+                    mf_add(mf_mod, mf_fn, mf_sym, fmod, fname, sym_name)
+                }
+            }
+            fn_names.push(reg_name)
+            fn_sym.push(sym_name)
+            fn_self_borrow.push(self_is_borrow)
             fn_gp_s.push(gs)
             fn_gp_c.push(gc)
             fn_p_s.push(ps)
@@ -606,6 +813,9 @@ pub fn run_frontend_checks(
         let env_k = Vec.with_capacity(128)
         let env_mut = Vec.with_capacity(128)
         let env_ty = Vec.with_capacity(128)
+        let env_lin = Vec.with_capacity(128)
+        let env_moved = Vec.with_capacity(128)
+        let env_off = Vec.with_capacity(128)
         var env_cnt: i64 = 0
 
         // Seed generic type & value params
@@ -620,6 +830,9 @@ pub fn run_frontend_checks(
                 env_k.push(0)
                 env_mut.push(0)
                 env_ty.push(gp_vtype[gidx])
+                env_lin.push(0)
+                env_moved.push(0)
+                env_off.push(ts[btok])
                 env_cnt += 1
             }
             gi += 1
@@ -633,6 +846,11 @@ pub fn run_frontend_checks(
             env_k.push(0)
             env_mut.push(1)
             env_ty.push(fp_types[pidx])
+            var p_lin: i64 = is_linear_struct(st_names, st_linear, fp_types[pidx])
+            if pi == 0 && str.eq(fp_names[pidx], "self") == 1 && fn_self_borrow[fi] == 1 { p_lin = 0 }
+            env_lin.push(p_lin)
+            env_moved.push(0)
+            env_off.push(ts[btok])
             env_cnt += 1
             pi += 1
         }
@@ -683,6 +901,7 @@ pub fn run_frontend_checks(
             if k == 12 || k == 13 {
                 // `let x[: Ty] = expr` or `var x[: Ty] = expr`
                 let is_var = k - 12
+                let decl_off = ts[cur]
                 cur += 1
                 if tk[cur] == 14 { cur += 1 }
                 var vname: str = ""
@@ -717,12 +936,58 @@ pub fn run_frontend_checks(
                         }
                     }
                 }
+                // Infer struct type from RHS & track linear moves (`let _ = x` / `let y = x`)
+                if tk[cur - 1] == 61 || (cur > 0 && tk[cur] != 0) {
+                    // Check RHS starting at `cur`
+                    if tk[cur] == 3 {
+                        let rhs_id = str.slice(src, ts[cur], te[cur])
+                        // Move from existing linear variable: `let _ = buf` or `let b2 = buf`
+                        let rhs_end = find_stmt_expr_end(src, tk, ts, te, cur)
+                        if rhs_end == cur + 1 {
+                            var rei: i64 = env_cnt - 1
+                            while rei >= 0 {
+                                if str.eq(env_n[rei], rhs_id) == 1 {
+                                    if env_lin[rei] == 1 {
+                                        if env_moved[rei] == 1 {
+                                            let m = StrBuf.new()
+                                            m.push_str("use of moved linear value '"); m.push_str(rhs_id); m.push_str("'")
+                                            errs_box[0] = errs_box[0] + diag_report_at(src, ts[cur], "L002", m.to_str(), sm_paths, sm_starts, sm_ends)
+                                        } else {
+                                            env_moved[rei] = 1
+                                            if str.len(vty) == 0 { vty = env_ty[rei] }
+                                        }
+                                    }
+                                    break
+                                }
+                                rei -= 1
+                            }
+                            cur = rhs_end
+                        } else if str.len(vty) == 0 {
+                            if find_struct_idx(st_names, rhs_id) >= 0 {
+                                if tk[cur + 1] == 32 || tk[cur + 1] == 72 {
+                                    vty = rhs_id
+                                } else if tk[cur + 1] == 39 && tk[cur + 2] == 3 {
+                                    let rm = str.slice(src, ts[cur + 2], te[cur + 2])
+                                    let msym = mf_lookup(mf_mod, mf_fn, mf_sym, rhs_id, rm)
+                                    let mfi = find_fn_idx(fn_names, msym)
+                                    if mfi >= 0 { vty = fn_ret_types[mfi] }
+                                }
+                            } else if tk[cur + 1] == 30 {
+                                let rfi = find_fn_idx(fn_names, rhs_id)
+                                if rfi >= 0 { vty = fn_ret_types[rfi] }
+                            }
+                        }
+                    }
+                }
                 if str.len(vname) > 0 && str.eq(vname, "_") == 0 {
                     env_n.push(vname)
                     env_v.push(cval)
                     env_k.push(known)
                     env_mut.push(is_var)
                     env_ty.push(vty)
+                    env_lin.push(is_linear_struct(st_names, st_linear, vty))
+                    env_moved.push(0)
+                    env_off.push(decl_off)
                     env_cnt += 1
                 }
                 continue
@@ -730,6 +995,29 @@ pub fn run_frontend_checks(
             if k == 20 {
                 // `return expr` — check against function return refinement type!
                 cur += 1
+                if tk[cur] == 3 {
+                    let r_es = cur
+                    let r_ee = find_stmt_expr_end(src, tk, ts, te, r_es)
+                    if r_ee == r_es + 1 {
+                        let r_id = str.slice(src, ts[r_es], te[r_es])
+                        var rei: i64 = env_cnt - 1
+                        while rei >= 0 {
+                            if str.eq(env_n[rei], r_id) == 1 && env_lin[rei] == 1 {
+                                if env_moved[rei] == 1 {
+                                    let m = StrBuf.new()
+                                    m.push_str("use of moved linear value '"); m.push_str(r_id); m.push_str("'")
+                                    errs_box[0] = errs_box[0] + diag_report_at(src, ts[r_es], "L002", m.to_str(), sm_paths, sm_starts, sm_ends)
+                                } else {
+                                    env_moved[rei] = 1
+                                }
+                                break
+                            }
+                            rei -= 1
+                        }
+                        cur = r_ee
+                        continue
+                    }
+                }
                 if str.len(cur_ret_ty) > 0 && tk[cur] != 33 && tk[cur] != 38 {
                     let es = cur
                     let ee = find_stmt_expr_end(src, tk, ts, te, es)
@@ -748,6 +1036,90 @@ pub fn run_frontend_checks(
             }
             if k == 3 {
                 let id_name = str.slice(src, ts[cur], te[cur])
+                // 0a) Struct literal field validation: `TypeName { f1: e1, ... }` -> E013
+                let ls_idx = find_struct_idx(st_names, id_name)
+                if ls_idx >= 0 && (tk[cur + 1] == 32 || tk[cur + 1] == 72) {
+                    var brace_p: i64 = cur + 1
+                    if tk[brace_p] == 72 {
+                        var ad_s: i64 = 1
+                        brace_p += 1
+                        while tk[brace_p] != 0 && ad_s > 0 {
+                            if tk[brace_p] == 72 { ad_s += 1 }
+                            else if tk[brace_p] == 74 { ad_s -= 1 }
+                            else if tk[brace_p] == 38 || tk[brace_p] == 32 || tk[brace_p] == 33 { break }
+                            brace_p += 1
+                        }
+                    }
+                    if tk[brace_p] == 32 {
+                        var fp_c: i64 = brace_p + 1
+                        var fbd: i64 = 0
+                        var fpd: i64 = 0
+                        while tk[fp_c] != 0 {
+                            if tk[fp_c] == 32 { fbd += 1 }
+                            else if tk[fp_c] == 33 {
+                                if fbd == 0 { break }
+                                fbd -= 1
+                            } else if tk[fp_c] == 30 { fpd += 1 }
+                            else if tk[fp_c] == 31 && fpd > 0 { fpd -= 1 }
+                            else if fbd == 0 && fpd == 0 && tk[fp_c] == 3 && tk[fp_c + 1] == 37 {
+                                let fnm = str.slice(src, ts[fp_c], te[fp_c])
+                                if find_field_idx(sf_names, st_f_s[ls_idx], st_f_c[ls_idx], fnm) < 0 {
+                                    let m = StrBuf.new()
+                                    m.push_str("unknown field '"); m.push_str(fnm); m.push_str("' on struct '"); m.push_str(id_name); m.push_str("'")
+                                    errs_box[0] = errs_box[0] + diag_report_at(src, ts[fp_c], "E013", m.to_str(), sm_paths, sm_starts, sm_ends)
+                                }
+                            }
+                            fp_c += 1
+                        }
+                    }
+                }
+                // 0b) Linear variable tracking & struct field validation on `obj.field` / `obj.method(...)`
+                if cur > 0 && tk[cur - 1] != 39 {
+                    var lei: i64 = env_cnt - 1
+                    var found_le: i64 = -1
+                    while lei >= 0 {
+                        if str.eq(env_n[lei], id_name) == 1 { found_le = lei; break }
+                        lei -= 1
+                    }
+                    if found_le >= 0 {
+                        let obj_ty = env_ty[found_le]
+                        if env_lin[found_le] == 1 {
+                            if env_moved[found_le] == 1 {
+                                let m = StrBuf.new()
+                                m.push_str("use of moved linear value '"); m.push_str(id_name); m.push_str("'")
+                                errs_box[0] = errs_box[0] + diag_report_at(src, ts[cur], "L002", m.to_str(), sm_paths, sm_starts, sm_ends)
+                            } else if tk[cur + 1] == 39 && tk[cur + 2] == 3 && tk[cur + 3] == 30 {
+                                // Method call on linear struct: check if borrowing (&self) or consuming (self)
+                                let mn = str.slice(src, ts[cur + 2], te[cur + 2])
+                                let msym = mf_lookup(mf_mod, mf_fn, mf_sym, obj_ty, mn)
+                                let mfi = find_fn_idx(fn_names, msym)
+                                if mfi >= 0 && fn_self_borrow[mfi] == 0 {
+                                    env_moved[found_le] = 1
+                                }
+                            } else if tk[cur + 1] == 33 && depth == 1 {
+                                // Trailing return expression of function body consumes linear value
+                                env_moved[found_le] = 1
+                            } else if tk[cur + 1] != 39 {
+                                // Passed as bare argument or value expression -> check if inside call parens
+                                if tk[cur - 1] == 30 || tk[cur - 1] == 36 {
+                                    env_moved[found_le] = 1
+                                }
+                            }
+                        }
+                        // Field access validation `obj.field` (not followed by `(`) -> E013
+                        if tk[cur + 1] == 39 && tk[cur + 2] == 3 && tk[cur + 3] != 30 {
+                            let os_idx = find_struct_idx(st_names, obj_ty)
+                            if os_idx >= 0 {
+                                let fnm = str.slice(src, ts[cur + 2], te[cur + 2])
+                                if find_field_idx(sf_names, st_f_s[os_idx], st_f_c[os_idx], fnm) < 0 {
+                                    let m = StrBuf.new()
+                                    m.push_str("unknown field '"); m.push_str(fnm); m.push_str("' on struct '"); m.push_str(obj_ty); m.push_str("'")
+                                    errs_box[0] = errs_box[0] + diag_report_at(src, ts[cur + 2], "E013", m.to_str(), sm_paths, sm_starts, sm_ends)
+                                }
+                            }
+                        }
+                    }
+                }
                 // 1) Assignment to variable: `x = expr` / `x += expr`
                 if tk[cur + 1] == 61 || tk[cur + 1] == 62 || tk[cur + 1] == 63 || tk[cur + 1] == 64 {
                     let opk = tk[cur + 1]
@@ -1013,6 +1385,18 @@ pub fn run_frontend_checks(
                 }
             }
             cur += 1
+        }
+        // Check all linear bindings in this function were explicitly consumed (L001)
+        var li_chk: i64 = 0
+        while li_chk < env_cnt {
+            if env_lin[li_chk] == 1 && env_moved[li_chk] == 0 {
+                let m = StrBuf.new()
+                m.push_str("linear value '"); m.push_str(env_n[li_chk])
+                m.push_str("' of type '"); m.push_str(env_ty[li_chk])
+                m.push_str("' must be explicitly consumed before scope ends")
+                errs_box[0] = errs_box[0] + diag_report_at(src, env_off[li_chk], "L001", m.to_str(), sm_paths, sm_starts, sm_ends)
+            }
+            li_chk += 1
         }
         fi += 1
     }

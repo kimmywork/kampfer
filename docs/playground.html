@@ -1186,6 +1186,11 @@ pub fn main() -> i64 {
         kf_rt_fs_exists: (h) => readStr(h) === 'runtime/builtins.kf' ? 1n : 0n,
         kf_rt_fs_read: (h) => readStr(h) === 'runtime/builtins.kf' ? internStr(KAMPFER_BUILTINS_KF) : internStr(''),
         kf_rt_sys_env: () => internStr(''),
+        kf_rt_struct_alloc: (n) => { const h = nextHandle++; const a = []; for (let i = 0; i < Number(n); i++) a.push(0n); vecs.set(h, a); return h; },
+        kf_rt_struct_get: (h, i) => { const a = vecs.get(h); const idx = Number(i); return (a && idx >= 0 && idx < a.length) ? a[idx] : 0n; },
+        kf_rt_struct_set: (h, i, v) => { const a = vecs.get(h); const idx = Number(i); if (a) a[idx] = v; return 0n; },
+        kf_rt_alloc: (b) => b > 0n ? b : 1n,
+        kf_rt_free: () => 0n,
       }
     };
 
